@@ -18,9 +18,15 @@ import { FleetPanel } from "./ui/fleet-panel";
 import { pillView } from "./ui/pill";
 import radar from "./ui/radar.css?inline";
 import styles from "./ui/styles.css?inline";
+import { TabLabel } from "./ui/tab-label";
 
 const PANEL_ID = "fleet";
-const FLEET_TAB = { id: PANEL_ID, title: "Agent Fleet" } as const;
+const FLEET_NAME = "Agent Fleet";
+const FLEET_TAB = {
+  id: PANEL_ID,
+  title: FLEET_NAME,
+  label: () => <TabLabel name={FLEET_NAME} />,
+} as const;
 
 async function fetchPrices(): Promise<PriceTable> {
   const response = await fetch("https://models.dev/api.json");

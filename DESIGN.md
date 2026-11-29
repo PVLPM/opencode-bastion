@@ -57,6 +57,41 @@ overrides a few in the light and dark schemes where the host token is not enough
   is 12px/18px, weight 440, letter-spacing -0.04px; card titles are 13px/weight
   530 and the agent badge is 11px. Numbers use `font-variant-numeric: tabular-nums`.
 
+## Brand mark
+
+Bastion's own logo is a silver spiked frame around a dark screen on charcoal.
+Provider marks are vendored SVGs rendered in `currentColor` so they read like the
+host's icons; the plugin's own mark keeps its artwork instead, because recoloring
+it would change what it is.
+
+- Source: `OpenCode Bastion Spikes Icon.png`, 1254². The bright frame spans
+  `x 248..1006` and `y 174..1027`; the asset is a 1000² square centred on that
+  box, which leaves 120px at the sides and 73px above and below. That crop keeps
+  the drop shadow and fills enough of the tile to survive a 16px render. Each
+  size is Lanczos-resized from the crop with one light unsharp pass, not
+  re-derived from the original.
+- `docs/images/logo.png` — 256², the canonical asset: the README draws it at
+  104px, and anything else that needs the mark takes this file. PNG rather than
+  WebP because the mark is reused outside a browser, where WebP is not
+  dependable. npm renders the README, so the logo reaches the package page that
+  way; `package.json` has no icon field to set instead.
+- `preview/favicon.png` — 64², the preview gallery's favicon.
+- `src/ui/logo-32.png` — 32² for a 16px box in the side panel tab, so HiDPI
+  screens stay sharp. It is inlined with `?inline` because the package ships one
+  CommonJS file and no assets.
+
+Where the mark appears, and where it deliberately does not:
+
+- **The side panel tab** carries it at 16px before the tab name. The tab is host
+  chrome outside `.bn-panel`, so `TabLabel` sets its own inline box rather than a
+  `bn-` class, and the image is decorative: the tab's accessible name is its
+  title, so alt text repeating the name would announce it twice.
+- **The panel header does not.** That line is data — agents, running, needs you,
+  tokens, cost — and it has a documented drop order at narrow widths. A bright
+  tile would read before the numbers it sits beside.
+- **The composer pill and the session panel menu item cannot.** Both take a host
+  `IconName`, which is a closed union of host icons, so neither accepts artwork.
+
 ## Card anatomy
 
 A card is three fixed-height rows (20px, 18px, 20px) with a 1px gap, 8px radius

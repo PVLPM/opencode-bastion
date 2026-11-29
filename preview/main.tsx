@@ -6,6 +6,8 @@ import "../src/ui/radar.css";
 import "../src/ui/styles.css";
 import "./preview.css";
 
+import logo from "../src/ui/logo-32.png";
+
 import type { Beam, FleetView, LanesView } from "../src/model/types";
 import { FleetPanel } from "../src/ui/fleet-panel";
 import { DemoScene } from "./demo/scene";
@@ -359,12 +361,15 @@ if (query.get("demo") === "1") {
     () => (
       <div class="pv-page">
         <header class="pv-bar">
-          <div>
-            <h1>Agent Fleet</h1>
-            <p>
-              OpenCode Desktop 2.4 v2 tokens · narrow 320 and wide 560 · ?theme=light,
-              ?motion=reduce
-            </p>
+          <div class="pv-bar__id">
+            <img class="pv-bar__logo" src={logo} alt="" width="32" height="32" />
+            <div>
+              <h1>Agent Fleet</h1>
+              <p>
+                OpenCode Desktop 2.4 v2 tokens · narrow 320 and wide 560 · ?theme=light,
+                ?motion=reduce
+              </p>
+            </div>
           </div>
           <div class="pv-bar__tools">
             <span>

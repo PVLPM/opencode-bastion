@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/logo.png" width="104" height="104" alt="OpenCode Bastion logo">
+
 # OpenCode Bastion
 
 Agent Fleet for OpenCode Desktop. See what the orchestrator and its subagents in
