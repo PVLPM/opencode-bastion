@@ -12,6 +12,12 @@ function iconPath(name: IconName): string {
       return "M8 1.8 13 3.5v4c0 3.2-2.1 5.9-5 6.9-2.9-1-5-3.7-5-6.9v-4L8 1.8Z";
     case "chevron-down":
       return "M4 6.5 8 10.5 12 6.5";
+    case "chevron-right":
+      return "M6.5 4 10.5 8 6.5 12";
+    case "expand":
+      return "M8 2.4v3.8M8 2.4 6 4.4M8 2.4l2 2M8 13.6V9.8M8 13.6l-2-2M8 13.6l2-2";
+    case "collapse":
+      return "M8 2.4v3.8M6 4.4 8 6.2l2-1.8M8 13.6V9.8M6 11.8l2-1.8 2 1.8";
     case "circle-exclamation":
       return "M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2ZM8 5.6v3.3M8 11.1v.1";
     case "circle-x":
