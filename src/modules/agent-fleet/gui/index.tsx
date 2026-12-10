@@ -10,7 +10,7 @@ import {
 } from "@opencode/plugin/gui";
 import { createEffect, createRoot, createSignal, onCleanup } from "solid-js";
 
-import type { Cleanup, Module } from "../../../shared/module";
+import { withdrawAll, type Cleanup, type Module } from "../../../shared/module";
 import { createFleetSource } from "../data/fleet-source";
 import { fetchPrices } from "../data/prices";
 import { FleetPanel } from "./fleet-panel";
@@ -25,27 +25,6 @@ function revealFleet(ctx: FleetGuiContext, session: SessionRef | undefined): voi
   if (session === undefined) return;
   const key = `${ctx.id}:${PANEL_ID}`;
   if (ctx.layout.state(key, session) !== "visible") ctx.layout.open(key, session);
-}
-
-/**
- * Withdraws every registration, then disposes the root. A throwing
- * registration does not skip the rest; the caller gets the rejection.
- */
-function withdrawAll(cleanups: readonly Cleanup[], dispose: () => void): Promise<void> {
-  const pending: Promise<void>[] = [];
-  try {
-    for (const cleanup of cleanups) {
-      try {
-        const result = cleanup();
-        if (result !== undefined) pending.push(result);
-      } catch (cause) {
-        pending.push(Promise.reject(cause));
-      }
-    }
-  } finally {
-    dispose();
-  }
-  return Promise.all(pending).then(() => undefined);
 }
 
 export type FleetGuiContext = Pick<Context, "add" | "id" | "layout" | "sessions" | "tabs" | "ui">;

@@ -2,7 +2,7 @@
 import { Show, createRoot, createSignal } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 
-import type { Module } from "../../../shared/module";
+import { withdrawAll, type Cleanup, type Module } from "../../../shared/module";
 import { fetchPrices } from "../data/prices";
 import { createTuiFleetCaches } from "./caches";
 import { FleetPanel } from "./panel";
@@ -25,48 +25,57 @@ export const agentFleetTui: Module<FleetTuiContext> = {
     // keymap.layer has no disposer of its own, so the layer stays registered and
     // drops its commands while the module is unmounted.
     const [mounted, setMounted] = createSignal(true);
+    const cleanups: Cleanup[] = [];
     // Diffs, the first-prompt lookup and the price catalog outlive a panel open;
     // the module's owner disposes them when Agent Fleet is withdrawn.
     let disposeCaches: (() => void) | undefined;
-    const caches = createRoot((dispose) => {
-      disposeCaches = dispose;
-      return createTuiFleetCaches(ctx.client, fetchPrices, ctx.log);
-    });
-    const releaseSlot = ctx.ui.slot({
-      append: "session.panel",
-      render: (input) => (
-        <Show when={input.name === FLEET_PANEL}>
-          <FleetPanel
-            data={ctx.data}
-            caches={caches}
-            sessionID={input.sessionID}
-            width={input.width}
-            log={ctx.log}
-          />
-        </Show>
-      ),
-    });
-    ctx.keymap.layer(() => ({
-      mode: "global",
-      commands: mounted()
-        ? [
-            {
-              id: "bastion.agent-fleet.open",
-              title: "Bastion: open Agent Fleet",
-              group: "Bastion",
-              palette: true,
-              run: () => {
-                ctx.ui.panel.open(FLEET_PANEL);
-              },
-            },
-          ]
-        : [],
-    }));
-    return () => {
+    const dispose = () => {
       setMounted(false);
-      releaseSlot();
-      ctx.ui.panel.close();
       disposeCaches?.();
     };
+    try {
+      const caches = createRoot((rootDispose) => {
+        disposeCaches = rootDispose;
+        return createTuiFleetCaches(ctx.client, fetchPrices, ctx.log);
+      });
+      cleanups.push(
+        ctx.ui.slot({
+          append: "session.panel",
+          render: (input) => (
+            <Show when={input.name === FLEET_PANEL}>
+              <FleetPanel
+                data={ctx.data}
+                caches={caches}
+                sessionID={input.sessionID}
+                width={input.width}
+                log={ctx.log}
+              />
+            </Show>
+          ),
+        }),
+      );
+      cleanups.push(() => ctx.ui.panel.close());
+      ctx.keymap.layer(() => ({
+        mode: "global",
+        commands: mounted()
+          ? [
+              {
+                id: "bastion.agent-fleet.open",
+                title: "Bastion: open Agent Fleet",
+                group: "Bastion",
+                palette: true,
+                run: () => {
+                  ctx.ui.panel.open(FLEET_PANEL);
+                },
+              },
+            ]
+          : [],
+      }));
+      return () => withdrawAll(cleanups, dispose);
+    } catch (cause) {
+      // The setup error is the one the host reports; a rollback failure must not replace it.
+      void withdrawAll(cleanups, dispose).catch(() => undefined);
+      throw cause;
+    }
   },
 };
