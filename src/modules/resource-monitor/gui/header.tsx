@@ -26,8 +26,9 @@ interface ResourceHeaderProps {
   readonly ui: Pick<Ui, "Icon" | "Tooltip">;
 }
 
+/** A capped indent keeps a deep wrapper chain from eating the label column. */
 function indent(depth: number): string {
-  return `${20 + depth * 10}px`;
+  return `${14 + Math.min(depth, 4) * 7}px`;
 }
 
 /**

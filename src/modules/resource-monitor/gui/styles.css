@@ -87,7 +87,7 @@
   top: calc(100% + 4px);
   right: 0;
   z-index: 30;
-  width: 300px;
+  width: 344px;
   padding: 10px;
   border: 1px solid var(--bn-rm-border-base);
   border-radius: 8px;
@@ -212,6 +212,20 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   list-style: none;
+}
+
+/* A deep group can hide dozens of rows; a visible thumb says the list scrolls. */
+.bn-rm__groups::-webkit-scrollbar {
+  width: 6px;
+}
+
+.bn-rm__groups::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--bn-rm-border-base);
+}
+
+.bn-rm__groups::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .bn-rm__group {
