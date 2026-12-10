@@ -1,19 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": [
-    "src/server.ts",
-    "src/rpc.ts",
-    "src/tui.ts",
-    "src/gui.tsx",
-    "preview/main.tsx",
-    "preview/vite.config.ts",
-    "vite.parts.config.ts"
-  ],
-  "project": [
-    "src/**/*.{ts,tsx}",
-    "preview/**/*.{ts,tsx}",
-    "test/**/*.{ts,tsx}",
-    "vite.parts.config.ts"
-  ],
+  "entry": ["src/gui.tsx", "preview/main.tsx", "preview/vite.config.ts"],
+  "project": ["src/**/*.{ts,tsx}", "preview/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
   "ignoreBinaries": ["ffprobe"]
 }
