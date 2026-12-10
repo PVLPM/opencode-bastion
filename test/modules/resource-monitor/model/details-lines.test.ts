@@ -10,6 +10,8 @@ import {
   detailsWindow,
   groupLine,
   rowLine,
+  stepSelection,
+  stops,
 } from "../../../../src/modules/resource-monitor/model/details-lines";
 
 const opencode: BreakdownGroup = {
@@ -113,7 +115,7 @@ describe("details lines", () => {
   });
 
   it("expands only the groups the user opened and adds their detail line", () => {
-    const lines = detailsLines([opencode, shared, mcp], new Set(["opencode"]), "mcp");
+    const lines = detailsLines([opencode, shared, mcp], new Set(["opencode"]), { group: "mcp" });
     expect(lines).toHaveLength(6);
     expect(lines[0]).toContain("OpenCode");
     expect(lines[1]).toContain("OpenCode.exe · pid 10");
@@ -141,12 +143,12 @@ describe("details lines", () => {
     const big: BreakdownGroup = { ...opencode, rows };
     const groups = [big, shared, mcp];
 
-    const top = detailsWindow(groups, new Set(["opencode"]), "opencode", 14);
+    const top = detailsWindow(groups, new Set(["opencode"]), { group: "opencode" }, 14);
     expect(top).toHaveLength(14);
     expect(top[0]).toContain("OpenCode");
     expect(top[13]).toBe("  …");
 
-    const bottom = detailsWindow(groups, new Set(["opencode"]), "shared", 14);
+    const bottom = detailsWindow(groups, new Set(["opencode"]), { group: "shared" }, 14);
     expect(bottom).toHaveLength(14);
     expect(bottom[0]).toBe("  …");
     expect(bottom.some((line) => line.startsWith("  › ") && line.includes("Shared services"))).toBe(
@@ -166,6 +168,56 @@ describe("details lines", () => {
     const lines = detailsWindow([shared, big, mcp], new Set(["opencode"]), undefined, 14);
     expect(lines[1]).toContain("OpenCode");
     expect(lines[0]).toContain("Shared services");
+  });
+
+  it("steps from a group into its rows and on to the next group", () => {
+    const list = stops([opencode, shared, mcp], new Set(["opencode"]));
+    expect(list.map((stop) => [stop.group, stop.row])).toEqual([
+      ["opencode", undefined],
+      ["opencode", 0],
+      ["opencode", 1],
+      ["mcp", undefined],
+    ]);
+    const first = stepSelection(list, list[0], 1);
+    expect(first).toEqual({ group: "opencode", row: 0 });
+    const second = stepSelection(list, first, 1);
+    expect(second).toEqual({ group: "opencode", row: 1 });
+    const third = stepSelection(list, second, 1);
+    expect(third).toEqual({ group: "mcp" });
+    // Both ends clamp instead of wrapping or leaving the list.
+    expect(stepSelection(list, third, 1)).toEqual({ group: "mcp" });
+    expect(stepSelection(list, undefined, 1)).toEqual({ group: "opencode" });
+  });
+
+  it("marks the selected row, not its group", () => {
+    const lines = detailsLines([opencode, shared, mcp], new Set(["opencode"]), {
+      group: "opencode",
+      row: 1,
+    });
+    expect(lines[0]?.slice(0, 4)).toBe("  ▾ ");
+    expect(lines[1]?.startsWith("  ")).toBe(true);
+    expect(lines[2]?.startsWith("› ")).toBe(true);
+    expect(lines[2]).toContain("Server + JS plugins");
+  });
+
+  it("follows a selected row deep in a long group", () => {
+    const rows = Array.from({ length: 40 }, (_, index) => ({
+      key: `row:${index}`,
+      label: `row ${index}`,
+      depth: 0,
+      cpu: "0%",
+      memory: "1 MB",
+    }));
+    const big: BreakdownGroup = { ...opencode, rows };
+    const window = detailsWindow(
+      [big, shared, mcp],
+      new Set(["opencode"]),
+      { group: "opencode", row: 30 },
+      14,
+    );
+    expect(window).toHaveLength(14);
+    expect(window[0]).toBe("  …");
+    expect(window.some((line) => line.startsWith("› ") && line.includes("row 30"))).toBe(true);
   });
 
   it("names the keys in the hints line", () => {

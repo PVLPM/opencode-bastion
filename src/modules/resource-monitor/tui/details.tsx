@@ -4,7 +4,14 @@ import { For, Show, type Accessor } from "solid-js";
 
 import type { ResourceClient } from "../client";
 import { breakdown, type BreakdownGroup } from "../model/breakdown";
-import { DETAILS_HINTS, detailsWidth, detailsWindow } from "../model/details-lines";
+import {
+  DETAILS_HINTS,
+  detailsWidth,
+  detailsWindow,
+  type Selection,
+  stepSelection,
+  stops,
+} from "../model/details-lines";
 import {
   formatCpu,
   formatMemory,
@@ -22,8 +29,8 @@ import type { GroupId } from "../model/types";
 export interface ResourceDetailsState {
   readonly expanded: Accessor<ReadonlySet<GroupId>>;
   readonly setExpanded: (next: ReadonlySet<GroupId>) => void;
-  readonly selected: Accessor<GroupId | undefined>;
-  readonly setSelected: (id: GroupId | undefined) => void;
+  readonly selected: Accessor<Selection | undefined>;
+  readonly setSelected: (next: Selection | undefined) => void;
 }
 
 interface ResourceDetailsProps extends ResourceDetailsState {
@@ -44,31 +51,27 @@ function ResourceDetails(props: ResourceDetailsProps) {
     return sample === undefined ? [] : breakdown(sample);
   };
   const width = (): number => detailsWidth(props.columns);
-  const selectable = (): readonly BreakdownGroup[] => groups().filter((group) => !group.empty);
-  const activeId = (): GroupId | undefined => props.selected() ?? selectable()[0]?.id;
+  const list = (): readonly Selection[] => stops(groups(), props.expanded());
+  const active = (): Selection | undefined => props.selected() ?? list()[0];
 
   const move = (step: number): void => {
-    const list = selectable();
-    if (list.length === 0) return;
-    const current = activeId();
-    const index = list.findIndex((group) => group.id === current);
-    const next = list[Math.min(list.length - 1, Math.max(0, (index < 0 ? 0 : index) + step))];
-    if (next !== undefined) props.setSelected(next.id);
+    props.setSelected(stepSelection(list(), props.selected(), step));
   };
   const toggle = (): void => {
-    const id = activeId();
-    if (id === undefined) return;
-    const group = groups().find((entry) => entry.id === id);
+    const at = active();
+    // Space on a row is not a command, so a reader stepping through rows stays put.
+    if (at === undefined || at.row !== undefined) return;
+    const group = groups().find((entry) => entry.id === at.group);
     if (group === undefined || group.empty) return;
     const next = new Set(props.expanded());
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    if (next.has(at.group)) next.delete(at.group);
+    else next.add(at.group);
     props.setExpanded(next);
   };
   const toggleAll = (): void => {
-    const list = selectable();
-    const anyCollapsed = list.some((group) => !props.expanded().has(group.id));
-    props.setExpanded(anyCollapsed ? new Set(list.map((group) => group.id)) : new Set());
+    const openable = groups().filter((group) => !group.empty);
+    const anyCollapsed = openable.some((group) => !props.expanded().has(group.id));
+    props.setExpanded(anyCollapsed ? new Set(openable.map((group) => group.id)) : new Set());
   };
 
   props.keymap.layer(() => ({
@@ -76,19 +79,19 @@ function ResourceDetails(props: ResourceDetailsProps) {
     commands: [
       {
         bind: "up",
-        title: "Select the previous group",
+        title: "Select the previous row or group",
         group: "Resource Monitor",
         run: () => move(-1),
       },
       {
         bind: "down",
-        title: "Select the next group",
+        title: "Select the next row or group",
         group: "Resource Monitor",
         run: () => move(1),
       },
       {
         bind: "space",
-        title: "Expand or collapse the group",
+        title: "Expand or collapse the selected group",
         group: "Resource Monitor",
         run: toggle,
       },
@@ -115,7 +118,7 @@ function ResourceDetails(props: ResourceDetailsProps) {
             <text>{`RAM  ${memoryPeakLabel(memorySeries(props.client.history()))}`}</text>
             <text>{sparkline(memorySeries(props.client.history()))}</text>
             <text> </text>
-            <For each={detailsWindow(groups(), props.expanded(), activeId(), undefined, width())}>
+            <For each={detailsWindow(groups(), props.expanded(), active(), undefined, width())}>
               {(line) => <text>{line}</text>}
             </For>
             <text> </text>

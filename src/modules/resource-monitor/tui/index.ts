@@ -5,6 +5,7 @@ import { BastionRpc } from "../../../rpc";
 import type { Module } from "../../../shared/module";
 import type { StoredValue } from "../../../shared/settings";
 import { createResourceClient } from "../client";
+import type { Selection } from "../model/details-lines";
 import type { GroupId } from "../model/types";
 import { openResourceDetails } from "./details";
 import { resourceFooter } from "./status";
@@ -34,7 +35,7 @@ export const resourceMonitorTui: Module<ResourceMonitorTuiContext> = {
       log,
     });
     const [expanded, setExpanded] = createSignal<ReadonlySet<GroupId>>(new Set());
-    const [selected, setSelected] = createSignal<GroupId | undefined>(undefined);
+    const [selected, setSelected] = createSignal<Selection | undefined>(undefined);
     const releaseSlot = ctx.ui.slot({
       append: "prompt.footer.status",
       render: () => resourceFooter(client),

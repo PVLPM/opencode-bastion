@@ -17,6 +17,48 @@ export const DETAILS_MIN_WIDTH = FIXED + MIN_LABEL;
 
 export const DETAILS_HINTS = "↑/↓ select · space expand/collapse · a all groups";
 
+/** A row of the dialog: a group header, or a row inside an expanded group. */
+export interface Selection {
+  readonly group: GroupId;
+  readonly row?: number;
+}
+
+function sameSelection(left: Selection, right: Selection): boolean {
+  return left.group === right.group && left.row === right.row;
+}
+
+/**
+ * Every line a reader can select: each group that has rows, then the rows of
+ * the ones that are open. An empty group has nothing to select.
+ */
+export function stops(
+  groups: readonly BreakdownGroup[],
+  expanded: ReadonlySet<GroupId>,
+): readonly Selection[] {
+  const out: Selection[] = [];
+  for (const group of groups) {
+    if (group.empty) continue;
+    out.push({ group: group.id });
+    if (!expanded.has(group.id)) continue;
+    for (let index = 0; index < group.rows.length; index += 1) {
+      out.push({ group: group.id, row: index });
+    }
+  }
+  return out;
+}
+
+/** The stop one step away, clamped at either end of the list. */
+export function stepSelection(
+  list: readonly Selection[],
+  current: Selection | undefined,
+  step: number,
+): Selection | undefined {
+  if (list.length === 0) return undefined;
+  const at = current === undefined ? -1 : list.findIndex((stop) => sameSelection(stop, current));
+  const next = Math.min(list.length - 1, Math.max(0, at < 0 ? 0 : at + step));
+  return list[next];
+}
+
 /** A wider terminal widens the label column; the numbers keep their columns. */
 export function detailsWidth(terminal: number): number {
   return Math.max(DETAILS_MIN_WIDTH, Math.min(MAX_WIDTH, terminal - 8));
@@ -82,18 +124,22 @@ function detailLine(detail: string, depth: number, width: number): string {
 export function detailsLines(
   groups: readonly BreakdownGroup[],
   expanded: ReadonlySet<GroupId>,
-  selected: GroupId | undefined,
+  selected: Selection | undefined,
   width: number = DETAILS_WIDTH,
 ): readonly string[] {
   const lines: string[] = [];
   for (const group of groups) {
     const open = expanded.has(group.id);
-    lines.push(groupLine(group, group.id === selected, open, width));
+    const groupMarked =
+      selected !== undefined && selected.group === group.id && selected.row === undefined;
+    lines.push(groupLine(group, groupMarked, open, width));
     if (!open || group.empty) continue;
-    for (const row of group.rows) {
-      lines.push(rowLine(row.label, row.cpu, row.memory, row.depth, false, width));
+    group.rows.forEach((row, index) => {
+      const marked =
+        selected !== undefined && selected.group === group.id && selected.row === index;
+      lines.push(rowLine(row.label, row.cpu, row.memory, row.depth, marked, width));
       if (row.detail !== undefined) lines.push(detailLine(row.detail, row.depth, width));
-    }
+    });
   }
   return lines;
 }
@@ -108,29 +154,43 @@ function linesOfGroup(group: BreakdownGroup, open: boolean): number {
   return lines;
 }
 
+/** The line a selection sits on; a row also carries the lines of those above it. */
+function lineOf(
+  groups: readonly BreakdownGroup[],
+  expanded: ReadonlySet<GroupId>,
+  selected: Selection | undefined,
+): number {
+  let line = 0;
+  for (const group of groups) {
+    if (selected !== undefined && group.id === selected.group) {
+      if (selected.row === undefined) return line;
+      for (let index = 0; index < selected.row; index += 1) {
+        const row = group.rows[index];
+        line += row?.detail === undefined ? 1 : 2;
+      }
+      return line + 1;
+    }
+    line += linesOfGroup(group, expanded.has(group.id));
+  }
+  return 0;
+}
+
 /**
  * The window of lines to draw, always the same height so the dialog never
- * overflows: it follows the selected group, and an ellipsis says the list
- * continues above or below.
+ * overflows: it follows the selection, group or row, and an ellipsis says the
+ * list continues above or below.
  */
 export function detailsWindow(
   groups: readonly BreakdownGroup[],
   expanded: ReadonlySet<GroupId>,
-  selected: GroupId | undefined,
+  selected: Selection | undefined,
   height: number = DETAILS_WINDOW,
   width: number = DETAILS_WIDTH,
 ): readonly string[] {
   const lines = detailsLines(groups, expanded, selected, width);
   if (lines.length <= height) return lines;
-  let top = 0;
-  let offset = 0;
-  for (const group of groups) {
-    if (group.id === (selected ?? groups.find((entry) => !entry.empty)?.id)) {
-      top = offset;
-      break;
-    }
-    offset += linesOfGroup(group, expanded.has(group.id));
-  }
+  const target = selected ?? stops(groups, expanded)[0];
+  const top = target === undefined ? 0 : lineOf(groups, expanded, target);
   const start = Math.min(Math.max(0, top - Math.floor(height / 2)), lines.length - height);
   const window = lines.slice(start, start + height);
   if (start > 0) window[0] = "  …";
