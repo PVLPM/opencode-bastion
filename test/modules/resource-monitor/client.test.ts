@@ -84,6 +84,27 @@ describe("createResourceClient", () => {
     }
   });
 
+  it("re-subscribes after the lease even when no sample arrives", async () => {
+    const fake = fakeRpc();
+    let fire: (() => void) | undefined;
+    const mounted = mount(fake, {
+      scheduleOnce: (run) => {
+        fire = run;
+        return () => {
+          fire = undefined;
+        };
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(fake.calls.subscribe).toBe(1));
+      await vi.waitFor(() => expect(fire).toBeDefined());
+      fire?.();
+      await vi.waitFor(() => expect(fake.calls.subscribe).toBe(2));
+    } finally {
+      mounted.dispose();
+    }
+  });
+
   it("acks every sample and appends it to the window", async () => {
     const fake = fakeRpc();
     const mounted = mount(fake);

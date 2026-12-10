@@ -76,6 +76,8 @@ export function createResourceClient(options: ResourceClientOptions): ResourceCl
           setLinks(answer.servers);
           if (answer.sample !== undefined) setSample(answer.sample);
           setConnected(true);
+          // Arm now as well: a stream that never delivers a first sample must still recover.
+          arm();
         } catch (cause) {
           if (current) options.log("resources.subscribe failed", cause);
         }
