@@ -413,7 +413,7 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   or `Escape` (which also blurs). `aria-expanded` reports the state and the
   `aria-label` repeats the values the line shows, so the text is not the only
   accessible name. Focus is a 2px `--v2-border-border-focus` ring inset by 2px.
-- The popover sits 4px under the button, right-aligned: 300px wide, 10px
+- The popover sits 4px under the button, right-aligned: 344px wide, 10px
   padding, 8px radius, `--v2-background-bg-layer-01` with a base border. It
   appears with the data; it does not animate in, because the values changed, not
   the surface.
@@ -431,8 +431,10 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   and private-memory subtotal right-aligned in fixed columns. A group starts
   **collapsed** and keeps its own chevron; its rows appear only when the user
   opens it. Rows are one process each, ever: children indent under their parent
-  within a group. A row's name is the configured name when a plugin, endpoint,
-  MCP server or harness matched, else `exe · pid` — never a guessed owner.
+  within a group, 7px per level and capped at four levels, so a deep wrapper
+  chain cannot eat the label column. A row's name is the configured name when a
+  plugin, endpoint, MCP server or harness matched, else `exe · pid` — never a
+  guessed owner.
   - OpenCode: the Desktop processes, then one
     `Server + JS plugins (shared runtime)` row whose second line lists the
     loaded plugin names (no per-plugin numbers, D10), then each process a
@@ -457,7 +459,9 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   dialog opens with keys: `↑`/`↓` moves between group rows, `space` toggles the
   selected group and `a` opens or closes every group, all named in the dialog's
   key hints. A TUI group starts collapsed too, expanded state lives for the
-  module's lifetime, and an empty group shows `—`.
+  module's lifetime, and an empty group shows `—`. The list keeps a fixed
+  fourteen-line window that follows the selected group, with `…` where it is
+  cut, so a group with dozens of rows never pushes the dialog off the screen.
 - Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
   fallbacks, and no rule reaches outside the widget.
 
