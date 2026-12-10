@@ -26,7 +26,7 @@ export interface ProcessRow {
   readonly command?: string;
   /** Cumulative CPU seconds (user + kernel); NaN while the collector cannot measure it. */
   readonly cpuTime: number;
-  /** Private bytes, never RSS. */
+  /** Private working set on Windows (`WorkingSetPrivateSize`); never RSS or commit. */
   readonly memory: number;
   /** Epoch milliseconds. */
   readonly startTime: number;
