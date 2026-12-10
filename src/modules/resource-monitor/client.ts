@@ -2,7 +2,8 @@ import { createEffect, createRoot, createSignal, onCleanup, type Accessor } from
 
 import type { StoredValue } from "../../shared/settings";
 import type { SettingsRpc } from "../../shared/settings-client";
-import { parseConfig } from "./model/config";
+import type { McpTarget } from "./model/attribution";
+import { parseConfig, type ParsedConfig } from "./model/config";
 import { appendSample } from "./model/history";
 import { LEASE_MS } from "./model/lease";
 import { parseSample, parseSubscribeResult } from "./model/parse";
@@ -31,6 +32,19 @@ export interface ResourceClientOptions {
 function afterDelay(run: () => void, ms: number): () => void {
   const id = setTimeout(run, ms);
   return () => clearTimeout(id);
+}
+
+/** A configured URL can carry credentials in its path or query; only its origin crosses the RPC. */
+function originOf(target: McpTarget): McpTarget {
+  if (target.url === undefined) return target;
+  const url = URL.canParse(target.url)
+    ? new URL(target.url).origin
+    : (target.url.split(/[?#]/u)[0] ?? target.url);
+  return { ...target, url };
+}
+
+function publicConfig(config: ParsedConfig): ParsedConfig {
+  return { mcp: config.mcp.map(originOf), endpoints: config.endpoints };
 }
 
 /**
@@ -66,7 +80,7 @@ export function createResourceClient(options: ResourceClientOptions): ResourceCl
           const answer = parseSubscribeResult(
             (await rpc["resources.subscribe"]({
               client: options.client,
-              config: parseConfig(config),
+              config: publicConfig(parseConfig(config)),
             })) as StoredValue | undefined,
           );
           if (!current || answer === undefined) return;

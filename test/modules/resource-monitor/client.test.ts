@@ -78,6 +78,36 @@ describe("createResourceClient", () => {
     }
   });
 
+  it("sends config URLs as their scheme and host only", async () => {
+    const fake = fakeRpc();
+    const mounted = mount(fake, {
+      config: async () => [
+        {
+          info: {
+            mcp: {
+              servers: {
+                docs: { type: "remote", url: "https://mcp.example.com/sse?token=secret" },
+              },
+            },
+            plugins: [{ package: "hindsight", options: { url: "http://localhost:9078/" } }],
+          },
+        },
+      ],
+    });
+    try {
+      await vi.waitFor(() => expect(fake.calls.subscribe).toBe(1));
+      expect(fake.inputs[0]).toEqual({
+        client: "gui",
+        config: {
+          mcp: [{ name: "docs", url: "https://mcp.example.com" }],
+          endpoints: [{ name: "hindsight", port: 9078 }],
+        },
+      });
+    } finally {
+      mounted.dispose();
+    }
+  });
+
   it("re-subscribes after the lease even when no sample arrives", async () => {
     const fake = fakeRpc();
     let fire: (() => void) | undefined;
