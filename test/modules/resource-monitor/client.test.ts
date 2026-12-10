@@ -3,10 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createResourceClient,
-  LEASE_MS,
   type ResourceClient,
 } from "../../../src/modules/resource-monitor/client";
-import { LEASE_MS as SAMPLER_LEASE_MS } from "../../../src/modules/resource-monitor/server/sampler";
 import type { StoredValue } from "../../../src/shared/settings";
 import { emptySample } from "./fixtures";
 import { fakeRpc, type FakeRpc } from "./fake-rpc";
@@ -43,10 +41,6 @@ function mount(
 }
 
 describe("createResourceClient", () => {
-  it("shares the sampler's lease", () => {
-    expect(LEASE_MS).toBe(SAMPLER_LEASE_MS);
-  });
-
   it("subscribes on mount and backfills history and links", async () => {
     const fake = fakeRpc();
     fake.answer([emptySample(1)], [{ name: "hindsight", source: "plugin", state: "local" }]);

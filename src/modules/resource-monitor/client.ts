@@ -4,11 +4,9 @@ import type { StoredValue } from "../../shared/settings";
 import type { SettingsRpc } from "../../shared/settings-client";
 import { parseConfig } from "./model/config";
 import { appendSample } from "./model/history";
+import { LEASE_MS } from "./model/lease";
 import { parseSample, parseSubscribeResult } from "./model/parse";
 import type { ResourceSample, ServerLink } from "./model/types";
-
-/** Must equal the sampler's lease: the server drops a client that stops acking. */
-export const LEASE_MS = 3_000;
 
 interface ResourceSource {
   readonly sample: Accessor<ResourceSample | undefined>;

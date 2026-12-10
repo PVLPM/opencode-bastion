@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  createSampler,
-  LEASE_MS,
-  SAMPLE_INTERVAL_MS,
-} from "../../../../src/modules/resource-monitor/server/sampler";
+import { LEASE_MS, SAMPLE_INTERVAL_MS } from "../../../../src/modules/resource-monitor/model/lease";
+import { createSampler } from "../../../../src/modules/resource-monitor/server/sampler";
 import type { GroupId, ResourceSample } from "../../../../src/modules/resource-monitor/model/types";
 import { processRow, rawSnapshot } from "../fixtures";
 
