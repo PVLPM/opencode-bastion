@@ -4,7 +4,7 @@ import { For, Show, type Accessor } from "solid-js";
 
 import type { ResourceClient } from "../client";
 import { breakdown, type BreakdownGroup } from "../model/breakdown";
-import { DETAILS_HINTS, DETAILS_WIDTH, detailsWindow } from "../model/details-lines";
+import { DETAILS_HINTS, detailsWidth, detailsWindow } from "../model/details-lines";
 import {
   formatCpu,
   formatMemory,
@@ -29,6 +29,8 @@ export interface ResourceDetailsState {
 interface ResourceDetailsProps extends ResourceDetailsState {
   readonly client: ResourceClient;
   readonly keymap: Plugin.Context["keymap"];
+  /** The terminal's columns, which decide how wide the dialog may be. */
+  readonly columns: number;
 }
 
 /**
@@ -41,6 +43,7 @@ function ResourceDetails(props: ResourceDetailsProps) {
     const sample = props.client.sample();
     return sample === undefined ? [] : breakdown(sample);
   };
+  const width = (): number => detailsWidth(props.columns);
   const selectable = (): readonly BreakdownGroup[] => groups().filter((group) => !group.empty);
   const activeId = (): GroupId | undefined => props.selected() ?? selectable()[0]?.id;
 
@@ -99,7 +102,7 @@ function ResourceDetails(props: ResourceDetailsProps) {
   }));
 
   return (
-    <box flexDirection="column" width={DETAILS_WIDTH + 2} padding={0}>
+    <box flexDirection="column" width={width() + 2} padding={0}>
       <text>Resource Monitor</text>
       <Show when={props.client.sample()}>
         {(sample) => (
@@ -112,7 +115,7 @@ function ResourceDetails(props: ResourceDetailsProps) {
             <text>{`RAM  ${memoryPeakLabel(memorySeries(props.client.history()))}`}</text>
             <text>{sparkline(memorySeries(props.client.history()))}</text>
             <text> </text>
-            <For each={detailsWindow(groups(), props.expanded(), activeId())}>
+            <For each={detailsWindow(groups(), props.expanded(), activeId(), undefined, width())}>
               {(line) => <text>{line}</text>}
             </For>
             <text> </text>
@@ -126,12 +129,19 @@ function ResourceDetails(props: ResourceDetailsProps) {
 
 /** Opens the details dialog; the xlarge size keeps the 60 s sparkline on one line. */
 export function openResourceDetails(
-  ctx: Pick<Plugin.Context, "keymap" | "ui">,
+  ctx: Pick<Plugin.Context, "keymap" | "renderer" | "ui">,
   client: ResourceClient,
   state: ResourceDetailsState,
 ): void {
   ctx.ui.dialog.show(
-    () => <ResourceDetails client={client} keymap={ctx.keymap} {...state} />,
+    () => (
+      <ResourceDetails
+        client={client}
+        keymap={ctx.keymap}
+        columns={ctx.renderer.width}
+        {...state}
+      />
+    ),
     () => state.setSelected(undefined),
   );
   // The dialog is the active one once shown, so this widens the dialog just opened.

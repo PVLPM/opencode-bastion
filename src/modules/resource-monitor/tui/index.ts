@@ -13,7 +13,10 @@ const log = (message: string, cause: unknown): void => {
   console.error(`[bastion] ${message}`, cause);
 };
 
-export type ResourceMonitorTuiContext = Pick<Plugin.Context, "client" | "keymap" | "ui">;
+export type ResourceMonitorTuiContext = Pick<
+  Plugin.Context,
+  "client" | "keymap" | "renderer" | "ui"
+>;
 
 /**
  * Resource Monitor in the terminal: one footer line and a palette command that

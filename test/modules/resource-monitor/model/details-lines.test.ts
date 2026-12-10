@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { BreakdownGroup } from "../../../../src/modules/resource-monitor/model/breakdown";
 import {
   DETAILS_HINTS,
+  DETAILS_MIN_WIDTH,
   DETAILS_WIDTH,
   detailsLines,
+  detailsWidth,
   detailsWindow,
   groupLine,
   rowLine,
@@ -68,13 +70,33 @@ describe("details lines", () => {
     expect(memoryColumn).toEqual(["    456 MB", "         —", "    300 MB", "    456 MB"]);
   });
 
-  it("marks the selected group and the expanded group's disclosure", () => {
-    expect(groupLine(opencode, true, true)).toBe(
-      "› ▾ OpenCode                               6.3%     456 MB",
-    );
-    expect(groupLine(opencode, false, false)).toBe(
-      "  ▸ OpenCode                               6.3%     456 MB",
-    );
+  it("puts one marker in the chevron's place and no second one beside it", () => {
+    const selected = groupLine(opencode, true, true);
+    expect(selected.slice(0, 4)).toBe("  › ");
+    expect(selected).not.toContain("▾");
+    expect(groupLine(opencode, false, true).slice(0, 4)).toBe("  ▾ ");
+    expect(groupLine(opencode, false, false).slice(0, 4)).toBe("  ▸ ");
+    expect(rowLine("OpenCode.exe · pid 10", "1%", "300 MB", 0, true)).toMatch(/^› /);
+  });
+
+  it("widens the label column with the dialog, never the numbers", () => {
+    const terminal = detailsWidth(120);
+    expect(terminal).toBeGreaterThan(DETAILS_WIDTH);
+    const line = groupLine(opencode, false, true, terminal);
+    expect(line).toHaveLength(terminal);
+    expect(line.slice(-18)).toBe(groupLine(opencode, false, true).slice(-18));
+    // A narrow dialog keeps every line inside its width, at the floor.
+    expect(detailsWidth(40)).toBe(DETAILS_MIN_WIDTH);
+    expect(
+      rowLine("Server + JS plugins (shared runtime)", "5.3%", "156 MB", 1, false, 50),
+    ).toHaveLength(50);
+  });
+
+  it("keeps the pid when a long label has to be cut", () => {
+    const line = rowLine("Hindsight PostgreSQL worker · pid 4120", "0%", "456 MB", 0, false, 50);
+    expect(line).toHaveLength(50);
+    expect(line).toContain("… · pid 4120");
+    expect(line).toContain("456 MB");
   });
 
   it("gives an empty group no disclosure at all", () => {
@@ -127,7 +149,7 @@ describe("details lines", () => {
     const bottom = detailsWindow(groups, new Set(["opencode"]), "shared", 14);
     expect(bottom).toHaveLength(14);
     expect(bottom[0]).toBe("  …");
-    expect(bottom.some((line) => line.startsWith("› ") && line.includes("Shared services"))).toBe(
+    expect(bottom.some((line) => line.startsWith("  › ") && line.includes("Shared services"))).toBe(
       true,
     );
   });
