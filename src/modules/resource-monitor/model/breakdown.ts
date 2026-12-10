@@ -46,14 +46,16 @@ export function breakdown(sample: ResourceSample): readonly BreakdownGroup[] {
   const rows = sample.rows ?? [];
   return GROUP_ORDER.map((id) => {
     const group = sample.groups.find((entry) => entry.id === id);
-    const empty = group === undefined || group.processes === 0;
+    const measured = group !== undefined && group.processes > 0;
+    const own = rows.filter((row) => row.group === id).map(rowOf);
     return {
       id,
       label: GROUP_LABEL[id],
-      empty,
-      cpu: empty ? "—" : formatCpu(group?.cpuPct),
-      memory: empty ? "—" : formatMemory(group?.memory ?? 0),
-      rows: rows.filter((row) => row.group === id).map(rowOf),
+      // A remote-only group has rows to open even though it has no local number.
+      empty: own.length === 0,
+      cpu: measured ? formatCpu(group?.cpuPct) : "—",
+      memory: measured ? formatMemory(group?.memory ?? 0) : "—",
+      rows: own,
     };
   });
 }

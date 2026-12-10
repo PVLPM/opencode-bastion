@@ -45,16 +45,20 @@ describe("breakdown", () => {
   });
 
   it("shows a dash for a group with no processes and for a row with nothing to measure", () => {
-    const groups = breakdown(
-      sampleOf([
-        {
-          key: "remote:docs",
-          group: "mcp",
-          label: "docs (remote MCP): no local CPU/RAM",
-          depth: 0,
-        },
-      ]),
-    );
+    const remoteOnly = sampleOf([
+      {
+        key: "remote:docs",
+        group: "mcp",
+        label: "docs (remote MCP): no local CPU/RAM",
+        depth: 0,
+      },
+    ]);
+    const groups = breakdown({
+      ...remoteOnly,
+      groups: remoteOnly.groups.map((group) =>
+        group.id === "mcp" ? { id: group.id, memory: 0, processes: 0 } : group,
+      ),
+    });
     const harness = groups[1];
     expect(harness?.empty).toBe(true);
     expect(harness?.cpu).toBe("—");
@@ -62,6 +66,10 @@ describe("breakdown", () => {
     const remote = groups[2]?.rows[0];
     expect(remote?.cpu).toBe("—");
     expect(remote?.memory).toBe("—");
+    // The group has a row to open even though there is no local number to total.
+    expect(groups[2]?.empty).toBe(false);
+    expect(groups[2]?.cpu).toBe("—");
+    expect(groups[2]?.memory).toBe("—");
   });
 
   it("gives every group only its own rows, in the order the sample lists them", () => {

@@ -190,6 +190,41 @@ describe("ResourceHeader", () => {
     expect(window.localStorage.getItem("bn.resource-monitor.groups")).toBe("opencode");
   });
 
+  it("opens a group that has only remote rows, with its subtotal still a dash", async () => {
+    const remoteOnly: ResourceSample = {
+      time: 0,
+      groups: [
+        { id: "opencode", memory: 0, processes: 0 },
+        { id: "harness", memory: 0, processes: 0 },
+        { id: "mcp", memory: 0, processes: 0 },
+        { id: "shared", memory: 0, processes: 0 },
+        { id: "unattributed", memory: 0, processes: 0 },
+      ],
+      system: { usedMemory: 1, totalMemory: 2 },
+      rows: [
+        {
+          key: "remote:docs",
+          group: "mcp",
+          label: "docs (remote MCP): no local CPU/RAM",
+          depth: 0,
+        },
+      ],
+    };
+    const host = mount({ value: remoteOnly });
+    open(host);
+    await Promise.resolve();
+    const groups = [...popover(host).querySelectorAll(".bn-rm__group")];
+    const mcp = groups[2];
+    expect(mcp?.hasAttribute("disabled")).toBe(false);
+    expect(mcp?.textContent).toContain("—");
+    click(mcp);
+    await Promise.resolve();
+    expect(mcp?.getAttribute("aria-expanded")).toBe("true");
+    expect(popover(host).querySelector(".bn-rm__row-label")?.textContent).toBe(
+      "docs (remote MCP): no local CPU/RAM",
+    );
+  });
+
   it("remembers the expanded groups on this device", async () => {
     window.localStorage.setItem("bn.resource-monitor.groups", "mcp");
     const host = mount({ value: sample });
