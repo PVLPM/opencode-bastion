@@ -1,4 +1,4 @@
-import { GROUP_LABEL, type ResourceSample, type ServerLink } from "./types";
+import type { ResourceSample } from "./types";
 
 const SPARK = "▁▂▃▄▅▆▇█";
 const UNITS = ["kB", "MB", "GB", "TB"];
@@ -41,12 +41,6 @@ export function totalMemory(sample: ResourceSample): number {
   return sum;
 }
 
-/** A configured endpoint as one line; a remote one cannot carry local CPU or RAM. */
-export function linkLine(link: ServerLink): string {
-  if (link.state === "remote") return `${link.name}: no local CPU/RAM`;
-  return `${link.name}: ${link.state}`;
-}
-
 export function formatSystem(sample: ResourceSample): string {
   const cpu = sample.system.cpuPct === undefined ? "" : `${formatCpu(sample.system.cpuPct)} · `;
   const used = gigabytes(sample.system.usedMemory);
@@ -61,6 +55,13 @@ export function windowSeries(history: readonly ResourceSample[]): readonly (numb
   return series;
 }
 
+/** The same window's private-memory total; every sample carries a known value. */
+export function memorySeries(history: readonly ResourceSample[]): readonly number[] {
+  const series: number[] = [];
+  for (const sample of history) series.push(totalMemory(sample));
+  return series;
+}
+
 /**
  * The chart and the sparkline scale to their window's own peak so a small,
  * steady load still has a readable shape; the numbers stay machine-normalized
@@ -72,9 +73,14 @@ export function seriesPeak(values: readonly (number | undefined)[]): number {
   return peak;
 }
 
-/** The scale caption both UIs show; a zero peak says so instead of inventing a range. */
+/** The CPU scale caption both UIs show; a zero peak says so instead of inventing a range. */
 export function peakLabel(values: readonly (number | undefined)[]): string {
   return `peak ${formatCpu(seriesPeak(values))}`;
+}
+
+/** The RAM scale caption; bytes are formatted like every other memory value. */
+export function memoryPeakLabel(values: readonly (number | undefined)[]): string {
+  return `peak ${formatMemory(seriesPeak(values))}`;
 }
 
 /** One SVG path per run of known values; an unknown sample breaks the line. */
@@ -130,23 +136,4 @@ export function sparkline(values: readonly (number | undefined)[]): string {
 export function footerLine(sample: ResourceSample | undefined): string | undefined {
   if (sample === undefined) return undefined;
   return `CPU ${formatCpu(totalCpu(sample))} · RAM ${formatMemory(totalMemory(sample))}`;
-}
-
-export function formatDetails(sample: ResourceSample, links: readonly ServerLink[]): string {
-  const lines = [
-    `CPU ${formatCpu(totalCpu(sample))} · RAM ${formatMemory(totalMemory(sample))}`,
-    formatSystem(sample),
-    "",
-  ];
-  for (const group of sample.groups) {
-    // D8: a shared service belongs to the total too, and says so.
-    const label =
-      group.id === "shared" ? "Shared services (also used by other apps)" : GROUP_LABEL[group.id];
-    const cpu = formatCpu(group.cpuPct).padStart(5);
-    lines.push(`${label.padEnd(40)} ${cpu}  ${formatMemory(group.memory)}`);
-  }
-  if (links.length > 0) {
-    lines.push("", `Linked: ${links.map(linkLine).join(", ")}`);
-  }
-  return lines.join("\n");
 }

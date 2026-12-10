@@ -1,6 +1,7 @@
 import type { ResourceSource } from "../src/modules/resource-monitor/client";
 import { ResourceHeader } from "../src/modules/resource-monitor/gui/header";
-import type { ResourceSample, ServerLink } from "../src/modules/resource-monitor/model/types";
+import type { ComponentRow, ResourceSample } from "../src/modules/resource-monitor/model/types";
+import { ui } from "./ui";
 
 /** A fixed epoch, so screenshots and the demo are reproducible. */
 const START = Date.UTC(2026, 11, 10, 21, 0, 0);
@@ -33,6 +34,75 @@ function groups(total: number, memoryScale: number): ResourceSample["groups"] {
   ];
 }
 
+const ROWS: readonly ComponentRow[] = [
+  {
+    key: "server",
+    group: "opencode",
+    label: "Server + JS plugins (shared runtime)",
+    detail: "opencode-bastion, superpowers, oh-my-opencode-slim",
+    depth: 0,
+    memory: 386 * MEBIBYTE,
+    cpuPct: 2.1,
+  },
+  {
+    key: "desktop",
+    group: "opencode",
+    label: "OpenCode.exe · pid 45160",
+    detail: "Desktop app",
+    depth: 0,
+    memory: 118 * MEBIBYTE,
+    cpuPct: 0.3,
+  },
+  {
+    key: "renderer",
+    group: "opencode",
+    label: "OpenCode.exe · pid 15620",
+    depth: 1,
+    memory: 64 * MEBIBYTE,
+    cpuPct: 0.2,
+  },
+  {
+    key: "gpu",
+    group: "opencode",
+    label: "OpenCode.exe · pid 23880",
+    depth: 1,
+    memory: 52 * MEBIBYTE,
+  },
+  {
+    key: "claude",
+    group: "harness",
+    label: "claude",
+    depth: 0,
+    memory: 148 * MEBIBYTE,
+    cpuPct: 0.9,
+  },
+  {
+    key: "playwright",
+    group: "mcp",
+    label: "playwright",
+    depth: 0,
+    memory: 56 * MEBIBYTE,
+    cpuPct: 0.1,
+  },
+  { key: "shadcn", group: "mcp", label: "shadcn", depth: 0, memory: 39 * MEBIBYTE },
+  { key: "docs", group: "mcp", label: "docs (remote MCP): no local CPU/RAM", depth: 0 },
+  {
+    key: "hindsight",
+    group: "shared",
+    label: "hindsight",
+    depth: 0,
+    memory: 96 * MEBIBYTE,
+    cpuPct: 0.1,
+  },
+  {
+    key: "postgres",
+    group: "shared",
+    label: "postgres.exe · pid 10488",
+    depth: 0,
+    memory: 22 * MEBIBYTE,
+  },
+];
+
 function samples(): readonly ResourceSample[] {
   const history: ResourceSample[] = [];
   for (let index = 0; index < SAMPLE_COUNT; index += 1) {
@@ -50,27 +120,40 @@ function samples(): readonly ResourceSample[] {
       });
       continue;
     }
-    history.push({
+    const sample: ResourceSample = {
       time,
       groups: groups(wave(index), index * 0.4),
       system: { ...SYSTEM },
-    });
+    };
+    history.push(index === SAMPLE_COUNT - 1 ? { ...sample, rows: ROWS } : sample);
   }
   return history;
 }
 
-const LINKS: readonly ServerLink[] = [
-  { name: "hindsight", source: "plugin", state: "local" },
-  { name: "docs", source: "mcp", state: "remote" },
-];
+/** A snapshot recorded from this machine, injected by the screenshot driver. */
+interface SnapshotFixture {
+  readonly history: readonly ResourceSample[];
+  readonly sample?: ResourceSample;
+}
+
+declare global {
+  var __RM_SNAPSHOT__: SnapshotFixture | undefined;
+}
 
 /** A static 60 s window shaped like a real one; no host is involved. */
 function previewSource(): ResourceSource {
+  const injected = globalThis.__RM_SNAPSHOT__;
+  if (injected !== undefined) {
+    return {
+      sample: () => injected.sample ?? injected.history[injected.history.length - 1],
+      history: () => injected.history,
+      connected: () => true,
+    };
+  }
   const history = samples();
   return {
     sample: () => history[history.length - 1],
     history: () => history,
-    links: () => LINKS,
     connected: () => true,
   };
 }
@@ -83,7 +166,7 @@ export function ResourceScene(props: { width: number; compact: boolean; label: s
         <span class="pv-header__name">Ship the pricing page</span>
         <span class="pv-header__meta">Build · Mock Model</span>
       </div>
-      <ResourceHeader source={previewSource()} compact={props.compact} />
+      <ResourceHeader source={previewSource()} compact={props.compact} ui={ui} />
     </div>
   );
 }

@@ -10,7 +10,7 @@ const log = (message: string, cause: unknown): void => {
   console.error(`[bastion] ${message}`, cause);
 };
 
-export type ResourceMonitorGuiContext = Pick<Context, "add" | "client">;
+export type ResourceMonitorGuiContext = Pick<Context, "add" | "client" | "ui">;
 
 /**
  * One mounted header slot owns one subscription: the client lives exactly as
@@ -25,5 +25,5 @@ export function ResourceSlot(props: { ctx: ResourceMonitorGuiContext; compact: b
     log,
   });
   onCleanup(client.dispose);
-  return <ResourceHeader source={client} compact={props.compact} />;
+  return <ResourceHeader source={client} compact={props.compact} ui={props.ctx.ui} />;
 }

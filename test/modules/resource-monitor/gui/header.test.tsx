@@ -1,125 +1,231 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { ResourceSource } from "../../../../src/modules/resource-monitor/client";
 import { ResourceHeader } from "../../../../src/modules/resource-monitor/gui/header";
 import type {
+  ComponentRow,
   ResourceSample,
-  ServerLink,
 } from "../../../../src/modules/resource-monitor/model/types";
+import { uiStub } from "./ui-stub";
+
+const MB = 1024 * 1024;
+
+const rows: readonly ComponentRow[] = [
+  {
+    key: "desktop:10",
+    group: "opencode",
+    label: "OpenCode.exe · pid 10",
+    depth: 0,
+    cpuPct: 1,
+    memory: 300 * MB,
+  },
+  {
+    key: "runtime:20",
+    group: "opencode",
+    label: "Server + JS plugins (shared runtime)",
+    detail: "hindsight",
+    depth: 1,
+    cpuPct: 2,
+    memory: 100 * MB,
+  },
+  {
+    key: "calls:30",
+    group: "mcp",
+    label: "postgres.exe · pid 30",
+    depth: 0,
+    cpuPct: 0.5,
+    memory: 50 * MB,
+  },
+  {
+    key: "remote:calls",
+    group: "mcp",
+    label: "calls (remote MCP): no local CPU/RAM",
+    depth: 0,
+  },
+];
 
 const sample: ResourceSample = {
   time: 0,
   groups: [
-    { id: "opencode", cpuPct: 6.25, memory: 512 * 1024 * 1024, processes: 2 },
+    { id: "opencode", cpuPct: 3, memory: 400 * MB, processes: 2 },
     { id: "harness", memory: 0, processes: 0 },
-    { id: "mcp", memory: 0, processes: 0 },
+    { id: "mcp", cpuPct: 0.5, memory: 50 * MB, processes: 2 },
     { id: "shared", memory: 0, processes: 0 },
     { id: "unattributed", memory: 0, processes: 0 },
   ],
   system: { usedMemory: 1, totalMemory: 2 },
+  rows,
 };
 
 interface SourceOptions {
   readonly value: ResourceSample | undefined;
-  readonly links?: readonly ServerLink[];
   readonly connected?: boolean;
+  readonly history?: readonly ResourceSample[];
 }
 
 function source(options: SourceOptions): ResourceSource {
   const [sampleValue] = createSignal(options.value);
-  const [history] = createSignal(options.value === undefined ? [] : [options.value]);
-  const [links] = createSignal<readonly ServerLink[]>(options.links ?? []);
+  const [history] = createSignal(
+    options.history ?? (options.value === undefined ? [] : [options.value]),
+  );
   const [connected] = createSignal(options.connected ?? true);
-  return { sample: sampleValue, history, links, connected };
+  return { sample: sampleValue, history, connected };
 }
 
 let dispose: (() => void) | undefined;
+beforeEach(() => {
+  window.localStorage.clear();
+});
 afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
 });
 
-function mount(options: SourceOptions, compact: boolean) {
+function mount(options: SourceOptions, compact = false) {
   const host = document.createElement("div");
   document.body.append(host);
-  dispose = render(() => <ResourceHeader source={source(options)} compact={compact} />, host);
+  dispose = render(
+    () => <ResourceHeader source={source(options)} compact={compact} ui={uiStub} />,
+    host,
+  );
   return host;
 }
 
 function open(host: HTMLElement): void {
-  host.querySelector("button")?.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+  host
+    .querySelector(".bn-rm__button")
+    ?.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+}
+
+function click(element: Element | null | undefined): void {
+  if (!(element instanceof HTMLElement)) throw new Error("missing element");
+  element.click();
+}
+
+function popover(host: HTMLElement): HTMLElement {
+  const element = host.querySelector<HTMLElement>(".bn-rm__popover");
+  if (element === null) throw new Error("popover is closed");
+  return element;
 }
 
 describe("ResourceHeader", () => {
   it("renders nothing before the first sample", () => {
-    expect(mount({ value: undefined }, false).querySelector(".bn-rm")).toBeNull();
+    expect(mount({ value: undefined }).querySelector(".bn-rm")).toBeNull();
   });
 
-  it("shows CPU and RAM in the full form and only CPU when compact", () => {
-    const full = mount({ value: sample }, false);
-    expect(full.textContent).toContain("6.3%");
-    expect(full.textContent).toContain("512 MB");
+  it("pairs an icon with each value and shows only CPU when compact", () => {
+    const full = mount({ value: sample });
+    expect(full.textContent).toContain("3.5%");
+    expect(full.textContent).toContain("450 MB");
+    expect(full.querySelectorAll(".bn-rm__icon")).toHaveLength(2);
     dispose?.();
     dispose = undefined;
     const compact = mount({ value: sample }, true);
-    expect(compact.textContent).toContain("6.3%");
-    expect(compact.textContent).not.toContain("512 MB");
+    expect(compact.querySelectorAll(".bn-rm__icon")).toHaveLength(1);
+    expect(compact.textContent).toContain("3.5%");
+    expect(compact.textContent).not.toContain("450 MB");
   });
 
-  it("opens the chart on hover and closes on Escape", async () => {
-    const host = mount({ value: sample }, false);
-    const button = host.querySelector("button");
-    expect(button?.getAttribute("aria-expanded")).toBe("false");
+  it("stacks two labelled charts over one shared 60 s axis", async () => {
+    const host = mount({ value: sample });
     open(host);
     await Promise.resolve();
-    expect(button?.getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector(".bn-rm__popover")).not.toBeNull();
-    expect(host.querySelector(".bn-rm__peak")?.textContent).toBe("peak 6.3%");
-    expect(host.querySelector(".bn-rm__chart")?.getAttribute("aria-label")).toBe(
-      "CPU over the last 60 seconds, peak 6.3%",
+    const charts = [...popover(host).querySelectorAll(".bn-rm__chart")];
+    expect(charts.map((chart) => chart.getAttribute("aria-label"))).toEqual([
+      "CPU over the last 60 seconds, peak 3.5%",
+      "RAM over the last 60 seconds, peak 450 MB",
+    ]);
+    const scales = [...popover(host).querySelectorAll(".bn-rm__scale")].map((scale) =>
+      [...scale.querySelectorAll("span")].map((span) => span.textContent),
     );
-    button?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await Promise.resolve();
-    expect(button?.getAttribute("aria-expanded")).toBe("false");
+    expect(scales).toEqual([
+      ["peak 3.5%", "0"],
+      ["peak 450 MB", "0"],
+    ]);
+    const axis = [...popover(host).querySelectorAll(".bn-rm__axis span")].map(
+      (span) => span.textContent,
+    );
+    expect(axis).toEqual(["60s", "now"]);
   });
 
-  it("draws the flat baseline and labels a zero peak", async () => {
-    const noCpu: ResourceSample = {
+  it("draws a flat baseline and a zero peak when no sample has CPU", async () => {
+    const flat: ResourceSample = {
       time: 0,
       groups: [{ id: "opencode", memory: 1024, processes: 1 }],
       system: { usedMemory: 1, totalMemory: 2 },
     };
-    const host = mount({ value: noCpu }, false);
+    const host = mount({ value: flat });
     open(host);
     await Promise.resolve();
-    expect(host.querySelector(".bn-rm__peak")?.textContent).toBe("peak 0%");
-    const paths = [...host.querySelectorAll(".bn-rm__chart path")];
+    expect(popover(host).querySelector(".bn-rm__scale span")?.textContent).toBe("peak 0%");
+    const cpuChart = popover(host).querySelectorAll(".bn-rm__chart")[0];
+    const paths = [...(cpuChart?.querySelectorAll("path.bn-rm__line") ?? [])];
     expect(paths).toHaveLength(1);
-    expect(paths[0]?.getAttribute("d")).toBe("M 0 48 L 220 48");
+    expect(paths[0]?.getAttribute("d")).toBe("M 0 34 L 200 34");
   });
 
-  it("marks the shared group and says a remote endpoint has no local CPU or RAM", async () => {
-    const host = mount(
-      {
-        value: sample,
-        links: [{ name: "docs", source: "mcp", state: "remote" }],
-      },
-      false,
-    );
+  it("keeps every group collapsed with its subtotal until its chevron is used", async () => {
+    const host = mount({ value: sample });
     open(host);
     await Promise.resolve();
-    expect(host.querySelector(".bn-rm__popover")?.textContent).toContain("Shared services");
-    expect(host.querySelector(".bn-rm__popover")?.textContent).toContain("docs: no local CPU/RAM");
+    const [opencode, harness] = [...popover(host).querySelectorAll(".bn-rm__group")];
+    expect(popover(host).querySelector(".bn-rm__rows")).toBeNull();
+    expect(opencode?.getAttribute("aria-expanded")).toBe("false");
+    expect(opencode?.textContent).toContain("OpenCode");
+    expect(opencode?.textContent).toContain("400 MB");
+    expect(harness?.textContent).toContain("—");
+    expect(harness?.hasAttribute("disabled")).toBe(true);
+
+    click(opencode);
+    await Promise.resolve();
+    expect(opencode?.getAttribute("aria-expanded")).toBe("true");
+    const labels = [...popover(host).querySelectorAll(".bn-rm__row-label")].map(
+      (label) => label.textContent,
+    );
+    expect(labels).toEqual(["OpenCode.exe · pid 10", "Server + JS plugins (shared runtime)"]);
+    expect(popover(host).querySelector(".bn-rm__row-detail")?.textContent).toBe("hindsight");
+    expect(window.localStorage.getItem("bn.resource-monitor.groups")).toBe("opencode");
+  });
+
+  it("remembers the expanded groups on this device", async () => {
+    window.localStorage.setItem("bn.resource-monitor.groups", "mcp");
+    const host = mount({ value: sample });
+    open(host);
+    await Promise.resolve();
+    const labels = [...popover(host).querySelectorAll(".bn-rm__row-label")].map(
+      (label) => label.textContent,
+    );
+    expect(labels).toContain("calls (remote MCP): no local CPU/RAM");
+    expect(popover(host).querySelectorAll(".bn-rm__rows")).toHaveLength(1);
+  });
+
+  it("expands and collapses every group from one header button", async () => {
+    const host = mount({ value: sample });
+    open(host);
+    await Promise.resolve();
+    const button = popover(host).querySelector(".bn-rm__icon-button");
+    expect(button?.getAttribute("aria-label")).toBe("Expand all groups");
+
+    click(button);
+    await Promise.resolve();
+    expect(popover(host).querySelectorAll(".bn-rm__rows")).toHaveLength(2);
+    expect(button?.getAttribute("aria-label")).toBe("Collapse all groups");
+    expect(window.localStorage.getItem("bn.resource-monitor.groups")).toBe("opencode,mcp");
+
+    click(button);
+    await Promise.resolve();
+    expect(popover(host).querySelectorAll(".bn-rm__rows")).toHaveLength(0);
+    expect(window.localStorage.getItem("bn.resource-monitor.groups")).toBe("");
   });
 
   it("renders dashes instead of frozen numbers while the stream is stale", () => {
-    const host = mount({ value: sample, connected: false }, false);
+    const host = mount({ value: sample, connected: false });
     const text = host.textContent ?? "";
     expect(text).toContain("—");
-    expect(text).not.toContain("6.3%");
-    expect(text).not.toContain("512 MB");
+    expect(text).not.toContain("3.5%");
+    expect(text).not.toContain("450 MB");
   });
 });

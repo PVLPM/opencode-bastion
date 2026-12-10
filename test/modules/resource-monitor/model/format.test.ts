@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   chartSegments,
   formatCpu,
-  formatDetails,
   formatMemory,
   formatSystem,
-  linkLine,
+  memoryPeakLabel,
+  memorySeries,
   peakLabel,
   seriesPeak,
   sparkline,
@@ -74,33 +74,6 @@ describe("sparkline", () => {
   });
 });
 
-describe("formatDetails", () => {
-  it("lists every group, the shared mark, the system line and the linked endpoints", () => {
-    const text = formatDetails(sample, [{ name: "hindsight", source: "plugin", state: "local" }]);
-    expect(text).toContain("OpenCode");
-    expect(text).toContain("Agent harnesses");
-    expect(text).toContain("MCP servers");
-    expect(text).toContain("Shared services (also used by other apps)");
-    expect(text).toContain("Unattributed");
-    expect(text).toContain("System 42%");
-    expect(text).toContain("hindsight: local");
-  });
-});
-
-describe("linkLine", () => {
-  it("says a remote endpoint carries no local CPU or RAM", () => {
-    expect(linkLine({ name: "docs", source: "mcp", state: "remote" })).toBe(
-      "docs: no local CPU/RAM",
-    );
-    expect(linkLine({ name: "hindsight", source: "plugin", state: "local" })).toBe(
-      "hindsight: local",
-    );
-    expect(linkLine({ name: "hindsight", source: "plugin", state: "unresolved" })).toBe(
-      "hindsight: unresolved",
-    );
-  });
-});
-
 describe("windowSeries", () => {
   it("projects history onto total CPU and keeps unknown points as gaps", () => {
     const unknown: ResourceSample = {
@@ -128,6 +101,26 @@ describe("peakLabel", () => {
   it("labels the peak in the same formatting as every other CPU value", () => {
     expect(peakLabel([2, 6.25, undefined])).toBe("peak 6.3%");
     expect(peakLabel([])).toBe("peak 0%");
+  });
+});
+
+describe("memorySeries and memoryPeakLabel", () => {
+  it("projects history onto private memory and labels the peak in bytes", () => {
+    const history: ResourceSample[] = [
+      {
+        time: 1,
+        groups: [{ id: "opencode", memory: 512 * 1024 * 1024, processes: 1 }],
+        system: { usedMemory: 1, totalMemory: 2 },
+      },
+      {
+        time: 2,
+        groups: [{ id: "opencode", memory: 1024 ** 3, processes: 1 }],
+        system: { usedMemory: 1, totalMemory: 2 },
+      },
+    ];
+    expect(memorySeries(history)).toEqual([512 * 1024 * 1024, 1024 ** 3]);
+    expect(memoryPeakLabel(memorySeries(history))).toBe("peak 1.0 GB");
+    expect(memoryPeakLabel([])).toBe("peak 0 B");
   });
 });
 

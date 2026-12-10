@@ -1,38 +1,51 @@
-import { For, Show, createSignal } from "solid-js";
+import type { Ui } from "@opencode/plugin/gui";
+import { For, Show, createSignal, createUniqueId } from "solid-js";
 
 import type { ResourceSource } from "../client";
+import { breakdown, type BreakdownGroup, type BreakdownRow } from "../model/breakdown";
 import {
   formatCpu,
   formatMemory,
   formatSystem,
-  linkLine,
+  memoryPeakLabel,
+  memorySeries,
   peakLabel,
   totalCpu,
   totalMemory,
   windowSeries,
 } from "../model/format";
-import { GROUP_LABEL } from "../model/types";
+import type { GroupId } from "../model/types";
 import { Chart } from "./chart";
+import { everyGroupExpanded, readExpanded, writeExpanded } from "./group-store";
+import { MetricIcon } from "./metric-icon";
 
 interface ResourceHeaderProps {
   readonly source: ResourceSource;
   /** The title needs the room: keep the CPU only and move the rest into the popover. */
   readonly compact: boolean;
+  readonly ui: Pick<Ui, "Icon" | "Tooltip">;
+}
+
+function indent(depth: number): string {
+  return `${20 + depth * 10}px`;
 }
 
 /**
  * The session header's compact CPU/RAM line. It renders nothing until the first
  * sample arrives, and a stale stream shows dashes rather than frozen numbers.
- * Hover or focus opens the 60 s chart and the group breakdown.
+ * Hover or focus opens the two 60 s charts and the group breakdown; each group
+ * keeps its own disclosure, and one icon button expands or collapses them all.
  */
 export function ResourceHeader(props: ResourceHeaderProps) {
+  const Icon = props.ui.Icon;
+  const Tooltip = props.ui.Tooltip;
   const [hover, setHover] = createSignal(false);
   const [focused, setFocused] = createSignal(false);
+  const [expanded, setExpanded] = createSignal<ReadonlySet<GroupId>>(
+    readExpanded(window.localStorage),
+  );
+  const popoverId = createUniqueId();
   const open = (): boolean => hover() || focused();
-  const close = (): void => {
-    setHover(false);
-    setFocused(false);
-  };
 
   const fresh = (): boolean => props.source.sample() !== undefined && props.source.connected();
   const cpu = (): string => {
@@ -43,65 +56,176 @@ export function ResourceHeader(props: ResourceHeaderProps) {
     const sample = props.source.sample();
     return sample === undefined || !fresh() ? "—" : formatMemory(totalMemory(sample));
   };
-  const series = (): readonly (number | undefined)[] => windowSeries(props.source.history());
   const label = (): string => {
     const head = `Resource Monitor: CPU ${cpu()}`;
     return props.compact ? head : `${head}, RAM ${memory()}`;
   };
 
+  const groups = (): readonly BreakdownGroup[] => {
+    const sample = props.source.sample();
+    return sample === undefined ? [] : breakdown(sample);
+  };
+  const cpuSeries = (): readonly (number | undefined)[] => windowSeries(props.source.history());
+  const ramSeries = (): readonly number[] => memorySeries(props.source.history());
+  const allExpanded = (): boolean => everyGroupExpanded(groups(), expanded());
+
+  const persist = (ids: ReadonlySet<GroupId>): void => {
+    setExpanded(ids);
+    writeExpanded(window.localStorage, ids);
+  };
+  const toggleGroup = (id: GroupId): void => {
+    const next = new Set(expanded());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    persist(next);
+  };
+  const toggleAll = (): void => {
+    if (allExpanded()) {
+      persist(new Set());
+      return;
+    }
+    const all = new Set<GroupId>();
+    for (const group of groups()) if (!group.empty) all.add(group.id);
+    persist(all);
+  };
+
+  const close = (): void => {
+    setHover(false);
+    setFocused(false);
+  };
+
   return (
     <Show when={props.source.sample()}>
       {(sample) => (
-        <div class="bn-rm">
+        <div
+          class="bn-rm"
+          onPointerEnter={() => setHover(true)}
+          onPointerLeave={() => setHover(false)}
+          onFocusIn={() => setFocused(true)}
+          onFocusOut={(event) => {
+            const next = event.relatedTarget;
+            if (next instanceof Node && event.currentTarget.contains(next)) return;
+            setFocused(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            close();
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          }}
+        >
           <button
             type="button"
             class="bn-rm__button"
             aria-expanded={open()}
+            aria-controls={popoverId}
             aria-label={label()}
-            onPointerEnter={() => setHover(true)}
-            onPointerLeave={() => setHover(false)}
-            onFocusIn={() => setFocused(true)}
-            onFocusOut={() => setFocused(false)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              close();
-              event.currentTarget.blur();
-            }}
+            onClick={() => setFocused(true)}
           >
-            <span class="bn-rm__cpu">{cpu()}</span>
+            <span class="bn-rm__metric">
+              <MetricIcon kind="cpu" class="bn-rm__icon" />
+              <span class="bn-rm__cpu">{cpu()}</span>
+            </span>
             <Show when={!props.compact}>
-              <span class="bn-rm__memory">{memory()}</span>
+              <span class="bn-rm__metric">
+                <MetricIcon kind="ram" class="bn-rm__icon" />
+                <span class="bn-rm__memory">{memory()}</span>
+              </span>
             </Show>
           </button>
 
           <Show when={open()}>
-            <div class="bn-rm__popover" role="dialog" aria-label="Resource Monitor">
-              <p class="bn-rm__peak">{peakLabel(series())}</p>
-              <Chart values={series()} />
+            <div id={popoverId} class="bn-rm__popover" role="dialog" aria-label="Resource Monitor">
+              <div class="bn-rm__charts">
+                <Chart
+                  title="CPU"
+                  values={cpuSeries()}
+                  peak={peakLabel(cpuSeries())}
+                  aria={`CPU over the last 60 seconds, ${peakLabel(cpuSeries())}`}
+                />
+                <Chart
+                  title="RAM"
+                  values={ramSeries()}
+                  peak={memoryPeakLabel(ramSeries())}
+                  aria={`RAM over the last 60 seconds, ${memoryPeakLabel(ramSeries())}`}
+                />
+                <div class="bn-rm__axis" aria-hidden="true">
+                  <span>60s</span>
+                  <span>now</span>
+                </div>
+              </div>
+
+              <div class="bn-rm__head">
+                <span class="bn-rm__head-label">Groups</span>
+                <Tooltip value={allExpanded() ? "Collapse all groups" : "Expand all groups"}>
+                  <button
+                    type="button"
+                    class="bn-rm__icon-button"
+                    aria-label={allExpanded() ? "Collapse all groups" : "Expand all groups"}
+                    onClick={toggleAll}
+                  >
+                    <Icon name={allExpanded() ? "collapse" : "expand"} size="small" />
+                  </button>
+                </Tooltip>
+              </div>
+
               <ul class="bn-rm__groups">
-                <For each={sample().groups}>
-                  {(group) => (
-                    <li class="bn-rm__group">
-                      <span class="bn-rm__group-label">
-                        {GROUP_LABEL[group.id]}
-                        <Show when={group.id === "shared"}>
-                          <span class="bn-rm__tag" title="Also used by other apps">
-                            shared
+                <For each={groups()}>
+                  {(group) => {
+                    const isOpen = (): boolean => expanded().has(group.id);
+                    return (
+                      <li class="bn-rm__group-item">
+                        <button
+                          type="button"
+                          class="bn-rm__group"
+                          aria-expanded={isOpen()}
+                          aria-controls={`${popoverId}-${group.id}`}
+                          disabled={group.empty}
+                          onClick={() => toggleGroup(group.id)}
+                        >
+                          <span class="bn-rm__chevron" aria-hidden="true">
+                            <Show when={!group.empty}>
+                              <Icon
+                                name={isOpen() ? "chevron-down" : "chevron-right"}
+                                size="small"
+                              />
+                            </Show>
                           </span>
+                          <span class="bn-rm__group-label">{group.label}</span>
+                          <span class="bn-rm__num">{group.cpu}</span>
+                          <span class="bn-rm__num bn-rm__num--dim">{group.memory}</span>
+                        </button>
+                        <Show when={isOpen() && !group.empty}>
+                          <ul class="bn-rm__rows" id={`${popoverId}-${group.id}`}>
+                            <For each={group.rows}>
+                              {(row: BreakdownRow) => (
+                                <li
+                                  class="bn-rm__row"
+                                  style={{ "padding-left": indent(row.depth) }}
+                                >
+                                  <span class="bn-rm__row-label" title={row.label}>
+                                    {row.label}
+                                  </span>
+                                  <span class="bn-rm__num">{row.cpu}</span>
+                                  <span class="bn-rm__num bn-rm__num--dim">{row.memory}</span>
+                                  <Show when={row.detail}>
+                                    {(detail) => (
+                                      <span class="bn-rm__row-detail" title={detail()}>
+                                        {detail()}
+                                      </span>
+                                    )}
+                                  </Show>
+                                </li>
+                              )}
+                            </For>
+                          </ul>
                         </Show>
-                      </span>
-                      <span class="bn-rm__group-cpu">{formatCpu(group.cpuPct)}</span>
-                      <span class="bn-rm__group-memory">{formatMemory(group.memory)}</span>
-                    </li>
-                  )}
+                      </li>
+                    );
+                  }}
                 </For>
               </ul>
+
               <p class="bn-rm__system">{formatSystem(sample())}</p>
-              <Show when={props.source.links().length > 0}>
-                <ul class="bn-rm__links">
-                  <For each={props.source.links()}>{(link) => <li>{linkLine(link)}</li>}</For>
-                </ul>
-              </Show>
             </div>
           </Show>
         </div>
