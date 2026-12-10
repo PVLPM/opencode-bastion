@@ -67,13 +67,20 @@ export function createSettingsStore(
   emit: (settings: Settings) => Promise<void>,
 ): SettingsStore {
   const get = async (): Promise<Settings> => parseSettings(await storage.get(SETTINGS_KEY));
+  const write = async (patch: Partial<Settings>): Promise<Settings> => {
+    const settings: Settings = { ...(await get()), ...patch };
+    await storage.set(SETTINGS_KEY, settings);
+    await emit(settings);
+    return settings;
+  };
+  // Writes run one at a time so two quick toggles cannot overwrite each other.
+  let queue: Promise<unknown> = Promise.resolve();
   return {
     get,
-    async set(patch) {
-      const settings: Settings = { ...(await get()), ...patch };
-      await storage.set(SETTINGS_KEY, settings);
-      await emit(settings);
-      return settings;
+    set(patch) {
+      const result = queue.then(() => write(patch));
+      queue = result.catch(() => undefined);
+      return result;
     },
   };
 }

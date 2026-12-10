@@ -91,4 +91,13 @@ describe("createSettingsStore", () => {
     expect(saved.get("settings")).toEqual({ agentFleet: false, resourceMonitor: true });
     expect(emitted).toEqual([{ agentFleet: false, resourceMonitor: true }]);
   });
+
+  it("overlapping sets keep both changes", async () => {
+    const { storage, saved } = memoryStorage(undefined);
+    const store = createSettingsStore(storage, async () => {});
+
+    await Promise.all([store.set({ agentFleet: false }), store.set({ resourceMonitor: false })]);
+
+    expect(saved.get("settings")).toEqual({ agentFleet: false, resourceMonitor: false });
+  });
 });
