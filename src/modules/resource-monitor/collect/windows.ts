@@ -1,7 +1,7 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
 import type { ProcessRow, RawSnapshot, SystemRow } from "../model/types";
-import { trackedKeys } from "./tracked";
+import { enrichTracked } from "./tracked";
 import type { Collector } from "./types";
 import { parseSpi } from "./windows/spi";
 
@@ -114,18 +114,16 @@ export function createWindowsCollector(cores: number, rootPid = process.pid): Co
       const time = Date.now();
       const bytes = querySpi();
       const rows = parseSpi(bytes, ptr(bytes), time);
-      const tracked = trackedKeys(rows, rootPid, process.execPath, true, commandOf);
       const live = new Set<string>();
       for (const row of rows) live.add(row.key);
       for (const key of commands.keys()) {
         if (!live.has(key)) commands.delete(key);
       }
-      const enriched = rows.map((row) => {
-        if (!tracked.has(row.key)) return row;
-        const command = commandOf(row);
-        return command === undefined ? row : { ...row, command };
-      });
-      return { time, processes: enriched, system: { ...systemTimes(), ...memory() } };
+      const processes = enrichTracked(rows, rootPid, process.execPath, true, commandOf, (row) => ({
+        cpuTime: row.cpuTime,
+        memory: row.memory,
+      }));
+      return { time, processes, system: { ...systemTimes(), ...memory() } };
     },
   };
 }

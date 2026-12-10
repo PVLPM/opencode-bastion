@@ -1,0 +1,173 @@
+import { dlopen, FFIType } from "bun:ffi";
+
+import type { ProcessRow, RawSnapshot, SystemRow } from "../model/types";
+import { decodeRusage, decodeTaskInfo } from "./darwin/task";
+import { enrichTracked } from "./tracked";
+import type { Collector } from "./types";
+
+const PROC_ALL_PIDS = 1;
+const PROC_PIDTBSDINFO = 3;
+const RUSAGE_INFO_V4 = 4;
+const HOST_CPU_LOAD_INFO = 3;
+const HOST_VM_INFO64 = 4;
+const TICKS_PER_SECOND = 100;
+const PID_BYTES = 4;
+const TASK_INFO_BYTES = 136;
+const RUSAGE_BYTES = 96;
+const PATH_BYTES = 4096;
+const CPU_LOAD_INTS = 4;
+const VM_INFO_INTS = 64;
+const VM_FREE = 0;
+const VM_INACTIVE = 8;
+const VM_SPECULATIVE = 92;
+const UINT32_RANGE = 2 ** 32;
+
+function wrapDelta(current: number, previous: number): number {
+  const delta = current - previous;
+  return delta < 0 ? delta + UINT32_RANGE : delta;
+}
+
+export function createDarwinCollector(cores: number): Collector {
+  const lib = dlopen("/usr/lib/libSystem.B.dylib", {
+    proc_listpids: {
+      args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.i32],
+      returns: FFIType.i32,
+    },
+    proc_pidinfo: {
+      args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32],
+      returns: FFIType.i32,
+    },
+    proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
+    proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+    mach_host_self: { args: [], returns: FFIType.u32 },
+    host_statistics64: {
+      args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.ptr],
+      returns: FFIType.i32,
+    },
+    sysctlbyname: {
+      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64],
+      returns: FFIType.i32,
+    },
+  });
+  const procListpids = lib.symbols.proc_listpids;
+  const procPidinfo = lib.symbols.proc_pidinfo;
+  const procPidRusage = lib.symbols.proc_pid_rusage;
+  const procPidpath = lib.symbols.proc_pidpath;
+  const hostStatistics64 = lib.symbols.host_statistics64;
+  const sysctlbyname = lib.symbols.sysctlbyname;
+  const host = lib.symbols.mach_host_self();
+
+  function sysctl(name: string, size: number): Buffer {
+    const value = Buffer.alloc(size);
+    const length = new BigUint64Array([BigInt(size)]);
+    if (sysctlbyname(Buffer.from(`${name}\0`), value, length, null, 0n) !== 0) {
+      throw new Error(`sysctlbyname(${name}) failed`);
+    }
+    return value;
+  }
+
+  const pageSize = sysctl("hw.pagesize", 4).readUInt32LE(0);
+  const totalMemory = Number(sysctl("hw.memsize", 8).readBigUInt64LE(0));
+
+  let lastCpu = { user: 0, system: 0, idle: 0 };
+  let seenCpu = false;
+  const total = { user: 0, system: 0, idle: 0 };
+
+  function cpuTimes(): Pick<SystemRow, "busyTime" | "totalTime"> {
+    const load = Buffer.alloc(CPU_LOAD_INTS * 4);
+    const count = new Uint32Array([CPU_LOAD_INTS]);
+    if (hostStatistics64(host, HOST_CPU_LOAD_INFO, load, count) !== 0) {
+      throw new Error("host_statistics64(HOST_CPU_LOAD_INFO) failed");
+    }
+    const view = new DataView(load.buffer, load.byteOffset, load.byteLength);
+    const current = {
+      user: view.getUint32(0, true),
+      system: view.getUint32(4, true),
+      idle: view.getUint32(8, true),
+    };
+    if (!seenCpu) {
+      total.user = current.user;
+      total.system = current.system;
+      total.idle = current.idle;
+      seenCpu = true;
+    } else {
+      total.user += wrapDelta(current.user, lastCpu.user);
+      total.system += wrapDelta(current.system, lastCpu.system);
+      total.idle += wrapDelta(current.idle, lastCpu.idle);
+    }
+    lastCpu = current;
+    return {
+      busyTime: (total.user + total.system) / TICKS_PER_SECOND,
+      totalTime: (total.user + total.system + total.idle) / TICKS_PER_SECOND,
+    };
+  }
+
+  function memory(): Pick<SystemRow, "totalMemory" | "freeMemory"> {
+    const stats = Buffer.alloc(VM_INFO_INTS * 4);
+    const count = new Uint32Array([VM_INFO_INTS]);
+    if (hostStatistics64(host, HOST_VM_INFO64, stats, count) !== 0) {
+      throw new Error("host_statistics64(HOST_VM_INFO64) failed");
+    }
+    const view = new DataView(stats.buffer, stats.byteOffset, stats.byteLength);
+    const freePages =
+      view.getUint32(VM_FREE, true) +
+      view.getUint32(VM_INACTIVE, true) +
+      view.getUint32(VM_SPECULATIVE, true);
+    return { totalMemory, freeMemory: freePages * pageSize };
+  }
+
+  function commandOf(row: ProcessRow): string | undefined {
+    const path = Buffer.alloc(PATH_BYTES);
+    const length = procPidpath(row.pid, path, path.length);
+    return length > 0 ? path.toString("utf8", 0, length) : undefined;
+  }
+
+  function usageOf(pid: number): Pick<ProcessRow, "cpuTime" | "memory"> {
+    const buffer = Buffer.alloc(RUSAGE_BYTES);
+    if (procPidRusage(pid, RUSAGE_INFO_V4, buffer) !== 0) return { cpuTime: 0, memory: 0 };
+    const usage = decodeRusage(buffer);
+    return { cpuTime: usage.cpuSeconds, memory: usage.memory };
+  }
+
+  return {
+    cores,
+    snapshot(): RawSnapshot {
+      const time = Date.now();
+      const bytes = procListpids(PROC_ALL_PIDS, 0, null, 0);
+      if (bytes <= 0) throw new Error("proc_listpids failed");
+      const pids = Buffer.alloc(bytes);
+      const written = procListpids(PROC_ALL_PIDS, 0, pids, pids.length);
+      if (written < 0) throw new Error("proc_listpids failed");
+      const rows: ProcessRow[] = [];
+      for (let offset = 0; offset + PID_BYTES <= written; offset += PID_BYTES) {
+        const pid = pids.readInt32LE(offset);
+        if (pid <= 0) continue;
+        const info = Buffer.alloc(TASK_INFO_BYTES);
+        if (procPidinfo(pid, PROC_PIDTBSDINFO, 0n, info, info.length) <= 0) continue;
+        const task = decodeTaskInfo(info);
+        rows.push({
+          key: `${pid}:${task.startTime}`,
+          pid,
+          ppid: task.ppid,
+          name: task.name,
+          cpuTime: 0,
+          memory: 0,
+          startTime: task.startTime,
+        });
+      }
+      const processes = enrichTracked(
+        rows,
+        process.pid,
+        process.execPath,
+        false,
+        commandOf,
+        (row) => usageOf(row.pid),
+      );
+      return {
+        time,
+        processes,
+        system: { ...cpuTimes(), ...memory() },
+      };
+    },
+  };
+}

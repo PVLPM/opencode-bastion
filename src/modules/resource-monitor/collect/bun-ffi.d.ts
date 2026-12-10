@@ -18,7 +18,9 @@ declare module "bun:ffi" {
     readonly returns: number;
   }
 
-  export type SymbolFunction = (...args: readonly (number | ArrayBufferView | null)[]) => number;
+  export type SymbolFunction = (
+    ...args: readonly (number | bigint | ArrayBufferView | null)[]
+  ) => number;
 
   export interface Library<Symbols extends Readonly<Record<string, SymbolFunction>>> {
     readonly symbols: Symbols;

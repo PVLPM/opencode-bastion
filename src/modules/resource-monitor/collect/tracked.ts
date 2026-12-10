@@ -37,3 +37,21 @@ export function trackedKeys(
   }
   return keys;
 }
+
+/** Rows outside the tracked set keep CPU and memory 0; only tracked rows pay for usage and command. */
+export function enrichTracked(
+  rows: readonly ProcessRow[],
+  serverPid: number,
+  execPath: string,
+  caseInsensitive: boolean,
+  commandOf: (row: ProcessRow) => string | undefined,
+  usageOf: (row: ProcessRow) => Pick<ProcessRow, "cpuTime" | "memory">,
+): readonly ProcessRow[] {
+  const tracked = trackedKeys(rows, serverPid, execPath, caseInsensitive, commandOf);
+  return rows.map((row) => {
+    if (!tracked.has(row.key)) return row;
+    const enriched = { ...row, ...usageOf(row) };
+    const command = commandOf(row);
+    return command === undefined ? enriched : { ...enriched, command };
+  });
+}
