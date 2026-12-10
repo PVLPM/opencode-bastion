@@ -76,9 +76,9 @@ one and why.
 - [ ] Context: latest token-bearing assistant over the limit of the model that
       produced it; no ring for zero/unknown limits or after a completed
       compaction.
-- [ ] Lines are the session's cumulative diff, not exact per-agent attribution; the
-      card says so in a tooltip. An explicit empty snapshot skips the refresh but
-      keeps the last known count.
+- [ ] Lines are the session's whole cumulative diff, asked from its first user
+      message to its newest, not the newest turn and not exact per-agent
+      attribution; the card says so in a tooltip.
 - [ ] Effort comes only from the observed model variant.
 - [ ] Lanes: blocks come from assistant/idle boundaries, not event silence; past
       waiting is not drawn; handoffs need a confirmed child session id; no
@@ -116,9 +116,9 @@ These have produced real defects or are easy to get wrong:
 12. Rolling cost and token metrics: no roll on mount, unchanged value,
     theme/width change or reduced motion; only changed digits roll; the
     accessible text is the final formatted value.
-13. Line refresh: absent snapshot metadata still queries the diff; explicit
-    `files: []` keeps the last known cumulative count; a new completed turn with
-    changed files refetches, and an unchanged completed time does not.
+13. Line refresh: absent snapshot metadata still queries the diff; a completed
+    turn that reports no files still refetches the whole range; an unchanged
+    completed time and newest prompt do not.
 
 ## UI review
 

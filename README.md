@@ -1,11 +1,11 @@
 # OpenCode Bastion
 
-Agent Fleet for OpenCode Desktop. See what the orchestrator and its subagents in
-the open session are doing — status, live activity, duration, cost, context and
-changed lines — without leaving the conversation.
+Agent Fleet for OpenCode Desktop and the TUI. See what the orchestrator and its
+subagents in the open session are doing — status, live activity, duration, cost,
+context and changed lines — without leaving the conversation.
 
-Requires OpenCode Desktop 2.4.x or 2.5.x. Read-only: Bastion never starts, stops,
-approves or answers anything.
+Requires OpenCode Desktop or the `opencode` TUI, 2.4.x or 2.5.x. Read-only:
+Bastion never starts, stops, approves or answers anything.
 
 ![Animated Agent Fleet: six agents with delegation beams, a waiting agent, a failure and retry, a follow-up execution, and Agent Lanes](https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/agent-fleet.webp)
 
@@ -26,8 +26,13 @@ approves or answers anything.
 - **Agent Lanes** below the cards: one lane per session on a shared time axis,
   execution blocks as long as they ran, a live block reaching for now, and
   handoff curves from each delegation to the child run it fed. Fit shows the
-  whole session; Detail is a true time scale. Past waiting is not drawn because
-  OpenCode does not persist waiting intervals.
+  whole session; Detail is a true time scale, anchored so now stays at the right
+  edge, with zoom buttons that step between 40 and 1 px per second and remember
+  your pick. Past waiting is not drawn because OpenCode does not persist waiting
+  intervals.
+- **Agent Fleet in the TUI**: the same sections in a session panel — orchestrator,
+  active agents, a Finished group and a text timeline of the lanes — opened from
+  the palette (**Bastion: open Agent Fleet**).
 
 Open it from the pill, the session panel menu (**Agent Fleet**) or the command
 palette (**Open Agent Fleet**).
@@ -73,11 +78,10 @@ Add the absolute path of this folder to `plugins` in your OpenCode config
 - **Context** is the latest token-bearing assistant turn over the context limit
   of the model that produced those tokens. No limit, zero limit or a completed
   compaction shows no ring.
-- **Lines** come from each session's own cumulative file diff, refreshed after a
-  completed turn changes files. An explicit empty file list skips a refresh rather
-  than clearing an earlier count, so the last known diff stays until a later turn
-  changes it. They are not an exact per-agent attribution when agents touch the
-  same files; the card says so in a tooltip.
+- **Lines** come from each session's own cumulative file diff: the range from its
+  first prompt to its newest, refreshed after a completed turn. It is not an
+  exact per-agent attribution when agents touch the same files; the card says so
+  in a tooltip.
 - **Status** is shown only on evidence; anything else is Unknown (for example an
   interrupted session). A live Running or Needs you member also becomes Unknown
   while the host is disconnected; its recorded cost, tokens and history remain.

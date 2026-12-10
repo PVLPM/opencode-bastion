@@ -315,17 +315,23 @@ in the future.
 
 ### Fit and Detail
 
-Two scales share one axis:
-
-- **Detail** is linear, at the largest zoom that fits the visible width, chosen
-  from `[40, 20, 10, 5, 2, 1]` px/s. One pixel per second is the floor: below it
-  a minute-long block cannot carry its label, so long sessions scroll instead.
+- **Detail** is linear and right-anchored: now (or the last end when idle) sits at
+  the right inset and history grows to the left. Its scale is fixed at the zoom
+  the user picked, from `[40, 20, 10, 5, 2, 1]` px/s, default 5. Only the zoom-in
+  and zoom-out buttons next to the scale control change it; each step moves one
+  rung and the ends are disabled. One pixel per second is the floor: below it a
+  minute-long block cannot carry its label.
 - **Fit** maps the whole session into the visible width on a logarithmic age
   scale: `x = START_PAD + width × (1 − ln(1 + age/knee) / ln(1 + span/knee))`,
   with `knee = clamp(span/60, 5s, 300s)`. Recent minutes keep their room and
   older history compresses toward the left.
-- Until the user picks a scale, a session that Detail cannot show without
-  scrolling opens in Fit.
+- A short session leaves its empty time before the first block, never after now.
+  Detail grows a canvas wider than the viewport once its span at the picked zoom
+  outgrows the width; the region scrolls horizontally.
+- The panel opens in Detail. A long session therefore opens at the right edge and
+  scrolls back through history; picking Fit shows the whole session.
+- The last picked Detail zoom is remembered per window and applied on the next
+  mount and after a restart.
 
 The scale control is the native compact segmented control, built from a real
 radio group rather than ARIA-styled buttons. Its container is 24px high and
@@ -340,6 +346,9 @@ numerals, a transparent background and no per-item shadow; the selected label
 uses `--bn-text` and the others stay `--bn-muted`. The group keeps one Tab stop,
 arrow/Home/End movement and a 2px inset focus ring. The 36px Lanes bar keeps the
 control centered, so 6px of clearance sits above and below it.
+
+The Detail zoom-in and zoom-out buttons sit to its right, 24px square with the
+same radius and quiet color, and are disabled at the ends of the ladder.
 
 Fit maps age, so positions change as time advances. A position settles over 160ms,
 and only when its whole-pixel value changes, so subpixel drift does not cause
@@ -365,7 +374,8 @@ room before the now line.
 - The resize handle shows a 24×3 grip at rest, with a stronger state on hover,
   drag and focus.
 - It follows the newest work while the user is at the right edge. Once the user
-  scrolls back, updates leave the view alone. Picking a scale re-pins.
+  scrolls back, updates leave the view alone. Picking a scale or stepping the
+  zoom re-pins; scrolling back pauses live-follow and the right edge resumes it.
 - Dragging the handle is instant; collapse/expand animates the height. Both are
   keyboard accessible through the separator role.
 
@@ -529,16 +539,15 @@ labels and axis, which is why the panel is usable at 320px.
   no token metric and makes the family total absent; zero is shown when zero is
   the measured value. The context ring still measures the latest token-bearing
   assistant against its model's limit; it is not the cumulative total.
-- **Changes**: the session's own cumulative diff, refreshed from the latest
-  completed assistant turn. An explicit `files: []` describes only that turn, so
-  the refresh is skipped and the last known diff is kept until a later completed
-  turn changes files; only a scope or session change with no completed assistant
-  clears it. The line counts and the file count come from the same diff: `files`
-  counts distinct real paths, and a truncation sentinel (`more`) is not a file and
-  contributes no lines. A sentinel marks the diff partial: the card labels the
-  line count and the Changes row partial, and the tooltip explains that the
-  directory listing was truncated. It is not exact per-agent attribution when
-  agents edit the same files, and the card says so in a tooltip.
+- **Changes**: the session's own cumulative diff, asked from its first user
+  message to its newest after a turn completes, so the card shows the whole
+  session rather than its newest turn. The line counts and the file count come
+  from the same diff: `files` counts distinct real paths, and a truncation
+  sentinel (`more`) is not a file and contributes no lines. A sentinel marks the
+  diff partial: the card labels the line count and the Changes row partial, and
+  the tooltip explains that the directory listing was truncated. It is not exact
+  per-agent attribution when agents edit the same files, and the card says so in
+  a tooltip.
 - **Effort**: only the observed model variant, else absent.
 - **Status**: only the evidence table above; everything else is Unknown.
 - **Lanes**: only durable transcript evidence; past waiting is not drawn, and a

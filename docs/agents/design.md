@@ -123,15 +123,17 @@ Lanes:
       the child's left edge (call x for an inserted follow-up): one cubic, no
       elbow or caret, drawn once over 220ms; follow-ups use the tighter dash.
 - [ ] Connectors are quiet until one endpoint is hovered or focused.
-- [ ] Fit shows the whole session; Detail is linear and scrolls. The default
-      choice matches `DESIGN.md`; Fit settles over 160ms only on whole-pixel
-      changes, the live edge animates width over 1s, and a collapsed canvas is
-      frozen.
+- [ ] Fit shows the whole session; Detail is linear, right-anchored at the picked
+      zoom and scrolls. Now sits at the right inset in both. The zoom buttons
+      step one rung and remember the pick; nothing steps the zoom on its own.
+      Fit settles over 160ms only on whole-pixel changes, the live edge animates
+      width over 1s, and a collapsed canvas is frozen.
 - [ ] Dragging, keyboard resizing, collapsing and both-axis scrolling work, with
       sticky labels and axis. The disclosure, lane toggle and scale control keep
       their 24px heights, the handle shows a 24×3 grip, and scrollbars appear on
       focus.
-- [ ] Following the newest work stops once the user scrolls back.
+- [ ] Following the newest work stops once the user scrolls back and resumes at
+      the right edge.
 - [ ] The scale control is the native compact segmented style: 24px high,
       fit-content, no outer padding, one indicator that follows the selected
       item's position and width, 8px item padding, no per-item shadow, centered
