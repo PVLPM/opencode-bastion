@@ -1,7 +1,7 @@
 {
   "name": "opencode-bastion",
   "version": "0.1.0",
-  "description": "Agent Fleet for OpenCode Desktop: live status, activity, cost and context of the orchestrator and its subagents.",
+  "description": "OpenCode plugin for Desktop and the TUI: a live Agent Fleet for the routed session's agents, with server-stored module toggles.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -20,11 +20,16 @@
     "gui"
   ],
   "exports": {
-    "./gui-experimental": {
-      "default": "./dist/gui-experimental.cjs"
-    }
+    ".": "./dist/server.js",
+    "./rpc": "./dist/rpc.js",
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
   },
   "files": [
+    "dist/server.js",
+    "dist/rpc.js",
+    "dist/tui.js",
+    "dist/settings.js",
     "dist/gui-experimental.cjs",
     "LICENSE",
     "README.md"
@@ -34,7 +39,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build -c vite.parts.config.ts",
     "demo:record": "node preview/record-demo.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -55,7 +60,7 @@
     "prepublishOnly": "pnpm run release:check"
   },
   "peerDependencies": {
-    "@opencode/plugin": ">=2.4.0 <2.5.0"
+    "@opencode/plugin": ">=2.4.0 <2.6.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.3.11",

@@ -88,11 +88,31 @@ try {
       {
         name: "@opencode/plugin",
         version: "2.4.1",
-        exports: { "./gui": "./gui.cjs" },
+        exports: {
+          ".": "./index.cjs",
+          "./rpc": "./rpc.cjs",
+          "./tui": "./tui.cjs",
+          "./gui": "./gui.cjs",
+        },
       },
       null,
       2,
     )}\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(stubDir, "index.cjs"),
+    `exports.Plugin = { define: (definition) => definition };\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(stubDir, "tui.cjs"),
+    `exports.Plugin = { define: (definition) => definition };\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(stubDir, "rpc.cjs"),
+    `exports.Rpc = { define: (definition) => definition };\n`,
     "utf8",
   );
   await writeFile(
@@ -112,13 +132,23 @@ exports.usePanel = () => ({ visible: () => false });
   const packedPackage = JSON.parse(await readFile(path.join(installedDir, "package.json"), "utf8"));
   assert.equal(packedPackage.name, "opencode-bastion");
   assert.equal(packedPackage.version, rootPackage.version);
-  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.4.0 <2.5.0");
+  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.4.0 <2.6.0");
   assert.equal(packedPackage.engines?.node, ">=22.18.0");
-  assert.equal(
-    packedPackage.exports?.["./gui-experimental"]?.default,
-    "./dist/gui-experimental.cjs",
-  );
-  assert.deepEqual(packedPackage.files, ["dist/gui-experimental.cjs", "LICENSE", "README.md"]);
+  assert.deepEqual(packedPackage.exports, {
+    ".": "./dist/server.js",
+    "./rpc": "./dist/rpc.js",
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./dist/gui-experimental.cjs",
+  });
+  assert.deepEqual(packedPackage.files, [
+    "dist/server.js",
+    "dist/rpc.js",
+    "dist/tui.js",
+    "dist/settings.js",
+    "dist/gui-experimental.cjs",
+    "LICENSE",
+    "README.md",
+  ]);
 
   const packedReadme = await readFile(path.join(installedDir, "README.md"), "utf8");
   assert.ok(packedReadme.includes("agent-fleet.webp"));
@@ -142,6 +172,19 @@ exports.usePanel = () => ({ visible: () => false });
     assert.equal(typeof exported.default.setup, "function");
   `;
   run(process.execPath, ["--conditions=browser", "--eval", loadCheck], workdir);
+
+  // The server, RPC and TUI parts are ESM the host loads beside the GUI bundle; the same stub
+  // stands in for the host packages, so importing each one proves its export shape and id.
+  const partsCheck = `
+    const assert = await import("node:assert/strict");
+    const server = (await import("opencode-bastion")).default;
+    assert.equal(server.id, "opencode-bastion");
+    const rpc = await import("opencode-bastion/rpc");
+    assert.equal(rpc.BastionRpc.id, "opencode-bastion");
+    const tui = (await import("opencode-bastion/tui")).default;
+    assert.equal(tui.id, "opencode-bastion");
+  `;
+  run(process.execPath, ["--input-type=module", "--eval", partsCheck], workdir);
 
   console.log(
     `Packed package smoke passed for ${artifact.filename} on Node ${process.versions.node} with solid-js ${solidVersion} and a host-shaped @opencode/plugin stub (sha256 ${artifact.sha256}).`,

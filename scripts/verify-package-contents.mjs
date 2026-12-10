@@ -37,7 +37,16 @@ const files = manifest.files.map((entry) => entry.path).sort();
 
 // Strict allowlist: anything else — source maps, src, docs, preview, scripts, test, .github or
 // any future build output — is a packaging regression, not an acceptable extra.
-const allowedFiles = ["LICENSE", "README.md", "dist/gui-experimental.cjs", "package.json"];
+const allowedFiles = [
+  "LICENSE",
+  "README.md",
+  "dist/gui-experimental.cjs",
+  "dist/rpc.js",
+  "dist/server.js",
+  "dist/settings.js",
+  "dist/tui.js",
+  "package.json",
+];
 const unexpected = files.filter((file) => !allowedFiles.includes(file));
 const missing = allowedFiles.filter((file) => !files.includes(file));
 if (unexpected.length > 0 || missing.length > 0) {
@@ -49,11 +58,19 @@ if (unexpected.length > 0 || missing.length > 0) {
 
 const packageJson = JSON.parse(await readFile(path.join(repoRoot, "package.json"), "utf8"));
 const problems = [];
-if (packageJson.exports?.["./gui-experimental"]?.default !== "./dist/gui-experimental.cjs") {
-  problems.push('exports["./gui-experimental"].default must be "./dist/gui-experimental.cjs"');
+const expectedExports = {
+  ".": "./dist/server.js",
+  "./rpc": "./dist/rpc.js",
+  "./tui": "./dist/tui.js",
+  "./gui-experimental": "./dist/gui-experimental.cjs",
+};
+for (const [subpath, target] of Object.entries(expectedExports)) {
+  if (packageJson.exports?.[subpath] !== target) {
+    problems.push(`exports["${subpath}"] must be "${target}"`);
+  }
 }
-if (packageJson.peerDependencies?.["@opencode/plugin"] !== ">=2.4.0 <2.5.0") {
-  problems.push('peerDependencies["@opencode/plugin"] must be ">=2.4.0 <2.5.0"');
+if (packageJson.peerDependencies?.["@opencode/plugin"] !== ">=2.4.0 <2.6.0") {
+  problems.push('peerDependencies["@opencode/plugin"] must be ">=2.4.0 <2.6.0"');
 }
 if (packageJson.engines?.node !== ">=22.18.0") {
   problems.push('engines.node must be ">=22.18.0"');
@@ -95,5 +112,5 @@ if (manifestPath) {
 }
 
 console.log(
-  `npm contents verified: ${files.length} files (dist/gui-experimental.cjs plus package.json, README.md, and LICENSE) with no source maps or build-only assets.`,
+  `npm contents verified: ${files.length} files (dist/server.js, dist/rpc.js, dist/tui.js, dist/settings.js and dist/gui-experimental.cjs plus package.json, README.md, and LICENSE) with no source maps or build-only assets.`,
 );
