@@ -78,10 +78,28 @@ function labelOf(row: ProcessRow, attribution: Attribution): string {
   return attribution.names.get(row.key) ?? `${fileName(row)} Â· pid ${row.pid}`;
 }
 
+/**
+ * A config entry is an npm spec, a path or a URL. The row has one line, so a
+ * path or URL shows only the directory a reader recognizes, while a scoped
+ * package keeps its scope and an npm spec drops its version range.
+ */
+function shortPlugin(name: string): string {
+  const trimmed = name.replace(/[\\/]+$/, "");
+  if (trimmed.startsWith("@")) {
+    const [scope, rest] = trimmed.split("/");
+    const pkg = rest?.split("@")[0];
+    return pkg === undefined ? trimmed : `${scope ?? ""}/${pkg}`;
+  }
+  const spec = trimmed.indexOf("@");
+  if (spec > 0) return trimmed.slice(0, spec);
+  const segment = trimmed.split(/[\\/]/).pop() ?? trimmed;
+  return segment.replace(/\.git$/, "");
+}
+
 function detailOf(row: ProcessRow, attribution: Attribution): string | undefined {
   if (row.key !== attribution.runtime?.key) return undefined;
   const plugins = attribution.runtime?.plugins ?? [];
-  return plugins.length === 0 ? undefined : plugins.join(", ");
+  return plugins.length === 0 ? undefined : plugins.map(shortPlugin).join(", ");
 }
 
 /**
