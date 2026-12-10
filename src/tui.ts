@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { createSignal } from "solid-js";
 
+import { agentFleetTui, type FleetTuiContext } from "./modules/agent-fleet/tui";
 import { BastionRpc } from "./rpc";
 import { createModuleHost } from "./shared/module";
 import type { Settings } from "./shared/settings";
@@ -16,7 +17,13 @@ export default Plugin.define({
   id: "opencode-bastion",
   setup(ctx) {
     const [settings, setSettings] = createSignal<Settings | undefined>(undefined);
-    const host = createModuleHost([], ctx, log);
+    const moduleContext: FleetTuiContext = {
+      data: ctx.data,
+      keymap: ctx.keymap,
+      ui: ctx.ui,
+      log,
+    };
+    const host = createModuleHost<FleetTuiContext>([agentFleetTui], moduleContext, log);
     const stopSettings = watchSettings(
       () => ctx.client.rpc(BastionRpc),
       (next) => {
