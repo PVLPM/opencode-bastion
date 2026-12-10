@@ -41,6 +41,7 @@
   "scripts": {
     "build": "vite build && vite build -c vite.parts.config.ts",
     "demo:record": "node preview/record-demo.mjs",
+    "measure:collector": "bun scripts/measure-collector.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
