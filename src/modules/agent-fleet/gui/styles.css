@@ -992,6 +992,37 @@
   outline-offset: -2px;
 }
 
+.bn-lanes__zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bn-lanes__zoom-button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--bn-muted);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.bn-lanes__zoom-button:hover:not(:disabled) {
+  color: var(--bn-text);
+}
+
+.bn-lanes__zoom-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bn-lanes__zoom-button:focus-visible {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: -2px;
+}
+
 /* A small, quiet segmented control, as in the native settings panes. */
 .bn-seg {
   position: relative;

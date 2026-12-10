@@ -13,6 +13,7 @@ afterEach(() => {
   for (const dispose of disposers) dispose();
   disposers.length = 0;
   document.body.innerHTML = "";
+  localStorage.clear();
 });
 
 function mountLanes(initial: LanesView, nowSeconds = 50, animate = true) {
@@ -114,12 +115,31 @@ describe("AgentLanes", () => {
     }
   });
 
-  it("opens in Detail and never switches scale on its own", () => {
+  it("opens at the default zoom and never steps it on its own", () => {
     const long = lanesView([lane("ses_root", "Orchestrator", [[0, undefined]], true)]);
     const { host, setNow } = mountLanes(long, 600);
     expect(scroller(host).dataset.scale).toBe("detail");
+    expect(scroller(host).dataset.zoom).toBe("5");
     setNow(700);
     expect(scroller(host).dataset.scale).toBe("detail");
+    expect(scroller(host).dataset.zoom).toBe("5");
+  });
+
+  it("steps and remembers the Detail zoom", () => {
+    const { host } = mountLanes(familyLanes());
+    host.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.click();
+    expect(scroller(host).dataset.zoom).toBe("10");
+    expect(localStorage.getItem("bn.agent-fleet.lanes.zoom")).toBe("10");
+    host.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')?.click();
+    expect(scroller(host).dataset.zoom).toBe("5");
+  });
+
+  it("starts at the remembered zoom and disables the ends of the ladder", () => {
+    localStorage.setItem("bn.agent-fleet.lanes.zoom", "40");
+    const { host } = mountLanes(familyLanes());
+    expect(scroller(host).dataset.zoom).toBe("40");
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')?.disabled).toBe(false);
   });
 
   it("opens a short session in Detail", () => {

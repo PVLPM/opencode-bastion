@@ -21,7 +21,7 @@ const NOW_LABEL_ROOM = 64;
  * through this ladder; one pixel per second is the floor because below it a
  * minute-long execution is too short to carry its label.
  */
-const DETAIL_ZOOMS: readonly number[] = [40, 20, 10, 5, 2, 1];
+export const DETAIL_ZOOMS: readonly number[] = [40, 20, 10, 5, 2, 1];
 /** The zoom a panel opens at until the user picks another (D18). */
 export const DEFAULT_DETAIL_ZOOM = 5;
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200] as const;

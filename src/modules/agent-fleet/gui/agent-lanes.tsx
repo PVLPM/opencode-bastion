@@ -22,8 +22,10 @@ import {
   type LaneScale,
   type LanesGeometry,
   laneGeometry,
+  stepZoom,
   LANE_HEIGHT,
 } from "./lane-geometry";
+import { readZoom, writeZoom } from "./zoom-store";
 import { statusLabel } from "./status";
 import { LaneTip } from "./lane-tip";
 
@@ -323,11 +325,18 @@ export function AgentLanes(props: AgentLanesProps) {
   };
   onCleanup(() => clearTimeout(leaveTimer));
 
-  const [chosen, setChosen] = createSignal<LaneScale>();
-  const scale = createMemo<LaneScale>(() => chosen() ?? "detail");
+  const [scale, setScale] = createSignal<LaneScale>("detail");
+  const [zoom, setZoom] = createSignal(readZoom(window.localStorage));
   const geometry = createMemo<LanesGeometry | undefined>((previous) =>
-    open() ? laneGeometry(props.lanes, props.now, viewport(), scale()) : previous,
+    open() ? laneGeometry(props.lanes, props.now, viewport(), scale(), zoom()) : previous,
   );
+  const zoomBy = (direction: 1 | -1) => {
+    const next = stepZoom(zoom(), direction);
+    if (next === zoom()) return;
+    pinned = true;
+    setZoom(next);
+    writeZoom(window.localStorage, next);
+  };
   const lanes = createKeyed(
     () => geometry()?.lanes ?? [],
     (lane) => lane.sessionID,
@@ -451,9 +460,31 @@ export function AgentLanes(props: AgentLanesProps) {
             animate={props.animate}
             select={(value) => {
               pinned = true;
-              setChosen(value);
+              setScale(value);
             }}
           />
+        </Show>
+        <Show when={open() && scale() === "detail"}>
+          <div class="bn-lanes__zoom">
+            <button
+              class="bn-lanes__zoom-button"
+              type="button"
+              aria-label="Zoom out"
+              disabled={stepZoom(zoom(), -1) === zoom()}
+              onClick={() => zoomBy(-1)}
+            >
+              <Icon name="minus" size="small" />
+            </button>
+            <button
+              class="bn-lanes__zoom-button"
+              type="button"
+              aria-label="Zoom in"
+              disabled={stepZoom(zoom(), 1) === zoom()}
+              onClick={() => zoomBy(1)}
+            >
+              <Icon name="plus" size="small" />
+            </button>
+          </div>
         </Show>
         <Show when={geometry()}>
           {(measured) => <span class="bn-lanes__span">{formatDuration(measured().span)}</span>}
@@ -471,6 +502,7 @@ export function AgentLanes(props: AgentLanesProps) {
         aria-hidden={open() ? undefined : "true"}
         inert={!open()}
         data-scale={scale()}
+        data-zoom={zoom()}
         style={{ height: `${open() ? height() : 0}px` }}
         onScroll={onScroll}
       >
