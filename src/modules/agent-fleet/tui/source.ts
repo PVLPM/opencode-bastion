@@ -48,21 +48,38 @@ export function createTuiFleetSource(
     disposed = true;
   });
 
+  async function attempt(what: string, run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (cause) {
+      host.log(`[bastion] TUI ${what} sync failed`, cause);
+    }
+  }
+
   async function syncFamily(rootID: string): Promise<void> {
     await data.session.sync(rootID);
+    if (disposed || syncedRoot !== rootID) return;
+    // Cost and the family index need the session sync only; a message,
+    // permission, form or location failure must not hide the whole family.
+    setReady(true);
+    setRevision((value) => value + 1);
     const ids = [...new Set([rootID, ...data.session.family(rootID)])];
     for (const id of ids) {
       const location = data.session.get(id)?.location;
-      await data.session.message.sync(id);
-      await data.session.permission.sync(id);
-      await data.session.form.sync(id, location);
+      await attempt(`messages for ${id}`, () => data.session.message.sync(id));
+      await attempt(`permissions for ${id}`, () => data.session.permission.sync(id));
+      await attempt(`forms for ${id}`, () => data.session.form.sync(id, location));
       if (location === undefined) continue;
-      await Promise.all([
-        data.location.agent.sync(location),
-        data.location.model.sync(location),
-        data.location.provider.sync(location),
-      ]);
+      await attempt(`location for ${id}`, async () => {
+        await Promise.all([
+          data.location.agent.sync(location),
+          data.location.model.sync(location),
+          data.location.provider.sync(location),
+        ]);
+      });
     }
+    if (disposed || syncedRoot !== rootID) return;
+    setRevision((value) => value + 1);
     void Promise.all(ids.map((id) => host.firstUser.resolve(id))).then(() => {
       if (!disposed && syncedRoot === rootID) setRevision((value) => value + 1);
     });
@@ -75,16 +92,12 @@ export function createTuiFleetSource(
     lineRefresh.reset();
     setReady(false);
     setRevision((value) => value + 1);
-    void syncFamily(rootID).then(
-      () => {
-        if (disposed || syncedRoot !== rootID) return;
-        setReady(true);
-        setRevision((value) => value + 1);
-      },
-      (cause) => {
-        if (!disposed && syncedRoot === rootID) host.log("[bastion] TUI fleet sync failed", cause);
-      },
-    );
+    void syncFamily(rootID).catch((cause) => {
+      if (disposed || syncedRoot !== rootID) return;
+      // A failed root sync must not latch; the next store change retries it.
+      syncedRoot = undefined;
+      host.log("[bastion] TUI fleet sync failed", cause);
+    });
   });
 
   const family = createMemo(() => {

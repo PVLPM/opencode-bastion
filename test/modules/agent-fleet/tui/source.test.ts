@@ -254,6 +254,53 @@ describe("createTuiFleetSource", () => {
     }
   });
 
+  it("keeps the family complete when a member sync fails", async () => {
+    const fake = createFakeHost({
+      routed: "ses-root",
+      failMessageSyncOnce: ["ses-root"],
+      sessions: [
+        {
+          info: makeSession({ id: "ses-root", agent: "orchestrator", cost: 1.5 }),
+          messages: [makeUser(10), makeAssistant({ created: 20, completed: 30 })],
+        },
+      ],
+    });
+    const source = mount(fake);
+    try {
+      await vi.waitFor(() =>
+        expect(source.fleet()?.totalCost).toStrictEqual({ usd: 1.5, estimated: false }),
+      );
+      expect(fake.calls.messageSyncs.filter((id) => id === "ses-root")).toHaveLength(1);
+    } finally {
+      source.dispose();
+    }
+  });
+
+  it("retries a failed root sync on the next store change", async () => {
+    const fake = createFakeHost({
+      routed: "ses-root",
+      failSessionSyncOnce: ["ses-root"],
+      sessions: [
+        {
+          info: makeSession({ id: "ses-root", agent: "orchestrator", cost: 1.5 }),
+          messages: [makeUser(10), makeAssistant({ created: 20, completed: 30 })],
+        },
+      ],
+    });
+    const source = mount(fake);
+    try {
+      await settle();
+      expect(source.fleet()?.totalCost).toBeUndefined();
+
+      fake.addSession(makeSession({ id: "ses-child", parentID: "ses-root", cost: 0.5 }));
+      await vi.waitFor(() =>
+        expect(source.fleet()?.totalCost).toStrictEqual({ usd: 2, estimated: false }),
+      );
+    } finally {
+      source.dispose();
+    }
+  });
+
   it("waits for the session's first prompt before asking for its diff", async () => {
     let resolveLookup: (id: string) => void = () => {};
     let resolvedID: string | undefined;
