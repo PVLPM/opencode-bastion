@@ -20,6 +20,8 @@ interface LineRefreshRequest {
   readonly key: string;
   readonly sessionID: string;
   readonly messages: readonly SessionMessageInfo[];
+  /** The session's first user message when the loaded page may not hold it. */
+  readonly from?: string | undefined;
   /** True while the host still holds older pages; ask again after they load. */
   readonly waitingForHistory: boolean;
 }
@@ -64,7 +66,7 @@ export function createLineRefresh(
 
   function refresh(request: LineRefreshRequest): void {
     if (request.waitingForHistory) return;
-    const range = latestLineRange(request.messages);
+    const range = latestLineRange(request.messages, request.from);
     if (range === undefined) {
       const hadKey = keys.delete(request.key);
       requests.delete(request.key);
@@ -114,6 +116,8 @@ interface LineRefreshFamily {
   readonly children: readonly SessionInfo[];
   readonly data: Pick<FleetReadData, "session">;
   readonly waitingForHistory: (sessionID: string) => boolean;
+  /** Absent when the part's store already starts at the session's own first prompt. */
+  readonly firstUserMessage?: (sessionID: string) => string | undefined;
 }
 
 /** One pass over the family: the orchestrator and its direct children. */
@@ -123,6 +127,7 @@ function refreshFamilyLines(refresh: LineRefresh, family: LineRefreshFamily): vo
       key: `${family.scope}\n${info.id}`,
       sessionID: info.id,
       messages: family.data.session.message.list(info.id),
+      from: family.firstUserMessage?.(info.id),
       waitingForHistory: family.waitingForHistory(info.id),
     });
   }

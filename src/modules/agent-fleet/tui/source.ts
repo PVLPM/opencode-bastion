@@ -5,6 +5,7 @@ import { type FleetReadData, type FleetSyncData, type SessionDiffRange } from ".
 import { createFleetPart, createLineRefresh } from "../data/line-refresh";
 import type { PriceTable } from "../model/pricing";
 import type { FleetView, LanesView } from "../model/types";
+import type { FirstUserMessages } from "./first-user";
 
 /** The TUI data slice: the shared read and sync shapes; the SDK types erase. */
 export type TuiFleetData = FleetReadData & FleetSyncData;
@@ -12,6 +13,8 @@ export type TuiFleetData = FleetReadData & FleetSyncData;
 export interface TuiFleetHost {
   /** `ctx.client.session.diff`, in the TUI's sandboxed client. */
   readonly diff: (input: SessionDiffRange) => Promise<readonly FileDiffInfo[]>;
+  /** The session's first prompt, when the store's page may not hold it. */
+  readonly firstUser: FirstUserMessages;
   readonly fetchPrices: () => Promise<PriceTable>;
   readonly log: (message: string, cause: unknown) => void;
 }
@@ -60,6 +63,9 @@ export function createTuiFleetSource(
         data.location.provider.sync(location),
       ]);
     }
+    void Promise.all(ids.map((id) => host.firstUser.resolve(id))).then(() => {
+      if (!disposed && syncedRoot === rootID) setRevision((value) => value + 1);
+    });
   }
 
   createEffect(() => {
@@ -106,7 +112,8 @@ export function createTuiFleetSource(
       connected: true,
       complete: ready() && infos.length === ids.length,
       lines: (sessionID: string) => lineRefresh.lines().get(`${rootID}\n${sessionID}`),
-      waitingForHistory: () => false,
+      waitingForHistory: (sessionID: string) => host.firstUser.waiting(sessionID),
+      firstUserMessage: (sessionID: string) => host.firstUser.get(sessionID),
     };
   });
 

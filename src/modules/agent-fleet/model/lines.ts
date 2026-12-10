@@ -13,10 +13,14 @@ export interface LineRange {
 /**
  * The first and newest user messages of the session's completed turns. The host
  * diffs a range only between user messages, so a prompt whose turn has not
- * completed is not the range's end yet.
+ * completed is not the range's end yet. `first` overrides the oldest loaded
+ * prompt when the store holds only a page of history.
  */
-export function latestLineRange(messages: readonly SessionMessageInfo[]): LineRange | undefined {
-  let from: string | undefined;
+export function latestLineRange(
+  messages: readonly SessionMessageInfo[],
+  first?: string,
+): LineRange | undefined {
+  let from = first;
   let to: string | undefined;
   let at: number | undefined;
   let prompt: string | undefined;

@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { FirstUserMessages } from "../../../../src/modules/agent-fleet/tui/first-user";
 import {
   createTuiFleetSource,
   type TuiFleetData,
@@ -23,10 +24,25 @@ const settle = async (): Promise<void> => {
   }
 };
 
-function mount(fake: ReturnType<typeof createFakeHost>, routed = "ses-root") {
+function loadedFirstUsers(fake: ReturnType<typeof createFakeHost>): FirstUserMessages {
+  const first = (sessionID: string) =>
+    fake.data.session.message.list(sessionID).find((message) => message.type === "user")?.id;
+  return {
+    get: first,
+    waiting: () => false,
+    resolve: (sessionID) => Promise.resolve(first(sessionID)),
+  };
+}
+
+function mount(
+  fake: ReturnType<typeof createFakeHost>,
+  routed = "ses-root",
+  firstUser = loadedFirstUsers(fake),
+) {
   return createRoot((dispose) => ({
     ...createTuiFleetSource(fake.data, () => routed, {
       diff: (input) => fake.client.session.diff(input),
+      firstUser,
       fetchPrices: () => fake.host.fetchPrices(),
       log: () => undefined,
     }),
@@ -233,6 +249,58 @@ describe("createTuiFleetSource", () => {
           to: "msg-user-70",
         }),
       );
+    } finally {
+      source.dispose();
+    }
+  });
+
+  it("waits for the session's first prompt before asking for its diff", async () => {
+    let resolveLookup: (id: string) => void = () => {};
+    let resolvedID: string | undefined;
+    let settled = false;
+    const firstUser: FirstUserMessages = {
+      get: () => resolvedID,
+      waiting: () => !settled,
+      resolve: () =>
+        new Promise<string>((resolve) => {
+          resolveLookup = (id) => {
+            resolvedID = id;
+            settled = true;
+            resolve(id);
+          };
+        }),
+    };
+    const fake = createFakeHost({
+      routed: "ses-root",
+      sessions: [
+        {
+          info: makeSession({ id: "ses-root", agent: "orchestrator" }),
+          messages: [makeUser(40), makeAssistant({ created: 50, completed: 60 })],
+        },
+      ],
+      diff: () =>
+        Promise.resolve([
+          { file: "src/a.ts", patch: "", additions: 4, deletions: 1, status: "modified" },
+        ]),
+    });
+    const source = mount(fake, "ses-root", firstUser);
+    try {
+      await settle();
+      expect(fake.calls.diffRanges).toStrictEqual([]);
+      expect(source.fleet()?.root.lines).toBeUndefined();
+
+      resolveLookup("msg-user-10");
+      await vi.waitFor(() =>
+        expect(fake.calls.diffRanges).toStrictEqual([
+          { sessionID: "ses-root", from: "msg-user-10", to: "msg-user-40" },
+        ]),
+      );
+      expect(source.fleet()?.root.lines).toStrictEqual({
+        added: 4,
+        removed: 1,
+        files: 1,
+        truncated: false,
+      });
     } finally {
       source.dispose();
     }
