@@ -1,12 +1,19 @@
-# README demo
+# README demos
 
-`docs/images/agent-fleet.webp` is a recorded run of the real Fleet panel. The
-sessions are synthetic; the cards, statuses, activity, costs, context, beams and
-Agent Lanes are the production UI and model. Nothing in `src/` is demo-specific.
+Two recorded assets show the real Agent Fleet UI. The sessions are synthetic;
+the cards, statuses, activity, costs, context, beams and Agent Lanes are the
+production UI and model. Nothing in `src/` is demo-specific.
 
-The scene exists only in the preview at `?demo=1`.
+| Asset | Surface | Recorder |
+| --- | --- | --- |
+| `docs/images/agent-fleet.webp` | Desktop panel | `preview/record-demo.mjs` |
+| `docs/images/agent-fleet-tui.webp` | TUI session panel | `preview/record-tui-demo.mjs` |
 
-## Regenerate
+The Desktop scene exists only in the preview at `?demo=1`. The TUI recording
+runs an isolated OpenCode against a local mock model and the built plugin from
+this worktree.
+
+## Desktop recording
 
 Prerequisites:
 
@@ -14,9 +21,10 @@ Prerequisites:
 - `pnpm install`.
 - `pnpm exec playwright install chromium`, once per machine.
 - `ffmpeg` (with libwebp) and `ffprobe` on `PATH`.
-- `preview/fonts/Inter.ttf` and `Inter-Italic.ttf` (OFL, gitignored). The recorder
-  stops if Inter is missing because the WebP is captured with the real preview
-  font; a fresh clone falls back to the system sans stack.
+- `preview/fonts/Inter.ttf` and `Inter-Italic.ttf` (OFL, gitignored). The
+  recorder stops if Inter is missing because the WebP is captured with the
+  real preview font; the preview page itself falls back to the system sans
+  stack, but that is not the committed capture.
 
 ```sh
 pnpm demo:record
@@ -24,11 +32,11 @@ pnpm demo:record
 
 The script starts Vite on `localhost:5199`, records `/?demo=1` with Playwright,
 and encodes the WebP with ffmpeg. Raw video and timing files go to
-`preview/.screens/demo/` and stay uncommitted. It exits non-zero on a page error,
-missing Inter, a non-done final state, a detail panel that does not fit, or an
-encoder failure.
+`preview/.screens/demo/` and stay uncommitted. It exits non-zero on a page
+error, missing Inter, a non-done final state, a detail panel that does not fit,
+or an encoder failure.
 
-## Storyboard
+### Storyboard
 
 | Approx. | State |
 | --- | --- |
@@ -45,14 +53,14 @@ encoder failure.
 | 18.9 s | Fixer receives a follow-up execution |
 | 20.5–22.4 s | Validator and the Fixer follow-up return |
 | 26.9 s | Final verification ends; every card is Done |
-| 28.0–30.7 s | Orchestrator details expand, then collapse |
-| 33.1 s | Final state, then loop |
+| 27.4–29.6 s | Orchestrator details expand, then collapse |
+| ~31 s | Final state, then loop |
 
 Delegation beams are emitted at roughly 2.3, 3.7, 5.0, 6.3, 7.6 and 18.9 s;
 return beams at roughly 8.7, 10.7, 15.9, 17.1, 20.5 and 22.4 s. The model is
 deterministic; frame timing may vary by a frame.
 
-## Tuning
+### Tuning
 
 - `preview/demo/scenario.ts` owns the story: sessions, messages, permissions,
   diff counters and prices. Keep every state reachable from real host data and
@@ -60,17 +68,22 @@ deterministic; frame timing may vary by a frame.
 - `preview/preview.css` owns the recording frame: `.pv-demo__surface` is
   `600 × 770`.
 - `preview/record-demo.mjs` owns the capture: `800 × 830` viewport and video,
-  Orchestrator details, hold timings, and the `640 × 800` crop, 24 fps and q90
-  WebP settings. If the frame height changes, update all four places (surface,
-  viewport, `recordVideo.size`, `CROP`) and re-check that the six cards plus the
-  Lanes still fit.
+  Orchestrator details, hold timings, and the `640 × 800` crop, 15 fps, q78 with
+  libwebp's `text` preset. If the frame height changes, update all four places
+  (surface, viewport, `recordVideo.size`, `CROP`) and re-check that the six
+  cards plus the Lanes still fit.
 - `770 px` is the smallest height that keeps all six cards visible with a 10 px
   gap above the Lanes. Do not lower it without measuring the final Explorer card.
 - The details target is the Orchestrator because it is the first card and always
   visible; finished children are newest-first, so Explorer is last at the end.
 - The WebP is committed as a product asset. `preview/.screens/` is not.
 
-## Review the encoded WebP
+The committed Desktop demo is 15 fps, `640 × 800`, q78 `text` preset: about
+32.9 s and 3.38 MB. It was recorded at 24 fps/q90 before v0.2.0 (33.1 s,
+7.18 MB); the lower frame rate and quality keep the 12 px UI text legible while
+halving the file.
+
+### Review the encoded WebP
 
 ```sh
 ffmpeg -i docs/images/agent-fleet.webp \
@@ -82,6 +95,8 @@ Inspect the encoded WebP, not only the live page or the webm:
 
 - 1:1 text clarity at the waiting, details and final frames; no clipping or
   unintended scrollbars.
+- The Lanes header has the Fit/Detail buttons and the `−`/`+` zoom controls.
+- The Now line and the live block sit against the right edge.
 - Delegation and return beams at the times above.
 - Waiting → resume, failure → retry, and the Fixer follow-up as a second lane
   block with its own handoff.
@@ -89,6 +104,91 @@ Inspect the encoded WebP, not only the live page or the webm:
 - Finished-group order and the Orchestrator Done check in the final state.
 - The completed hold before the loop.
 
-The committed demo is 24 fps, 640 × 800, q90: 687 encoded frames over 33.08 s,
-7.18 MB. q95 is sharper but 10.30 MB; q90 is the approved size/clarity point.
-Do not change the quality without re-checking the size and 1:1 text.
+## TUI recording
+
+Prerequisites:
+
+- Node and pnpm from above, plus `pnpm build` so `dist/tui.js` exists.
+- `bun` on `PATH`: the recorder needs a real terminal pty, which `Bun.Terminal`
+  provides.
+- `opencode` `2.5.x` on `PATH`; the recorder refuses other versions.
+- `git` on `PATH`, `ffmpeg`/`ffprobe`, and the Playwright Chromium install
+  above.
+
+```sh
+pnpm build
+pnpm demo:record:tui
+```
+
+The recorder creates a short isolated root at `%TEMP%\btui`: XDG config, data,
+state and cache, plus a `pricing` project with a seed commit. It writes an
+OpenCode config that loads the plugin by absolute path, defines three synthetic
+subagent roles and points the `mock` provider at a local OpenAI-compatible
+server. Nothing reads the user's OpenCode config, credentials or running
+Desktop, and the model traffic never leaves `127.0.0.1`.
+
+It seeds a routed root (`Ship the pricing page`) and three direct children
+(Explorer, Designer, Fixer), each with one completed turn and a real `write`
+tool edit. It then starts the real TUI in a `120 × 36` ConPTY, opens the Agent
+Fleet panel through the palette (`open Agent` → `Bastion: open Agent Fleet`),
+prompts the three children again with holds of 5.5, 7.5 and 3 s, and captures
+the screen at 10 fps into `preview/.screens/tui-demo/frames.json`. The TUI runs
+for about 15 s.
+
+Playwright's CDP client stalls under Bun, so the recorder shells out to the
+Node renderer, `preview/render-tui-demo.mjs`. It paints each captured screen
+with a monospace font and the captured SGR colours, screenshots the terminal at
+2×, then encodes `docs/images/agent-fleet-tui.webp` with ffmpeg (1000 px wide,
+q80). Raw frames and the request log stay under `preview/.screens/tui-demo/`.
+
+The recorder exits non-zero if OpenCode is not 2.5.x, `dist/tui.js` is missing,
+the seeded sessions do not finish, the panel never appears (it looks for
+`agents`, `Lanes` and `Explorer`), fewer than 20 frames were captured, or the
+encoder fails.
+
+### Storyboard
+
+| Approx. | State |
+| --- | --- |
+| 0–1.5 s | Routed session visible; four seeded agents |
+| 1.5–2.7 s | Palette opens, `open Agent` filters to Bastion |
+| 2.7 s | Agent Fleet panel opens |
+| 4–8 s | Explorer, Designer and Fixer run again; rows show running and `+N` |
+| 6–11 s | Each revision writes a file and finishes; rows move to Finished |
+| 12–15.1 s | Final state; Lanes keep the execution blocks |
+
+The panel shows the production TUI rows: header, orchestrator, active agents,
+`Finished (n)`, and the Lanes with each agent's blocks. Every prompt, title and
+file path in the recording is synthetic.
+
+### Tuning
+
+- `preview/record-tui-demo.mjs` owns the mock story: `TURNS` maps a clean
+  prompt to the file write, the hold and the reply. Keep the prompts
+  user-facing; the session transcript is visible beside the panel.
+- Keep the temp root short. Windows snapshot paths fail when the XDG data path
+  is deep; the project is a git repository because the panel's `+N −M` comes
+  from git snapshots. A missing seed commit leaves the counts at zero.
+- `COLS`, `ROWS`, `FPS` and `FINAL_HOLD_MS` at the top of the recorder tune the
+  frame; `WIDTH` and the q80 setting live in `preview/render-tui-demo.mjs`.
+- The committed TUI demo is `1000 × 690`, 151 captured frames at 10 fps,
+  about 15.1 s, 0.58 MB. libwebp merges identical consecutive frames, so the
+  container's average frame rate is lower than the capture rate; playback keeps
+  the captured durations.
+- `%TEMP%\btui` is disposable. The recorder removes it at the next run.
+
+### Review the encoded WebP
+
+```sh
+ffmpeg -i docs/images/agent-fleet-tui.webp \
+  -vf "select='eq(n,80)'" -frames:v 1 preview/.screens/tui-demo/check.png
+```
+
+Inspect at least:
+
+- The palette frame shows exactly one `Bastion: open Agent Fleet` row.
+- The panel header counts four agents and the running/waiting counts.
+- Explorer, Designer and Fixer show running rows, then move to Finished in
+  end order; the rows carry `+N −M` after the writes.
+- The Lanes rows stay inside the panel width and show the revision blocks.
+- The session transcript shows only synthetic titles and prompts.
