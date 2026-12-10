@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 
+import { parseProcessStat } from "../linux/stat";
 import type { Listeners } from "./types";
 
 const LISTEN_STATE = "0A";
@@ -36,8 +37,18 @@ export function parseNetTcp(text: string): readonly TcpListener[] {
   return listeners;
 }
 
+function startTicksOf(pid: number): number | undefined {
+  const stat = read(`/proc/${pid}/stat`);
+  return stat === undefined ? undefined : parseProcessStat(stat)?.startTicks;
+}
+
 function ownersOf(inodes: ReadonlySet<number>): ReadonlyMap<number, number> {
   const owners = new Map<number, number>();
+  const starts = new Map<number, number | undefined>();
+  function startOf(pid: number): number | undefined {
+    if (!starts.has(pid)) starts.set(pid, startTicksOf(pid));
+    return starts.get(pid);
+  }
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/u.test(entry)) continue;
     let fds: readonly string[];
@@ -56,7 +67,19 @@ function ownersOf(inodes: ReadonlySet<number>): ReadonlyMap<number, number> {
       const match = /^socket:\[(\d+)\]$/u.exec(link);
       if (match === null) continue;
       const inode = Number(match[1]);
-      if (inodes.has(inode)) owners.set(inode, Number(entry));
+      if (!inodes.has(inode)) continue;
+      const pid = Number(entry);
+      const current = owners.get(inode);
+      if (current === undefined) {
+        owners.set(inode, pid);
+        continue;
+      }
+      // Forks share the listen socket; the earliest process is the master that owns it.
+      const start = startOf(pid);
+      const currentStart = startOf(current);
+      if (start !== undefined && (currentStart === undefined || start < currentStart)) {
+        owners.set(inode, pid);
+      }
     }
   }
   return owners;
