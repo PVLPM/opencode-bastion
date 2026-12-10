@@ -78,6 +78,10 @@ code navigation. Each worktree keeps its own local index:
   Modules never import each other, and each exposes separate per-part files
   (`gui/index.tsx`, `tui/index.ts`, `server/index.ts`): the GUI bundle must not
   import TUI or server code.
+  `src/modules/resource-monitor/client.ts` sits at that module's root, outside
+  the part folders: the subscription client shared by its GUI and TUI parts. It
+  imports `solid-js`, the module's own model and type-only `src/shared/`
+  contracts, never a host runtime API.
 - `src/modules/agent-fleet/model/` is framework-free derivation (pure functions
   over SDK types), with its unit tests under
   `test/modules/agent-fleet/model/`. `src/modules/agent-fleet/data/` is the

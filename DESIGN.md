@@ -6,7 +6,8 @@ and the reasons behind them. `src/modules/agent-fleet/gui/styles.css`,
 `src/modules/agent-fleet/gui/*.tsx` and
 `src/modules/agent-fleet/gui/lane-geometry.ts` are the implementation of record;
 if this file and the code disagree, the code is current and this file must be
-updated in the same change.
+updated in the same change. The Resource Monitor's
+`src/modules/resource-monitor/gui/*` follows the same rule.
 
 ## Principles
 
@@ -386,6 +387,35 @@ below, clamped to the viewport and to the scroller's frame. It is at most 340px
 wide; long text scrolls within 144px/42dvh. `Escape` dismisses it, returning
 focus to the block when focus was inside the tooltip. Hover inspection ignores
 touch pointers.
+
+## Resource Monitor header
+
+The Resource Monitor's Desktop form is one line in the session header: CPU and
+RAM as text, with a 60 s chart and the group breakdown on hover or focus. It
+keeps the module quiet — no icon, no resting surface, no motion.
+
+- The line is 11.5px with a 1 line-height at weight 440 and tabular numerals.
+  The CPU half uses `--v2-text-text-base`; RAM is `--v2-text-text-muted`, 7px
+  after it on the same baseline inside a 22px-high, transparent button.
+- The button opens on pointer enter or focus and closes on pointer leave, blur
+  or `Escape` (which also blurs). `aria-expanded` reports the state and the
+  `aria-label` repeats the values the line shows, so the text is not the only
+  accessible name. Focus is a 2px `--v2-border-border-focus` ring inset by 2px.
+- The popover sits 4px under the button, right-aligned: 240px wide, 10px
+  padding, 8px radius, `--v2-background-bg-layer-01` with a base border. It
+  appears with the data; it does not animate in, because the values changed, not
+  the surface.
+- The chart is the 60 s CPU window as one accent stroke 1.5px wide. A run of
+  unknown samples leaves a gap; it is never filled down to a baseline.
+- All five groups are always listed, in the fixed order, with CPU and private
+  memory right-aligned. Shared services are included in the total and carry a
+  `shared` tag titled `Also used by other apps`. CPU is normalized to the whole
+  machine (100% = every core); RAM is private memory, so shared pages are
+  counted once.
+- Before the first sample nothing renders; a stale stream shows `—` instead of
+  frozen numbers. Compact mode keeps the CPU and leaves RAM to the popover.
+- Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
+  fallbacks, and no rule reaches outside the widget.
 
 ## Motion
 
