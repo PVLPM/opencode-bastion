@@ -114,15 +114,11 @@ describe("AgentLanes", () => {
     }
   });
 
-  it("opens a session too long for Detail in Fit, and lets the user switch", () => {
+  it("opens in Detail and never switches scale on its own", () => {
     const long = lanesView([lane("ses_root", "Orchestrator", [[0, undefined]], true)]);
-    const { host } = mountLanes(long, 3600);
-    const checked = () =>
-      host.querySelector('input[type="radio"]:checked')?.getAttribute("data-bn-scale");
-    expect(checked()).toBe("fit");
-    expect(scroller(host).dataset.scale).toBe("fit");
-    host.querySelector<HTMLInputElement>('[data-bn-scale="detail"]')?.click();
-    expect(checked()).toBe("detail");
+    const { host, setNow } = mountLanes(long, 600);
+    expect(scroller(host).dataset.scale).toBe("detail");
+    setNow(700);
     expect(scroller(host).dataset.scale).toBe("detail");
   });
 
@@ -242,11 +238,13 @@ describe("AgentLanes", () => {
   });
 
   it("clips a short block's label inside the block", () => {
-    const view = lanesView([lane("ses_root", "Orchestrator", [[0, 1]], true)]);
+    const view = lanesView([lane("ses_root", "Orchestrator", [[0, 8]], true)]);
     const { host } = mountLanes(view);
     const label = host.querySelector<HTMLElement>(".bn-block__label");
+    const block = label?.previousElementSibling;
+    if (!(block instanceof HTMLElement)) throw new Error("label without a block");
     expect(label?.textContent).toBe("Orchestrator 0");
-    expect(label?.style.left).toBe("8px");
+    expect(label?.style.left).toBe(block.style.left);
     expect(label?.style.maxWidth).toBe("40px");
     expect(label?.hasAttribute("data-short")).toBe(false);
   });

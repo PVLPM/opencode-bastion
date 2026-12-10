@@ -22,9 +22,7 @@ import {
   type LaneScale,
   type LanesGeometry,
   laneGeometry,
-  laneSpan,
   LANE_HEIGHT,
-  outgrowsDetail,
 } from "./lane-geometry";
 import { statusLabel } from "./status";
 import { LaneTip } from "./lane-tip";
@@ -325,15 +323,8 @@ export function AgentLanes(props: AgentLanesProps) {
   };
   onCleanup(() => clearTimeout(leaveTimer));
 
-  // Until the user picks a scale, a session the Detail view would have to scroll opens in Fit.
   const [chosen, setChosen] = createSignal<LaneScale>();
-  const scale = createMemo<LaneScale>((previous) => {
-    if (!open()) return previous;
-    const picked = chosen();
-    if (picked !== undefined) return picked;
-    const span = laneSpan(props.lanes, props.now)?.span ?? 0;
-    return outgrowsDetail(span, viewport()) ? "fit" : "detail";
-  }, "detail");
+  const scale = createMemo<LaneScale>(() => chosen() ?? "detail");
   const geometry = createMemo<LanesGeometry | undefined>((previous) =>
     open() ? laneGeometry(props.lanes, props.now, viewport(), scale()) : previous,
   );

@@ -17,14 +17,13 @@ const MIN_FIT_TICK_SPACING = 44;
 const NOW_LABEL_ROOM = 64;
 
 /**
- * Detail zoom levels in px per second, largest first. The track uses the
- * largest one that fits the visible width and only steps down when the span
- * outgrows it, so finished blocks stay put between steps instead of shrinking
- * every second. One pixel per second is the floor: below it a minute-long
- * execution is too short to carry its label, so long sessions scroll instead.
+ * Detail zoom levels in px per second, largest first. The zoom buttons step
+ * through this ladder; one pixel per second is the floor because below it a
+ * minute-long execution is too short to carry its label.
  */
-const MIN_SCALE = 1;
-const SCALES = [40, 20, 10, 5, 2, MIN_SCALE] as const;
+const DETAIL_ZOOMS: readonly number[] = [40, 20, 10, 5, 2, 1];
+/** The zoom a panel opens at until the user picks another (D18). */
+export const DEFAULT_DETAIL_ZOOM = 5;
 const TICK_STEPS = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200] as const;
 /** Ages, in seconds, that may carry a marker on the Fit axis. */
 const FIT_TICKS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400] as const;
@@ -89,15 +88,11 @@ export interface LanesGeometry {
   readonly nowX: number | undefined;
 }
 
-export function pickScale(spanMs: number, viewport: number): number {
-  for (const scale of SCALES)
-    if ((spanMs / 1000) * scale + START_PAD + END_PAD <= viewport) return scale;
-  return MIN_SCALE;
-}
-
-/** True when the linear Detail view cannot show the whole span without scrolling. */
-export function outgrowsDetail(spanMs: number, viewport: number): boolean {
-  return (spanMs / 1000) * pickScale(spanMs, viewport) + START_PAD + END_PAD > viewport;
+/** The neighbouring zoom in the ladder; `1` zooms in (more pixels per second). */
+export function stepZoom(zoom: number, direction: 1 | -1): number {
+  const index = DETAIL_ZOOMS.indexOf(zoom);
+  if (index === -1) return DEFAULT_DETAIL_ZOOM;
+  return DETAIL_ZOOMS[index - direction] ?? zoom;
 }
 
 export function formatTick(seconds: number): string {
@@ -181,7 +176,7 @@ function fitTicks(x: (time: number) => number, end: number, span: number): Tick[
 }
 
 /** First start to the last end (now while anything is live), and whether anything is. */
-export function laneSpan(
+function laneSpan(
   view: LanesView,
   now: number,
 ): { readonly span: number; readonly live: boolean } | undefined {
@@ -209,20 +204,22 @@ export function laneGeometry(
   now: number,
   viewport: number,
   scale: LaneScale = "detail",
+  zoom: number = DEFAULT_DETAIL_ZOOM,
 ): LanesGeometry | undefined {
   const from = view.from;
   const measured = laneSpan(view, now);
   if (from === undefined || measured === undefined) return undefined;
   const { span, live: hasLive } = measured;
   const to = from + span;
-  const zoom = pickScale(span, viewport);
+  // Detail holds the end at the right inset and grows to the left, so now never
+  // moves; Fit maps the whole span onto the viewport.
+  const width =
+    scale === "fit" ? viewport : Math.max(viewport, (span / 1000) * zoom + START_PAD + END_PAD);
   const mapX =
     scale === "fit"
       ? fitScale(from, to, viewport)
-      : (time: number) => START_PAD + ((time - from) / 1000) * zoom;
+      : (time: number) => width - END_PAD - ((to - time) / 1000) * zoom;
   const x = scale === "fit" ? (time: number) => Math.round(mapX(time)) : mapX;
-
-  const width = scale === "fit" ? viewport : Math.max(viewport, x(to) + END_PAD);
   const nowX = hasLive ? x(now) : undefined;
   const limit = nowX ?? width;
   const lanes = view.lanes.map((lane) => ({
