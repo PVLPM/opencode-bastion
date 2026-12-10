@@ -91,6 +91,12 @@ describe("laneRows", () => {
     expect(rows.every((row) => row.length === 36)).toBe(true);
   });
 
+  it("clips a lane row to a narrow panel width", () => {
+    const rows = laneRows(familyLanes(), at(50), 16);
+    expect(rows).toHaveLength(3);
+    expect(rows.every((row) => row.length <= 16)).toBe(true);
+  });
+
   it("draws nothing before the first execution", () => {
     expect(laneRows({ lanes: [], handoffs: [], from: undefined }, at(0), 40)).toStrictEqual([]);
   });

@@ -95,7 +95,7 @@ export function laneRows(view: LanesView, now: number, width: number): string[] 
       const end = Math.max(start + 1, Math.ceil((((block.end ?? now) - from) / span) * track));
       cells.fill("█", Math.max(0, start), Math.min(track, end));
     }
-    return `${clip(lane.agent, NAME_WIDTH).padEnd(NAME_WIDTH, " ")}${cells.join("")}`;
+    return clip(`${clip(lane.agent, NAME_WIDTH).padEnd(NAME_WIDTH, " ")}${cells.join("")}`, width);
   });
 }
 
