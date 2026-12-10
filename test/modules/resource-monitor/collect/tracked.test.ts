@@ -56,4 +56,18 @@ describe("trackedKeys", () => {
     const keys = trackedKeys(rows, 100, 50);
     expect([...keys]).toEqual(["100:1700000000000"]);
   });
+
+  it("tracks a caller-supplied service root and its children", () => {
+    const rows = [
+      processRow({ pid: 100, ppid: 1, name: "opencode-cli" }),
+      processRow({ pid: 400, ppid: 1, name: "hindsight" }),
+      processRow({ pid: 401, ppid: 400, name: "postgres" }),
+    ];
+    const keys = trackedKeys(rows, 100, undefined, [400]);
+    expect([...keys].sort()).toEqual([
+      "100:1700000000000",
+      "400:1700000000000",
+      "401:1700000000000",
+    ]);
+  });
 });

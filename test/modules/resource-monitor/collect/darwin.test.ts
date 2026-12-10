@@ -54,4 +54,17 @@ describe("createDarwinCollector", () => {
       expect(snapshot.system.busyTime).toBeGreaterThanOrEqual(0);
     },
   );
+
+  it.skipIf(process.platform !== "darwin" || process.versions.bun === undefined)(
+    "reads private memory for a caller-supplied service root outside the tree",
+    async () => {
+      const { createDarwinCollector } = await import(
+        "../../../../src/modules/resource-monitor/collect/darwin"
+      );
+      const collector = createDarwinCollector(cpus().length, undefined);
+      const snapshot = collector.snapshot([process.ppid]);
+      const row = snapshot.processes.find((entry) => entry.pid === process.ppid);
+      expect(row?.memory).toBeGreaterThan(0);
+    },
+  );
 });

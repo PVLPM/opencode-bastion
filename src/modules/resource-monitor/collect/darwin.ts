@@ -131,7 +131,7 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
 
   return {
     cores,
-    snapshot(): RawSnapshot {
+    snapshot(extraPids: readonly number[] = []): RawSnapshot {
       const time = Date.now();
       const bytes = procListpids(PROC_ALL_PIDS, 0, null, 0);
       if (bytes <= 0) throw new Error("proc_listpids failed");
@@ -155,7 +155,7 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
           startTime: task.startTime,
         });
       }
-      const processes = enrichTracked(rows, process.pid, clientPid, [], commandOf, (row) =>
+      const processes = enrichTracked(rows, process.pid, clientPid, extraPids, commandOf, (row) =>
         usageOf(row.pid),
       );
       return {

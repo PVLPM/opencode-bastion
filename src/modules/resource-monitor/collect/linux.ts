@@ -33,7 +33,7 @@ export function createLinuxCollector(cores: number, clientPid = clientPidOf()): 
 
   return {
     cores,
-    snapshot(): RawSnapshot {
+    snapshot(extraPids: readonly number[] = []): RawSnapshot {
       const time = Date.now();
       const systemStat = parseSystemStat(read("/proc/stat")?.toString("utf8") ?? "");
       const memory = parseMeminfo(read("/proc/meminfo")?.toString("utf8") ?? "");
@@ -56,10 +56,17 @@ export function createLinuxCollector(cores: number, clientPid = clientPidOf()): 
           startTime,
         });
       }
-      const processes = enrichTracked(rows, process.pid, clientPid, [], commandOf, (row) => ({
-        cpuTime: row.cpuTime,
-        memory: memoryOf(row.pid),
-      }));
+      const processes = enrichTracked(
+        rows,
+        process.pid,
+        clientPid,
+        extraPids,
+        commandOf,
+        (row) => ({
+          cpuTime: row.cpuTime,
+          memory: memoryOf(row.pid),
+        }),
+      );
       return {
         time,
         processes,

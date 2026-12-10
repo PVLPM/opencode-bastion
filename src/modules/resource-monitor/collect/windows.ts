@@ -114,7 +114,7 @@ export function createWindowsCollector(
 
   return {
     cores,
-    snapshot(): RawSnapshot {
+    snapshot(extraPids: readonly number[] = []): RawSnapshot {
       const time = Date.now();
       const bytes = querySpi();
       const rows = parseSpi(bytes, ptr(bytes), time);
@@ -123,7 +123,7 @@ export function createWindowsCollector(
       for (const key of commands.keys()) {
         if (!live.has(key)) commands.delete(key);
       }
-      const processes = enrichTracked(rows, rootPid, clientPid, [], commandOf, (row) => ({
+      const processes = enrichTracked(rows, rootPid, clientPid, extraPids, commandOf, (row) => ({
         cpuTime: row.cpuTime,
         memory: row.memory,
       }));
