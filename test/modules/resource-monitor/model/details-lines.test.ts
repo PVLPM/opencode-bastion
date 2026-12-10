@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+
+import type { BreakdownGroup } from "../../../../src/modules/resource-monitor/model/breakdown";
+import {
+  DETAILS_HINTS,
+  DETAILS_WIDTH,
+  detailsLines,
+  groupLine,
+  rowLine,
+} from "../../../../src/modules/resource-monitor/model/details-lines";
+
+const opencode: BreakdownGroup = {
+  id: "opencode",
+  label: "OpenCode",
+  cpu: "6.3%",
+  memory: "456 MB",
+  empty: false,
+  rows: [
+    { key: "desktop:10", label: "OpenCode.exe · pid 10", depth: 0, cpu: "1%", memory: "300 MB" },
+    {
+      key: "runtime:20",
+      label: "Server + JS plugins (shared runtime)",
+      detail: "hindsight",
+      depth: 1,
+      cpu: "5.3%",
+      memory: "156 MB",
+    },
+  ],
+};
+
+const shared: BreakdownGroup = {
+  id: "shared",
+  label: "Shared services",
+  cpu: "—",
+  memory: "—",
+  empty: true,
+  rows: [],
+};
+
+const mcp: BreakdownGroup = {
+  id: "mcp",
+  label: "MCP servers",
+  cpu: "0%",
+  memory: "0 B",
+  empty: false,
+  rows: [
+    {
+      key: "remote:docs",
+      label: "docs (remote MCP): no local CPU/RAM",
+      depth: 0,
+      cpu: "—",
+      memory: "—",
+    },
+  ],
+};
+
+describe("details lines", () => {
+  it("puts every number in the same fixed columns on every line", () => {
+    const lines = [
+      groupLine(opencode, false, false),
+      groupLine(shared, false, false),
+      rowLine("OpenCode.exe · pid 10", "1%", "300 MB", 0),
+      rowLine("postgres.exe · pid 4120", "0 B", "456 MB", 1),
+    ];
+    for (const line of lines) expect(line).toHaveLength(DETAILS_WIDTH);
+    const memoryColumn = lines.map((line) => line.slice(-10));
+    expect(memoryColumn).toEqual(["    456 MB", "         —", "    300 MB", "    456 MB"]);
+  });
+
+  it("marks the selected group and the expanded group's disclosure", () => {
+    expect(groupLine(opencode, true, true)).toBe(
+      "› ▾ OpenCode                               6.3%     456 MB",
+    );
+    expect(groupLine(opencode, false, false)).toBe(
+      "  ▸ OpenCode                               6.3%     456 MB",
+    );
+  });
+
+  it("gives an empty group no disclosure at all", () => {
+    const line = groupLine(shared, false, false);
+    expect(line.slice(2, 4)).toBe("  ");
+    expect(line).toContain("—");
+    expect(line).not.toContain("0 B");
+  });
+
+  it("indents a child row under its parent", () => {
+    const parent = rowLine("desktop", "1%", "300 MB", 0);
+    const child = rowLine("runtime", "5.3%", "156 MB", 1);
+    expect(child.indexOf("runtime")).toBe(parent.indexOf("desktop") + 2);
+  });
+
+  it("expands only the groups the user opened and adds their detail line", () => {
+    const lines = detailsLines([opencode, shared, mcp], new Set(["opencode"]), "mcp");
+    expect(lines).toHaveLength(6);
+    expect(lines[0]).toContain("OpenCode");
+    expect(lines[1]).toContain("OpenCode.exe · pid 10");
+    expect(lines[2]).toContain("Server + JS plugins");
+    expect(lines[3]?.trim()).toBe("hindsight");
+    expect(lines[4]).toBe(groupLine(shared, false, false));
+    expect(lines[5]).toContain("MCP servers");
+    expect(detailsLines([opencode, shared, mcp], new Set(), undefined)).toHaveLength(3);
+  });
+
+  it("names the keys in the hints line", () => {
+    expect(DETAILS_HINTS).toBe("↑/↓ select · space expand/collapse · a all groups");
+  });
+});
