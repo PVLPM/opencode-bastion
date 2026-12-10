@@ -146,9 +146,9 @@ describe("deriveSample", () => {
       ]),
     );
     expect(sample.rows?.map((row) => [row.label, row.depth])).toEqual([
-      ["node · pid 3", 0],
-      ["node · pid 1", 0],
-      ["node · pid 2", 1],
+      ["node Â· pid 3", 0],
+      ["node Â· pid 1", 0],
+      ["node Â· pid 2", 1],
     ]);
   });
 
@@ -166,7 +166,7 @@ describe("deriveSample", () => {
       remote: [],
     };
     const sample = deriveSample(snapshot, snapshot, 1_000, 8, attribution);
-    expect(sample.rows?.map((row) => row.label)).toEqual(["hindsight", "postgres.exe · pid 2"]);
+    expect(sample.rows?.map((row) => row.label)).toEqual(["hindsight", "postgres.exe Â· pid 2"]);
   });
 
   it("labels the runtime row with its plugins and marks the Desktop process", () => {
@@ -209,5 +209,32 @@ describe("deriveSample", () => {
     expect(sample.rows?.[1]?.cpuPct).toBeUndefined();
     // A configured remote server has no process, so it never changes the group totals.
     expect(sample.groups.find((group) => group.id === "mcp")?.processes).toBe(1);
+  });
+
+  it("adds a pid when one configured name labels more than one row", () => {
+    const snapshot = rawSnapshot([
+      processRow({ pid: 10 }),
+      processRow({ pid: 11 }),
+      processRow({ pid: 12 }),
+    ]);
+    const attribution: Attribution = {
+      groups: new Map([
+        ["10:1700000000000", "opencode"],
+        ["11:1700000000000", "opencode"],
+        ["12:1700000000000", "mcp"],
+      ]),
+      names: new Map([
+        ["10:1700000000000", "Hindsight PostgreSQL"],
+        ["11:1700000000000", "Hindsight PostgreSQL"],
+        ["12:1700000000000", "browse"],
+      ]),
+      remote: [],
+    };
+    const sample = deriveSample(snapshot, snapshot, 1_000, 8, attribution);
+    const labels = sample.rows?.map((row) => row.label) ?? [];
+    expect(labels).toContain("Hindsight PostgreSQL · pid 10");
+    expect(labels).toContain("Hindsight PostgreSQL · pid 11");
+    // A name that labels one row needs no pid to stay unambiguous.
+    expect(labels).toContain("browse");
   });
 });

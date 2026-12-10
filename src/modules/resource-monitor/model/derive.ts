@@ -75,13 +75,34 @@ function ordered(group: readonly Pending[]): readonly ComponentRow[] {
 
 function labelOf(row: ProcessRow, attribution: Attribution): string {
   if (row.key === attribution.runtime?.key) return RUNTIME_LABEL;
-  return attribution.names.get(row.key) ?? `${fileName(row)} · pid ${row.pid}`;
+  return attribution.names.get(row.key) ?? `${fileName(row)} Â· pid ${row.pid}`;
 }
 
 function detailOf(row: ProcessRow, attribution: Attribution): string | undefined {
   if (row.key !== attribution.runtime?.key) return undefined;
   const plugins = attribution.runtime?.plugins ?? [];
   return plugins.length === 0 ? undefined : plugins.join(", ");
+}
+
+/**
+ * A configured name identifies an endpoint, not a process, so several rows may
+ * carry it. The pid keeps them apart, and a name that labels one row is left
+ * alone.
+ */
+function distinguish(pending: Map<GroupId, Pending[]>): void {
+  const counts = new Map<string, number>();
+  for (const list of pending.values()) {
+    for (const row of list) counts.set(row.label, (counts.get(row.label) ?? 0) + 1);
+  }
+  for (const [id, list] of pending) {
+    pending.set(
+      id,
+      list.map((row) => {
+        if ((counts.get(row.label) ?? 0) < 2) return row;
+        return { ...row, label: `${row.label} · pid ${row.pid}` };
+      }),
+    );
+  }
 }
 
 /**
@@ -134,6 +155,7 @@ export function deriveSample(
     pending.set(id, list);
   }
 
+  distinguish(pending);
   const rows: ComponentRow[] = [];
   const groups: GroupSample[] = GROUP_ORDER.map((id) => {
     const entry = members.get(id);
