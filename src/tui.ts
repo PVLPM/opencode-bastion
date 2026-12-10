@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui";
-import { createRoot, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 
 import { BastionRpc } from "./rpc";
 import { createModuleHost } from "./shared/module";
@@ -31,21 +31,18 @@ export default Plugin.define({
         ["settings.set"](patch)
         .catch((cause) => log("settings.set failed", cause));
     };
-    // A keymap layer has no disposer of its own; disposing the root that owns it removes the layer.
-    const stopCommands = createRoot((dispose) => {
-      ctx.keymap.layer(() => {
-        const current = settings();
-        return {
-          commands: current
-            ? toggleCommands(current, set).map((command) => ({ ...command, palette: true }))
-            : [],
-        };
-      });
-      return dispose;
+    // The host withdraws the layer when the plugin unloads.
+    ctx.keymap.layer(() => {
+      const current = settings();
+      return {
+        mode: "global",
+        commands: current
+          ? toggleCommands(current, set).map((command) => ({ ...command, palette: true }))
+          : [],
+      };
     });
 
     return () => {
-      stopCommands();
       stopSettings();
       host.dispose();
     };
