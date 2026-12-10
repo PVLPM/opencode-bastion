@@ -6,8 +6,8 @@ import type { Module } from "../../../shared/module";
 import type { StoredValue } from "../../../shared/settings";
 import { createResourceClient } from "../client";
 import type { Selection } from "../model/details-lines";
-import type { GroupId } from "../model/types";
 import { openResourceDetails } from "./details";
+import { expandedStore } from "./expanded";
 import { resourceFooter } from "./status";
 
 const log = (message: string, cause: unknown): void => {
@@ -16,13 +16,14 @@ const log = (message: string, cause: unknown): void => {
 
 export type ResourceMonitorTuiContext = Pick<
   Plugin.Context,
-  "client" | "keymap" | "renderer" | "ui"
+  "client" | "keymap" | "renderer" | "storage" | "ui"
 >;
 
 /**
  * Resource Monitor in the terminal: one footer line and a palette command that
- * opens the 60 s sparklines and the breakdown. Expanded groups and the selected
- * group live for the module's lifetime, which is the TUI's per-device memory.
+ * opens the 60 s sparklines and the breakdown. Expanded groups live in the
+ * host's durable store, so they survive a restart; the selection is the
+ * dialog's own.
  */
 export const resourceMonitorTui: Module<ResourceMonitorTuiContext> = {
   id: "resourceMonitor",
@@ -34,7 +35,7 @@ export const resourceMonitorTui: Module<ResourceMonitorTuiContext> = {
       config: async () => (await ctx.client.config.get()) as StoredValue,
       log,
     });
-    const [expanded, setExpanded] = createSignal<ReadonlySet<GroupId>>(new Set());
+    const { expanded, setExpanded } = expandedStore(ctx.storage);
     const [selected, setSelected] = createSignal<Selection | undefined>(undefined);
     const releaseSlot = ctx.ui.slot({
       append: "prompt.footer.status",
