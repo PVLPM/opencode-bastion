@@ -30,6 +30,21 @@ const groupSampleSchema = {
   additionalProperties: false,
 } as const;
 
+const componentRowSchema = {
+  type: "object",
+  properties: {
+    key: { type: "string" },
+    group: { type: "string" },
+    label: { type: "string" },
+    detail: { type: "string" },
+    depth: { type: "number" },
+    memory: { type: "number" },
+    cpuPct: { type: "number" },
+  },
+  required: ["key", "group", "label", "depth"],
+  additionalProperties: false,
+} as const;
+
 const sampleSchema = {
   type: "object",
   properties: {
@@ -45,19 +60,9 @@ const sampleSchema = {
       required: ["usedMemory", "totalMemory"],
       additionalProperties: false,
     },
+    rows: { type: "array", items: componentRowSchema },
   },
   required: ["time", "groups", "system"],
-  additionalProperties: false,
-} as const;
-
-const serverLinkSchema = {
-  type: "object",
-  properties: {
-    name: { type: "string" },
-    source: { type: "string" },
-    state: { type: "string" },
-  },
-  required: ["name", "source", "state"],
   additionalProperties: false,
 } as const;
 
@@ -98,6 +103,7 @@ const subscribeInputSchema = {
       properties: {
         mcp: { type: "array", items: mcpTargetSchema },
         endpoints: { type: "array", items: endpointSchema },
+        plugins: { type: "array", items: { type: "string" } },
       },
       required: ["mcp", "endpoints"],
       additionalProperties: false,
@@ -114,9 +120,8 @@ const subscribeOutputSchema = {
   properties: {
     sample: sampleSchema,
     history: { type: "array", items: sampleSchema },
-    servers: { type: "array", items: serverLinkSchema },
   },
-  required: ["history", "servers"],
+  required: ["history"],
   additionalProperties: false,
 } as const;
 
