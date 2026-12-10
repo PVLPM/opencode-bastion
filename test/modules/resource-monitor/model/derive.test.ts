@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+
+import { deriveSample } from "../../../../src/modules/resource-monitor/model/derive";
+import type { GroupId } from "../../../../src/modules/resource-monitor/model/types";
+import { processRow, rawSnapshot } from "../fixtures";
+
+function groupOf(entries: readonly (readonly [number, GroupId])[]): ReadonlyMap<string, GroupId> {
+  const result = new Map<string, GroupId>();
+  for (const [pid, id] of entries) result.set(`${pid}:1700000000000`, id);
+  return result;
+}
+
+describe("deriveSample", () => {
+  it("normalizes CPU to the whole machine", () => {
+    const before = rawSnapshot([processRow({ pid: 10, cpuTime: 0 })]);
+    const after = rawSnapshot([processRow({ pid: 10, cpuTime: 1, memory: 100 })], {}, 1_000);
+    const sample = deriveSample(before, after, 1_000, 16, groupOf([[10, "opencode"]]));
+    // one full core for one second on a 16-core machine
+    expect(sample.groups[0]).toMatchObject({
+      id: "opencode",
+      cpuPct: 6.25,
+      memory: 100,
+      processes: 1,
+    });
+  });
+
+  it("has no CPU on the first sample and none for a process new in this tick", () => {
+    const first = deriveSample(
+      undefined,
+      rawSnapshot([processRow({ pid: 10 })]),
+      1_000,
+      8,
+      groupOf([[10, "mcp"]]),
+    );
+    expect(first.groups.every((group) => group.cpuPct === undefined)).toBe(true);
+    const before = rawSnapshot([processRow({ pid: 10, cpuTime: 5 })]);
+    const after = rawSnapshot([processRow({ pid: 11, cpuTime: 5 })], {}, 1_000);
+    const next = deriveSample(before, after, 1_000, 8, groupOf([[11, "mcp"]]));
+    expect(next.groups.find((group) => group.id === "mcp")).toMatchObject({ processes: 1 });
+    expect(next.groups.find((group) => group.id === "mcp")?.cpuPct).toBeUndefined();
+  });
+
+  it("sums groups from a partition where every measured pid is in exactly one group", () => {
+    const before = rawSnapshot([
+      processRow({ pid: 1, cpuTime: 10, memory: 10 }),
+      processRow({ pid: 2, cpuTime: 10, memory: 20 }),
+      processRow({ pid: 3, cpuTime: 10, memory: 30 }),
+    ]);
+    const after = rawSnapshot(
+      [
+        processRow({ pid: 1, cpuTime: 11, memory: 10 }),
+        processRow({ pid: 2, cpuTime: 11, memory: 20 }),
+        processRow({ pid: 3, cpuTime: 11, memory: 30 }),
+      ],
+      {},
+      1_000,
+    );
+    const sample = deriveSample(
+      before,
+      after,
+      1_000,
+      4,
+      groupOf([
+        [1, "opencode"],
+        [2, "mcp"],
+        [3, "shared"],
+      ]),
+    );
+    const memory = sample.groups.reduce((sum, group) => sum + group.memory, 0);
+    const cpu = sample.groups.reduce((sum, group) => sum + (group.cpuPct ?? 0), 0);
+    expect(memory).toBe(60);
+    expect(cpu).toBeCloseTo((3 / 4) * 100);
+    expect(sample.groups.map((group) => group.id)).toEqual([
+      "opencode",
+      "harness",
+      "mcp",
+      "shared",
+      "unattributed",
+    ]);
+  });
+
+  it("ignores a process that is not in the partition", () => {
+    const before = rawSnapshot([processRow({ pid: 1 }), processRow({ pid: 2 })]);
+    const after = rawSnapshot([processRow({ pid: 1 }), processRow({ pid: 2 })], {}, 1_000);
+    const sample = deriveSample(before, after, 1_000, 8, groupOf([[1, "opencode"]]));
+    expect(sample.groups.reduce((sum, group) => sum + group.processes, 0)).toBe(1);
+  });
+
+  it("clamps a backwards counter to zero", () => {
+    const before = rawSnapshot([processRow({ pid: 1, cpuTime: 10 })]);
+    const after = rawSnapshot([processRow({ pid: 1, cpuTime: 9 })], {}, 1_000);
+    const sample = deriveSample(before, after, 1_000, 4, groupOf([[1, "opencode"]]));
+    expect(sample.groups[0]?.cpuPct).toBe(0);
+  });
+
+  it("derives system CPU from busy over total and system memory as total minus free", () => {
+    const before = rawSnapshot([], {
+      busyTime: 100,
+      totalTime: 400,
+      totalMemory: 1_000,
+      freeMemory: 500,
+    });
+    const after = rawSnapshot(
+      [],
+      { busyTime: 320, totalTime: 800, totalMemory: 1_000, freeMemory: 250 },
+      1_000,
+    );
+    const sample = deriveSample(before, after, 1_000, 8, new Map());
+    expect(sample.system.cpuPct).toBeCloseTo((220 / 400) * 100);
+    expect(sample.system).toMatchObject({ usedMemory: 750, totalMemory: 1_000 });
+  });
+
+  it("has no system CPU when the system counters did not advance", () => {
+    const raw = rawSnapshot([], { busyTime: 100, totalTime: 400 });
+    expect(deriveSample(raw, raw, 1_000, 8, new Map()).system.cpuPct).toBeUndefined();
+  });
+});
