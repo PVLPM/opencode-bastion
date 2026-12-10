@@ -38,6 +38,27 @@ function revealFleet(ctx: FleetGuiContext, session: SessionRef | undefined): voi
   if (ctx.layout.state(key, session) !== "visible") ctx.layout.open(key, session);
 }
 
+/**
+ * Withdraws every registration, then disposes the root. A throwing
+ * registration does not skip the rest; the caller gets the rejection.
+ */
+function withdrawAll(cleanups: readonly Cleanup[], dispose: () => void): Promise<void> {
+  const pending: Promise<void>[] = [];
+  try {
+    for (const cleanup of cleanups) {
+      try {
+        const result = cleanup();
+        if (result !== undefined) pending.push(result);
+      } catch (cause) {
+        pending.push(Promise.reject(cause));
+      }
+    }
+  } finally {
+    dispose();
+  }
+  return Promise.all(pending).then(() => undefined);
+}
+
 export type FleetGuiContext = Pick<Context, "add" | "id" | "layout" | "sessions" | "tabs" | "ui">;
 
 export const agentFleetGui: Module<FleetGuiContext> = {
@@ -115,13 +136,10 @@ export const agentFleetGui: Module<FleetGuiContext> = {
           }),
         );
 
-        return () => {
-          for (const cleanup of cleanups) void cleanup();
-          dispose();
-        };
+        return () => withdrawAll(cleanups, dispose);
       } catch (cause) {
-        for (const cleanup of cleanups) void cleanup();
-        dispose();
+        // The setup error is the one the host reports; a rollback failure must not replace it.
+        void withdrawAll(cleanups, dispose).catch(() => undefined);
         throw cause;
       }
     });

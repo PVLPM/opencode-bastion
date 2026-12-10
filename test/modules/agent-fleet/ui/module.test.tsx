@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { FleetGuiContext } from "../../../../src/modules/agent-fleet/gui";
@@ -9,7 +10,7 @@ interface Recording {
   readonly disposers: (() => void)[];
 }
 
-function recordingContext(failAt?: number): Recording {
+function recordingContext(failAt?: number, current: () => undefined = () => undefined): Recording {
   const disposers: (() => void)[] = [];
   let calls = 0;
   const add = vi.fn(() => {
@@ -23,7 +24,7 @@ function recordingContext(failAt?: number): Recording {
     add,
     id: "opencode-bastion",
     layout: {},
-    sessions: { current: () => undefined },
+    sessions: { current },
     tabs: {},
     ui: {},
   } as unknown as FleetGuiContext;
@@ -54,6 +55,26 @@ describe("agentFleetGui", () => {
 
     expect(recording.add).toHaveBeenCalledTimes(10);
     expect(recording.disposers).toHaveLength(10);
+  });
+
+  it("cleanup disposes the Solid root", async () => {
+    const [tick, setTick] = createSignal(0);
+    const current = vi.fn(() => {
+      tick();
+      return undefined;
+    });
+    const recording = recordingContext(undefined, current);
+
+    const cleanup = agentFleetGui.setup(recording.ctx);
+
+    expect(current).toHaveBeenCalled();
+    const reads = current.mock.calls.length;
+
+    cleanup?.();
+    setTick(1);
+    await Promise.resolve();
+
+    expect(current).toHaveBeenCalledTimes(reads);
   });
 
   it("a registration that throws partway leaves nothing registered", () => {
