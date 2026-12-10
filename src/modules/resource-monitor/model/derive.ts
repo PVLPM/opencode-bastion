@@ -79,11 +79,9 @@ function labelOf(row: ProcessRow, attribution: Attribution): string {
 }
 
 function detailOf(row: ProcessRow, attribution: Attribution): string | undefined {
-  if (row.key === attribution.runtime?.key) {
-    const plugins = attribution.runtime?.plugins ?? [];
-    return plugins.length === 0 ? undefined : plugins.join(", ");
-  }
-  return row.key === attribution.desktop ? "Desktop app" : undefined;
+  if (row.key !== attribution.runtime?.key) return undefined;
+  const plugins = attribution.runtime?.plugins ?? [];
+  return plugins.length === 0 ? undefined : plugins.join(", ");
 }
 
 /**

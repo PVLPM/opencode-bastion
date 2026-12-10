@@ -189,7 +189,8 @@ describe("deriveSample", () => {
       label: "Server + JS plugins (shared runtime)",
       detail: "opencode-bastion, superpowers",
     });
-    expect(sample.rows?.[1]).toMatchObject({ detail: "Desktop app" });
+    // The Desktop process is named by its row alone; a leftover note would say nothing new.
+    expect(sample.rows?.[1]?.detail).toBeUndefined();
   });
 
   it("adds a configured remote MCP as a row with no local numbers", () => {
