@@ -2,9 +2,9 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Beam, FleetView, TokenStats } from "../../src/model/types";
-import type { FleetPanelProps } from "../../src/ui/fleet-panel";
-import { FleetPanel } from "../../src/ui/fleet-panel";
+import type { Beam, FleetView, TokenStats } from "../../../../src/modules/agent-fleet/model/types";
+import type { FleetPanelProps } from "../../../../src/modules/agent-fleet/gui/fleet-panel";
+import { FleetPanel } from "../../../../src/modules/agent-fleet/gui/fleet-panel";
 import { TEST_NOW, runningChild, testFleet, testRoot, waitingChild } from "./fixtures";
 import { familyLanes, lanesView } from "./lane-fixtures";
 import { uiStub } from "./ui-stub";

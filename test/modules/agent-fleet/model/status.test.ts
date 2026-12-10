@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { deriveStatus, errorKindFor, type StatusInput } from "../../src/model/status";
-import type { AgentStatus, ErrorKind } from "../../src/model/types";
+import {
+  deriveStatus,
+  errorKindFor,
+  type StatusInput,
+} from "../../../../src/modules/agent-fleet/model/status";
+import type { AgentStatus, ErrorKind } from "../../../../src/modules/agent-fleet/model/types";
 import {
   makeAssistant,
   makeError,

@@ -1,4 +1,4 @@
-// View models shared by the derivation layer (src/model) and the renderer (src/ui).
+// View models shared by the derivation layer (model) and the renderer (gui).
 // Every optional field is absent when OpenCode data does not support a value.
 
 export type AgentStatus = "running" | "waiting" | "done" | "failed" | "unknown";

@@ -1,9 +1,17 @@
 import type { ModelRef, SessionMessageInfo, TokenUsageInfo } from "@opencode/client/promise";
 import { describe, expect, it } from "vitest";
 
-import { buildFleet, type FleetInput, type SessionSnapshot } from "../../src/model/fleet";
-import type { AgentStatus, LineStats, ModelLabel } from "../../src/model/types";
-import { pillView } from "../../src/ui/pill";
+import {
+  buildFleet,
+  type FleetInput,
+  type SessionSnapshot,
+} from "../../../../src/modules/agent-fleet/model/fleet";
+import type {
+  AgentStatus,
+  LineStats,
+  ModelLabel,
+} from "../../../../src/modules/agent-fleet/model/types";
+import { pillView } from "../../../../src/modules/agent-fleet/gui/pill";
 import {
   makeAssistant,
   makeCompactionCompleted,

@@ -1,8 +1,12 @@
 import type { JsonValue } from "@opencode/client/promise";
 import { describe, expect, it } from "vitest";
 
-import { deriveActivity, firstLine, jsonText } from "../../src/model/activity";
-import type { AgentStatus } from "../../src/model/types";
+import {
+  deriveActivity,
+  firstLine,
+  jsonText,
+} from "../../../../src/modules/agent-fleet/model/activity";
+import type { AgentStatus } from "../../../../src/modules/agent-fleet/model/types";
 import { makeAssistant, makeError, makeTool } from "../fixtures";
 
 describe("firstLine", () => {

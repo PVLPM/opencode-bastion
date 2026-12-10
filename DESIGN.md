@@ -2,10 +2,11 @@
 
 OpenCode Bastion should look like part of OpenCode Desktop: quiet, native, and
 honest about what it knows. This file records the visual rules the panel follows
-and the reasons behind them. `src/ui/styles.css`, `src/ui/*.tsx` and
-`src/ui/lane-geometry.ts` are the implementation of record; if this file and the
-code disagree, the code is current and this file must be updated in the same
-change.
+and the reasons behind them. `src/modules/agent-fleet/gui/styles.css`,
+`src/modules/agent-fleet/gui/*.tsx` and
+`src/modules/agent-fleet/gui/lane-geometry.ts` are the implementation of record;
+if this file and the code disagree, the code is current and this file must be
+updated in the same change.
 
 ## Principles
 

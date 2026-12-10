@@ -1,8 +1,8 @@
-import type { ContextUsage } from "../../src/model/types";
+import type { ContextUsage } from "../../../../src/modules/agent-fleet/model/types";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ContextRing, contextSummary } from "../../src/ui/context-ring";
+import { ContextRing, contextSummary } from "../../../../src/modules/agent-fleet/gui/context-ring";
 
 const disposers: (() => void)[] = [];
 

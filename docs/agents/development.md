@@ -39,17 +39,18 @@ them globally or substitute newer `npx` copies.
 | `pnpm verify` | The full gate: format check, lint, Knip, jscpd, typecheck, tests, build |
 
 Run `pnpm verify` before a commit. During work, targeted runs are fine:
-`pnpm exec vitest run test/model/lanes.test.ts`, `pnpm typecheck`,
-`pnpm exec oxlint -c .oxlintrc.json src/ui`.
+`pnpm exec vitest run test/modules/agent-fleet/model/lanes.test.ts`,
+`pnpm typecheck`,
+`pnpm exec oxlint -c .oxlintrc.json src/modules/agent-fleet/gui`.
 
 ## Repository map
 
 | Path | Role |
 | --- | --- |
 | `src/gui.tsx` | Plugin entry: `Style`, `ComposerPill`, `Panel`, `Command`, `MenuItem` |
-| `src/data/fleet-source.ts` | Narrow host adapter; reads the synced store and derives the views |
-| `src/model/` | Pure derivation over SDK types; no Solid, no DOM |
-| `src/ui/` | Solid rendering of view models, panel styles, lanes geometry |
+| `src/modules/agent-fleet/data/fleet-source.ts` | Narrow host adapter; reads the synced store and derives the views |
+| `src/modules/agent-fleet/model/` | Pure derivation over SDK types; no Solid, no DOM |
+| `src/modules/agent-fleet/gui/` | Solid rendering of view models, panel styles, lanes geometry |
 | `preview/` | Standalone visual harness with synthetic fixtures |
 | `test/` | Unit and DOM tests, fixtures, fake host |
 | `tools/oxlint/anti-slop/` | Vendored Oxlint plugin; treated as third-party |
@@ -59,8 +60,9 @@ All colors, spacing and motion the panel applies are documented in `DESIGN.md`.
 
 ## Preview gallery
 
-The preview runs the real `FleetPanel` with the real `src/ui` stylesheet against
-fixtures, in two frame widths and both color schemes:
+The preview runs the real `FleetPanel` with the real
+`src/modules/agent-fleet/gui` stylesheet against fixtures, in two frame widths
+and both color schemes:
 
 ```sh
 pnpm exec vite --config preview/vite.config.ts
@@ -125,11 +127,13 @@ Notes:
 
 1. Confirm the data exists in `@opencode/client` types or the GUI host API. If it
    does not, it is not a feature yet.
-2. Expose the smallest slice in `src/data/fleet-source.ts`; keep `FleetData` a
-   narrow pick of what you actually read.
-3. Derive the view model in `src/model/` with a unit test. Keep `undefined` for
-   "not known" and never invent a default.
-4. Render it in `src/ui/` with a fixture and, if it is visual, a preview scene.
+2. Expose the smallest slice in
+   `src/modules/agent-fleet/data/fleet-source.ts`; keep `FleetData` a narrow pick
+   of what you actually read.
+3. Derive the view model in `src/modules/agent-fleet/model/` with a unit test.
+   Keep `undefined` for "not known" and never invent a default.
+4. Render it in `src/modules/agent-fleet/gui/` with a fixture and, if it is
+   visual, a preview scene.
 5. Run `pnpm verify`.
 
 Do not add a second subscription, cache or polling loop to answer a question the

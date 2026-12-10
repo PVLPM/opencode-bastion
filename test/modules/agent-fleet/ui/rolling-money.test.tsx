@@ -2,8 +2,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Money } from "../../src/model/types";
-import { RollingMoney } from "../../src/ui/rolling-money";
+import type { Money } from "../../../../src/modules/agent-fleet/model/types";
+import { RollingMoney } from "../../../../src/modules/agent-fleet/gui/rolling-money";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {

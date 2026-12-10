@@ -1,4 +1,9 @@
-import type { AgentStatus, Handoff, Lane, LanesView } from "../../src/model/types";
+import type {
+  AgentStatus,
+  Handoff,
+  Lane,
+  LanesView,
+} from "../../../../src/modules/agent-fleet/model/types";
 import { TEST_NOW } from "./fixtures";
 
 /** Seconds after `TEST_NOW`; an absent end is a live execution. */

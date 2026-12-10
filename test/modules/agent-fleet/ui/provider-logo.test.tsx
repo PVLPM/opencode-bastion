@@ -1,7 +1,7 @@
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ProviderLogo } from "../../src/ui/provider-logo";
+import { ProviderLogo } from "../../../../src/modules/agent-fleet/gui/provider-logo";
 
 afterEach(() => {
   document.body.innerHTML = "";

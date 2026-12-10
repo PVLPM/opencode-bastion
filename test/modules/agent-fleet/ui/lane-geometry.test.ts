@@ -6,7 +6,7 @@ import {
   handoffPath,
   laneGeometry,
   pickScale,
-} from "../../src/ui/lane-geometry";
+} from "../../../../src/modules/agent-fleet/gui/lane-geometry";
 import { at, familyLanes, handoff, lane, lanesView } from "./lane-fixtures";
 
 /** familyLanes spans 0..50 s at now = +50 s; 1000 px fits it at 10 px per second. */

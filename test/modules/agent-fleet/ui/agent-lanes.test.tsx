@@ -2,8 +2,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { LanesView } from "../../src/model/types";
-import { AgentLanes, MIN_LANES_HEIGHT } from "../../src/ui/agent-lanes";
+import type { LanesView } from "../../../../src/modules/agent-fleet/model/types";
+import { AgentLanes, MIN_LANES_HEIGHT } from "../../../../src/modules/agent-fleet/gui/agent-lanes";
 import { at, familyLanes, handoff, lane, lanesView } from "./lane-fixtures";
 import { uiStub } from "./ui-stub";
 

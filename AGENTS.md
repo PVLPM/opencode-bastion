@@ -63,9 +63,11 @@ code navigation. Each worktree keeps its own local index:
 
 - The host store `ServerRef.data` is the single source of truth. Do not add a
   parallel cache of sessions, messages or statuses.
-- `src/model/` is framework-free derivation (pure functions over SDK types), with
-  its unit tests under `test/model/`. `src/data/` is the narrow host adapter.
-  `src/ui/` renders view models only. `src/gui.tsx` wires the plugin into the host.
+- `src/modules/agent-fleet/model/` is framework-free derivation (pure functions
+  over SDK types), with its unit tests under
+  `test/modules/agent-fleet/model/`. `src/modules/agent-fleet/data/` is the
+  narrow host adapter. `src/modules/agent-fleet/gui/` renders view models only.
+  `src/gui.tsx` wires the plugin into the host.
 - Only `@opencode/plugin/gui`, `@opencode/client/*` (types and `solid`) and
   `solid-js` may be imported from the host. Anything else must be bundled or
   avoided; dev-only packages must never leak into `src/`.

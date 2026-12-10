@@ -8,8 +8,8 @@ import {
   type FleetHost,
   type FleetSession,
   type FleetSource,
-} from "../../src/data/fleet-source";
-import type { PriceTable } from "../../src/model/pricing";
+} from "../../../../src/modules/agent-fleet/data/fleet-source";
+import type { PriceTable } from "../../../../src/modules/agent-fleet/model/pricing";
 import {
   makeAgent,
   makeAssistant,

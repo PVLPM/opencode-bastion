@@ -11,8 +11,12 @@ import type {
 } from "@opencode/client/promise";
 import { createSignal } from "solid-js";
 
-import type { FleetData, FleetHost, FleetSession } from "../../src/data/fleet-source";
-import type { PriceTable } from "../../src/model/pricing";
+import type {
+  FleetData,
+  FleetHost,
+  FleetSession,
+} from "../../../../src/modules/agent-fleet/data/fleet-source";
+import type { PriceTable } from "../../../../src/modules/agent-fleet/model/pricing";
 
 interface FakeSession {
   readonly info: SessionInfo;

@@ -7,8 +7,8 @@ import {
   formatMoney,
   formatTokenMetric,
   formatTokens,
-} from "../../src/model/format";
-import type { Money } from "../../src/model/types";
+} from "../../../../src/modules/agent-fleet/model/format";
+import type { Money } from "../../../../src/modules/agent-fleet/model/types";
 
 const durationCases: readonly (readonly [number, string])[] = [
   [0, "0s"],

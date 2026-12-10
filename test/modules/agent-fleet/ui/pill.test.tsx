@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { FleetView } from "../../src/model/types";
-import { pillView } from "../../src/ui/pill";
+import type { FleetView } from "../../../../src/modules/agent-fleet/model/types";
+import { pillView } from "../../../../src/modules/agent-fleet/gui/pill";
 import { runningChild, testFleet, testRoot, waitingChild } from "./fixtures";
 
 interface Case {

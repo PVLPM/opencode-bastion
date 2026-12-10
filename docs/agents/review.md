@@ -26,8 +26,9 @@ one and why.
 - [ ] The host store is still the only state source. No second cache, event
       subscription, polling loop or watcher.
 - [ ] Local state is presentation only.
-- [ ] `src/model/` stays framework-free; derivation has a unit test; `src/ui/`
-      renders view models and does not derive product data.
+- [ ] `src/modules/agent-fleet/model/` stays framework-free; derivation has a
+      unit test; `src/modules/agent-fleet/gui/` renders view models and does not
+      derive product data.
 - [ ] Host imports are limited to `@opencode/plugin/gui`, `@opencode/client/*`
       (types and `solid`) and `solid-js`; new packages are bundled or rejected.
 - [ ] Timing is demand-driven: the one-second clock runs only while a member is

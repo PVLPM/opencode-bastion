@@ -1,4 +1,4 @@
-import type { AgentView, FleetView } from "../../src/model/types";
+import type { AgentView, FleetView } from "../../../../src/modules/agent-fleet/model/types";
 
 export const TEST_NOW = 1_700_000_000_000;
 

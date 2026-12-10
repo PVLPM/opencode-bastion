@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { contextUsage, sessionInterval } from "../../src/model/usage";
+import { contextUsage, sessionInterval } from "../../../../src/modules/agent-fleet/model/usage";
 import {
   makeAssistant,
   makeCompactionCompleted,

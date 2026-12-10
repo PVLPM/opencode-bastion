@@ -17,7 +17,7 @@ import {
   usageRecords,
   type ModelTariff,
   type PriceTable,
-} from "../../src/model/pricing";
+} from "../../../../src/modules/agent-fleet/model/pricing";
 import {
   makeAssistant,
   makeCompactionCompleted,

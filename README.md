@@ -95,4 +95,4 @@ values in `DESIGN.md`; per-flow procedures in `docs/agents/`.
 
 ## License
 
-MIT. Provider logos: see `src/ui/logos/NOTICE.md`.
+MIT. Provider logos: see `src/modules/agent-fleet/gui/logos/NOTICE.md`.

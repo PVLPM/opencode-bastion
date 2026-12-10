@@ -12,12 +12,12 @@ import {
 } from "@opencode/plugin/gui";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 
-import { createFleetSource } from "./data/fleet-source";
-import { parsePriceTable, type PriceTable } from "./model/pricing";
-import { FleetPanel } from "./ui/fleet-panel";
-import { pillView } from "./ui/pill";
-import radar from "./ui/radar.css?inline";
-import styles from "./ui/styles.css?inline";
+import { createFleetSource } from "./modules/agent-fleet/data/fleet-source";
+import { parsePriceTable, type PriceTable } from "./modules/agent-fleet/model/pricing";
+import { FleetPanel } from "./modules/agent-fleet/gui/fleet-panel";
+import { pillView } from "./modules/agent-fleet/gui/pill";
+import radar from "./modules/agent-fleet/gui/radar.css?inline";
+import styles from "./modules/agent-fleet/gui/styles.css?inline";
 
 const PANEL_ID = "fleet";
 const FLEET_TAB = { id: PANEL_ID, title: "Agent Fleet" } as const;

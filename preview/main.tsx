@@ -2,12 +2,12 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { render } from "solid-js/web";
 
 import "./tokens.css";
-import "../src/ui/radar.css";
-import "../src/ui/styles.css";
+import "../src/modules/agent-fleet/gui/radar.css";
+import "../src/modules/agent-fleet/gui/styles.css";
 import "./preview.css";
 
-import type { Beam, FleetView, LanesView } from "../src/model/types";
-import { FleetPanel } from "../src/ui/fleet-panel";
+import type { Beam, FleetView, LanesView } from "../src/modules/agent-fleet/model/types";
+import { FleetPanel } from "../src/modules/agent-fleet/gui/fleet-panel";
 import { DemoScene } from "./demo/scene";
 import {
   failedFleet,

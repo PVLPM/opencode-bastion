@@ -1,8 +1,12 @@
 import type { SessionMessageInfo } from "@opencode/client/promise";
 import { describe, expect, it } from "vitest";
 
-import { deriveLanes, type LaneSession, type LanesInput } from "../../src/model/lanes";
-import type { AgentStatus } from "../../src/model/types";
+import {
+  deriveLanes,
+  type LaneSession,
+  type LanesInput,
+} from "../../../../src/modules/agent-fleet/model/lanes";
+import type { AgentStatus } from "../../../../src/modules/agent-fleet/model/types";
 import type { SessionValues } from "../fixtures";
 import {
   makeAssistant,

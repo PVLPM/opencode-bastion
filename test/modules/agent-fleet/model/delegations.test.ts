@@ -6,8 +6,8 @@ import {
   detectBeams,
   subagentCalls,
   type SubagentCall,
-} from "../../src/model/delegations";
-import type { Beam } from "../../src/model/types";
+} from "../../../../src/modules/agent-fleet/model/delegations";
+import type { Beam } from "../../../../src/modules/agent-fleet/model/types";
 import { makeAssistant, makeTool } from "../fixtures";
 
 function subagentTool(
