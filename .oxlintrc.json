@@ -32,7 +32,7 @@
     "anti-slop/require-safety-comment-for-type-assertion": "error"
   },
   "overrides": [
-    { "files": ["src/**"], "rules": { "no-console": "error" } },
+    { "files": ["src/**"], "rules": { "no-console": ["error", { "allow": ["error"] }] } },
     {
       "files": ["test/**"],
       "rules": {
