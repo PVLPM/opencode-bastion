@@ -396,7 +396,10 @@ keeps the module quiet — no icon, no resting surface, no motion.
 
 - The line is 11.5px with a 1 line-height at weight 440 and tabular numerals.
   The CPU half uses `--v2-text-text-base`; RAM is `--v2-text-text-muted`, 7px
-  after it on the same baseline inside a 22px-high, transparent button.
+  after it on the same baseline inside a transparent button whose 22px target is
+  symmetric 5px/6px padding, never a fixed height: a fixed height pinned the
+  text to the box top. The readout offers its text baseline to the title row
+  (`align-self: baseline`), so a baseline-aligned row puts both on one line.
 - The button opens on pointer enter or focus and closes on pointer leave, blur
   or `Escape` (which also blurs). `aria-expanded` reports the state and the
   `aria-label` repeats the values the line shows, so the text is not the only

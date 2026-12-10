@@ -152,7 +152,8 @@ button {
 .pv-header {
   position: relative;
   display: flex;
-  align-items: center;
+  /* The host's session title row aligns its text on one baseline; the slot does too. */
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
