@@ -390,39 +390,74 @@ touch pointers.
 
 ## Resource Monitor header
 
-The Resource Monitor's Desktop form is one line in the session header: CPU and
-RAM as text, with a 60 s chart and the group breakdown on hover or focus. It
-keeps the module quiet — no icon, no resting surface, no motion.
+The Resource Monitor's Desktop form is one line in the session header: a CPU and
+a RAM mark next to their values, with two 60 s charts and the group breakdown on
+hover or focus. It keeps the module quiet — no resting surface and no motion.
 
-- The line is 11.5px with a 1 line-height at weight 440 and tabular numerals.
-  The CPU half uses `--v2-text-text-base`; RAM is `--v2-text-text-muted`, 7px
-  after it on the same baseline inside a transparent button whose 22px target is
-  symmetric 5px/6px padding, never a fixed height: a fixed height pinned the
-  text to the box top. The readout offers its text baseline to the title row
-  (`align-self: baseline`), so a baseline-aligned row puts both on one line.
+- The line is 11.5px with a 1 line-height at weight 440 and tabular numerals,
+  set in the host's own face (`font: inherit`) because the readout sits beside
+  the session title. The CPU half uses `--v2-text-text-base`; RAM is
+  `--v2-text-text-muted`, 7px after it on the same baseline inside a transparent
+  button whose 22px target is symmetric 5px/6px padding, never a fixed height: a
+  fixed height pinned the text to the box top. The readout offers its text
+  baseline to the title row (`align-self: baseline`), so a baseline-aligned row
+  puts both on one line.
+- The host icon set has no CPU or memory mark, so `MetricIcon` draws two: a
+  16px box with 1.5px `currentColor` strokes, round joins and no fill, 12px on
+  screen, the same weight as the host's small icons. Every other control uses
+  the host's `Icon`: `chevron-right`/`chevron-down` on a group, and
+  `expand`/`collapse` for the one header button that opens or closes all groups.
+  That button is 22px, carries a `Tooltip` naming the action, and its
+  `aria-label` repeats it.
 - The button opens on pointer enter or focus and closes on pointer leave, blur
   or `Escape` (which also blurs). `aria-expanded` reports the state and the
   `aria-label` repeats the values the line shows, so the text is not the only
   accessible name. Focus is a 2px `--v2-border-border-focus` ring inset by 2px.
-- The popover sits 4px under the button, right-aligned: 240px wide, 10px
+- The popover sits 4px under the button, right-aligned: 300px wide, 10px
   padding, 8px radius, `--v2-background-bg-layer-01` with a base border. It
   appears with the data; it does not animate in, because the values changed, not
   the surface.
-- The chart is the 60 s CPU window as one accent stroke 1.5px wide, scaled to
-  that window's own peak so a steady low load still reads as a shape. The
-  popover labels the scale above the chart as `peak 6.3%`, in the same
-  formatting as every other CPU value; a window with no value above zero draws
-  the flat baseline and says `peak 0%`. The numbers around the chart stay
-  machine-normalized (100% = every core); only this y-axis is local. The TUI
-  sparkline follows the same rule. A run of unknown samples leaves a gap; the
-  line is never drawn through it.
-- All five groups are always listed, in the fixed order, with CPU and private
-  memory right-aligned. Shared services are included in the total and carry a
-  `shared` tag titled `Also used by other apps`. CPU is normalized to the whole
-  machine (100% = every core); RAM is private memory, so shared pages are
-  counted once.
+- Two charts stack over one shared 60 s axis: CPU above RAM. Each is a 34px
+  line, 1.5px accent stroke, over three light vertical rules and a top and
+  bottom rule, with `60s` and `now` under the pair. The left scale shows the
+  window's own peak and `0`; the peak is labelled in the same formatting as the
+  value it scales — `peak 6.3%`, `peak 1.2 GB` — and a window with no value
+  above zero draws the flat baseline and says `peak 0%`. The numbers around the
+  charts stay machine-normalized (100% = every core); only the y-axis is local.
+  A run of unknown samples leaves a gap; the line is never drawn through it.
+  Each chart is a labelled `role="img"`, since the drawing alone conveys the
+  shape.
+- The breakdown lists all five groups in the fixed order, each with its own CPU
+  and private-memory subtotal right-aligned in fixed columns. A group starts
+  **collapsed** and keeps its own chevron; its rows appear only when the user
+  opens it. Rows are one process each, ever: children indent under their parent
+  within a group. A row's name is the configured name when a plugin, endpoint,
+  MCP server or harness matched, else `exe · pid` — never a guessed owner.
+  - OpenCode: the Desktop processes, then one
+    `Server + JS plugins (shared runtime)` row whose second line lists the
+    loaded plugin names (no per-plugin numbers, D10), then each process a
+    plugin launched as its own row.
+  - Agent harnesses and MCP servers: one row per process or instance. A
+    configured remote MCP is a row reading
+    `<name> (remote MCP): no local CPU/RAM`, because there is nothing local to
+    measure.
+  - Shared services: one row per service; the group name already says shared,
+    so no row repeats a badge.
+  - Unattributed.
+- An empty group shows `—` for both columns, never `0 B`, and has no chevron.
+  There are no note lines under the totals.
+- Expanded groups are remembered per device in `localStorage` under
+  `bn.resource-monitor.groups` — presentation only, like the lanes zoom. Fresh
+  storage means every group starts collapsed.
 - Before the first sample nothing renders; a stale stream shows `—` instead of
-  frozen numbers. Compact mode keeps the CPU and leaves RAM to the popover.
+  frozen numbers. Compact mode keeps the CPU mark and value and leaves RAM to
+  the popover.
+- The TUI form is the footer line plus a details dialog: the same two series as
+  labelled sparklines with their peak, and the same fixed-column groups. The
+  dialog opens with keys: `↑`/`↓` moves between group rows, `space` toggles the
+  selected group and `a` opens or closes every group, all named in the dialog's
+  key hints. A TUI group starts collapsed too, expanded state lives for the
+  module's lifetime, and an empty group shows `—`.
 - Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
   fallbacks, and no rule reaches outside the widget.
 
