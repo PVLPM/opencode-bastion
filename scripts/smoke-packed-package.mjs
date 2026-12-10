@@ -33,7 +33,8 @@ function run(command, args, cwd) {
   if (result.status !== 0) {
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
-    process.exit(result.status ?? 1);
+    // Throw instead of exiting so the caller's finally still removes the temp workdir.
+    throw new Error(`${command} exited with code ${result.status ?? 1}.`);
   }
 
   return result.stdout;
@@ -124,6 +125,36 @@ exports.Panel = "Panel";
 exports.MenuItem = "MenuItem";
 exports.Command = "Command";
 exports.usePanel = () => ({ visible: () => false });
+`,
+    "utf8",
+  );
+
+  // The OpenCode TUI host supplies OpenTUI's Solid runtime, so the parts build keeps it external
+  // and the packed dist/tui.js needs this host-shaped stub to import.
+  const openTuiDir = path.join(workdir, "node_modules", "@opentui", "solid");
+  await mkdir(openTuiDir, { recursive: true });
+  await writeFile(
+    path.join(openTuiDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "@opentui/solid",
+        version: "0.0.0",
+        type: "module",
+        exports: { ".": "./index.js" },
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(openTuiDir, "index.js"),
+    `export const createComponent = () => {};
+export const createElement = () => ({});
+export const createTextNode = () => ({});
+export const insert = () => {};
+export const insertNode = () => {};
+export const setProp = () => {};
 `,
     "utf8",
   );
