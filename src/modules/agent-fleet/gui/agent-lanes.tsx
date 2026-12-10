@@ -152,6 +152,12 @@ function Block(props: {
         const inspected = () => props.inspection.active() === id();
         return (
           <div
+            class="bn-block__frame"
+            data-live={block().live ? "true" : undefined}
+            style={{
+              "--bn-w": `${block().width}px`,
+              "--bn-label": `${block().labelWidth}px`,
+            }}
             onFocusIn={() => props.inspection.focus(id())}
             onFocusOut={(event) => {
               if (
@@ -175,7 +181,7 @@ function Block(props: {
               data-status={block().status}
               data-live={block().live ? "true" : undefined}
               data-enter={enter ? "true" : undefined}
-              style={{ left: `${block().x}px`, width: `${block().width}px` }}
+              style={{ left: `${block().x}px` }}
               onPointerEnter={(event) => {
                 if (event.pointerType !== "touch") props.inspection.hover(id());
               }}
@@ -191,10 +197,7 @@ function Block(props: {
                 aria-hidden="true"
                 data-status={block().status}
                 data-enter={enter ? "true" : undefined}
-                style={{
-                  left: `${block().x}px`,
-                  "max-width": `${block().labelWidth}px`,
-                }}
+                style={{ left: `${block().x}px` }}
               >
                 <span>{text()}</span>
               </span>
@@ -241,13 +244,6 @@ function Lane(props: {
       data-root={props.lane()?.root ? "true" : undefined}
       style={{ top: `${props.index() * LANE_HEIGHT}px` }}
     >
-      <Show when={!props.lane()?.root && props.lane()?.title}>
-        {(title) => (
-          <span class="bn-lane__watermark" aria-hidden="true">
-            {title()}
-          </span>
-        )}
-      </Show>
       <For each={blocks.ids()}>
         {(id) => (
           <Block

@@ -1282,22 +1282,11 @@
   background: var(--bn-hover);
 }
 
-.bn-lane__watermark {
-  position: sticky;
-  right: 10px;
-  display: block;
-  width: min(360px, calc(100cqi - var(--bn-lane-label) - 34px));
-  margin-inline-start: auto;
-  margin-inline-end: calc(var(--bn-post-now) + 6px);
-  overflow: hidden;
-  color: var(--bn-muted);
-  opacity: 0.37;
-  font-size: 11px;
-  font-weight: 530;
-  line-height: 28px;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* The block width a frame publishes; registered so Fit can animate it. */
+@property --bn-w {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
 }
 
 /* Done is neutral; live and failed executions carry the native state tones. */
@@ -1307,6 +1296,7 @@
   position: absolute;
   top: 4px;
   z-index: 1;
+  width: var(--bn-w);
   height: 20px;
   overflow: hidden;
   border-radius: 4px;
@@ -1402,6 +1392,7 @@
   position: absolute;
   top: 4px;
   z-index: 3;
+  max-width: min(var(--bn-label), var(--bn-w));
   height: 20px;
   overflow: hidden;
   padding-inline: 6px 2px;
@@ -1494,16 +1485,17 @@
 /* Fit snaps geometry to whole pixels; let an actual move settle without trailing every tick. */
 .bn-lanes__scroll[data-scale="fit"]
 :is(.bn-block, .bn-block__label, .bn-lanes__tick, .bn-lanes__grid) {
-  transition:
-    left 160ms var(--bn-ease-out),
-    width 160ms var(--bn-ease-out),
-    max-width 160ms var(--bn-ease-out);
+  transition: left 160ms var(--bn-ease-out);
 }
 
-.bn-lanes__scroll[data-scale="fit"] .bn-block[data-live="true"] {
-  transition:
-    left 160ms var(--bn-ease-out),
-    width 1000ms linear;
+/* One width value feeds both the block and its label, so a label can never
+   outrun the block while the live edge catches up over a second. */
+.bn-lanes__scroll[data-scale="fit"] .bn-block__frame {
+  transition: --bn-w 160ms var(--bn-ease-out);
+}
+
+.bn-lanes__scroll[data-scale="fit"] .bn-block__frame[data-live="true"] {
+  transition: --bn-w 1000ms linear;
 }
 
 .bn-lanes__now {

@@ -72,11 +72,18 @@ describe("AgentLanes", () => {
     const { host, setNow } = mountLanes(familyLanes());
     const live = host.querySelector<HTMLElement>('[data-bn-block="ses_fixer_a:1"]');
     expect(live?.dataset.live).toBe("true");
-    const before = Number.parseFloat(live?.style.width ?? "");
+    // The frame carries one width for the block and its label, so the label
+    // clips at the same rate as the live edge.
+    const frame = live?.parentElement;
+    expect(frame?.getAttribute("data-live")).toBe("true");
+    expect(frame?.style.getPropertyValue("--bn-label")).not.toBe("");
+    const before = Number.parseFloat(frame?.style.getPropertyValue("--bn-w") ?? "");
     setNow(52);
     const after = host.querySelector<HTMLElement>('[data-bn-block="ses_fixer_a:1"]');
     expect(after).toBe(live);
-    expect(Number.parseFloat(after?.style.width ?? "")).toBeGreaterThan(before);
+    expect(
+      Number.parseFloat(after?.parentElement?.style.getPropertyValue("--bn-w") ?? ""),
+    ).toBeGreaterThan(before);
   });
 
   it("draws delegations dashed and follow-ups dotted, and nothing for an unresolved call", () => {
@@ -249,12 +256,13 @@ describe("AgentLanes", () => {
     const { host, setNow } = mountLanes(familyLanes());
     const toggle = host.querySelector<HTMLButtonElement>(".bn-lanes__toggle");
     const live = host.querySelector<HTMLElement>('[data-bn-block="ses_fixer_a:1"]');
-    const width = live?.style.width;
+    const frame = live?.parentElement;
+    const width = frame?.style.getPropertyValue("--bn-w");
     toggle?.click();
     setNow(55);
-    expect(live?.style.width).toBe(width);
+    expect(frame?.style.getPropertyValue("--bn-w")).toBe(width);
     toggle?.click();
-    expect(live?.style.width).not.toBe(width);
+    expect(frame?.style.getPropertyValue("--bn-w")).not.toBe(width);
   });
 
   it("clips a short block's label inside the block", () => {
@@ -265,7 +273,7 @@ describe("AgentLanes", () => {
     if (!(block instanceof HTMLElement)) throw new Error("label without a block");
     expect(label?.textContent).toBe("Orchestrator 0");
     expect(label?.style.left).toBe(block.style.left);
-    expect(label?.style.maxWidth).toBe("40px");
+    expect(label?.parentElement?.style.getPropertyValue("--bn-label")).toBe("40px");
     expect(label?.hasAttribute("data-short")).toBe(false);
   });
 
@@ -283,10 +291,12 @@ describe("AgentLanes", () => {
     for (const label of labels) {
       const block = label.previousElementSibling;
       if (!(block instanceof HTMLElement)) throw new Error("label without a block");
+      const frame = label.parentElement;
       expect(label.style.left).toBe(block.style.left);
-      expect(Number.parseFloat(label.style.maxWidth)).toBeLessThanOrEqual(
-        Number.parseFloat(block.style.width),
-      );
+      // The label's CSS clamp is min(label room, block width); both live on the frame.
+      expect(
+        Number.parseFloat(frame?.style.getPropertyValue("--bn-label") ?? ""),
+      ).toBeLessThanOrEqual(Number.parseFloat(frame?.style.getPropertyValue("--bn-w") ?? ""));
     }
   });
 

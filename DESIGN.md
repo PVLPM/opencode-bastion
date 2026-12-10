@@ -279,15 +279,16 @@ after an 80ms delay. Focus is the standard 2px focus outline.
 The label is a layer over its own block:
 
 - It starts at the block's left edge and is clipped inside the block, up to a 6px
-  gap before the next block on that lane.
+  gap before the next block on that lane. The clamp follows the block's own
+  animating width, so a live edge and its label never separate.
 - It uses the full tone (`--bn-text` for running/waiting/failed, `--bn-muted` for
   done and unknown) and ellipsizes when the text does not fit.
 - A block narrower than three characters plus inline padding (26px) shows no
   label; below that a clipped word says nothing. The full text stays in the
   tooltip.
 - The lane label itself is the agent name, ellipsized at 92px; the session title
-  is the tooltip. Child lanes also carry a quiet right-aligned watermark of the
-  title at 37% opacity.
+  is the tooltip. Nothing else is drawn on a lane: a watermark behind the blocks
+  read as stray text where the blocks left gaps.
 
 ### Handoff curves
 
