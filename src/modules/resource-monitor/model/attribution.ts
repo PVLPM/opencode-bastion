@@ -54,13 +54,25 @@ function executableName(row: ProcessRow): string {
   return baseName(row.name);
 }
 
+/**
+ * The launcher a stdio server spawns is identified by the configured argv tail,
+ * which survives npx, uvx and bunx wrappers; a command with no tail falls back
+ * to its image name.
+ */
 function matchesTarget(row: ProcessRow, command: readonly string[]): boolean {
+  if (row.command === undefined) return false;
+  const tail = command.slice(1).join(" ");
+  if (tail !== "") return row.command.toLowerCase().includes(tail.toLowerCase());
   const first = command[0];
-  if (first === undefined || row.command === undefined) return false;
-  if (executableName(row) !== baseName(first)) return false;
-  const second = command[1];
-  return second === undefined || row.command.toLowerCase().includes(second.toLowerCase());
+  return first !== undefined && executableName(row) === baseName(first);
 }
+
+/** Agent CLIs shipped as an npm package run a `cli` entry under a runtime. */
+const HARNESS_PACKAGE_DIRS: readonly string[] = [
+  "/claude-code/",
+  "/claude-agent-sdk/",
+  "/@openai/codex/",
+];
 
 function isHarness(row: ProcessRow): boolean {
   const name = executableName(row);
@@ -68,7 +80,11 @@ function isHarness(row: ProcessRow): boolean {
   if (!INTERPRETER_NAMES.includes(name) || row.command === undefined) return false;
   // shortcut: a script path with a space is ambiguous in the joined argv, so it stays unattributed.
   const script = row.command.split(/\s+/u).slice(1);
-  return script.some((token) => HARNESS_NAMES.includes(baseName(token)));
+  if (script.some((token) => HARNESS_NAMES.includes(baseName(token)))) return true;
+  return script.some((token) => {
+    const normalized = token.replace(/\\/gu, "/");
+    return HARNESS_PACKAGE_DIRS.some((dir) => normalized.includes(dir));
+  });
 }
 
 /** A terminal or shell parent is never the client, even when it inherits the host's environment. */
@@ -110,9 +126,14 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
 
   const matched = new Set<string>();
   for (const row of tree) {
+    const parent = parentOf(byPid, row);
+    const directChild = parent !== undefined && parent.pid === context.serverPid;
     const matches: McpTarget[] = [];
-    for (const target of context.mcp) {
-      if (target.command !== undefined && matchesTarget(row, target.command)) matches.push(target);
+    if (directChild) {
+      for (const target of context.mcp) {
+        if (target.command !== undefined && matchesTarget(row, target.command))
+          matches.push(target);
+      }
     }
     const target = matches.length === 1 ? matches[0] : undefined;
     if (target !== undefined) {
@@ -124,7 +145,6 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
       groups.set(row.key, "harness");
       continue;
     }
-    const parent = parentOf(byPid, row);
     groups.set(row.key, inheritGroup(parent === undefined ? undefined : groups.get(parent.key)));
   }
 

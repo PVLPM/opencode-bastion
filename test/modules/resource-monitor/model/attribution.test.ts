@@ -167,6 +167,86 @@ describe("attribute", () => {
     expect(result.links).toContainEqual({ name: "hindsight", source: "mcp", state: "local" });
   });
 
+  it("matches an npx MCP launcher by its argv tail and gives its children the group", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({
+        pid: 260,
+        ppid: SERVER,
+        name: "npx",
+        command: "/usr/local/bin/npx @playwright/mcp",
+      }),
+      processRow({
+        pid: 261,
+        ppid: 260,
+        name: "node",
+        command: "/usr/local/bin/node /opt/playwright/mcp/index.js",
+      }),
+    ]);
+    const result = attribute(
+      snapshot,
+      context({ mcp: [{ name: "playwright", command: ["npx", "@playwright/mcp"] }] }),
+    );
+    expect(result.groups.get(`${260}:1700000000000`)).toBe("mcp");
+    expect(result.groups.get(`${261}:1700000000000`)).toBe("mcp");
+    expect(result.links).toContainEqual({ name: "playwright", source: "mcp", state: "local" });
+  });
+
+  it("never matches an MCP argv tail below the server's direct children", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({ pid: 270, ppid: SERVER, name: "claude", command: "/opt/harness/claude" }),
+      processRow({
+        pid: 271,
+        ppid: 270,
+        name: "npx",
+        command: "/usr/local/bin/npx @playwright/mcp",
+      }),
+    ]);
+    const result = attribute(
+      snapshot,
+      context({ mcp: [{ name: "playwright", command: ["npx", "@playwright/mcp"] }] }),
+    );
+    expect(result.groups.get(`${271}:1700000000000`)).toBe("harness");
+    expect(result.links).toContainEqual({ name: "playwright", source: "mcp", state: "unresolved" });
+  });
+
+  it("classifies an agent CLI run from a known npm package directory", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({
+        pid: 280,
+        ppid: SERVER,
+        name: "node",
+        command: "/usr/local/bin/node /opt/app/node_modules/@anthropic-ai/claude-agent-sdk/cli.js",
+      }),
+      processRow({
+        pid: 281,
+        ppid: SERVER,
+        name: "node.exe",
+        command:
+          '"C:\\Program Files\\nodejs\\node.exe" "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"',
+      }),
+      processRow({
+        pid: 282,
+        ppid: SERVER,
+        name: "node",
+        command: "/usr/local/bin/node /opt/app/node_modules/@openai/codex/bin/run.js",
+      }),
+      processRow({
+        pid: 283,
+        ppid: SERVER,
+        name: "node",
+        command: "/usr/local/bin/node /opt/app/index.js",
+      }),
+    ]);
+    const result = attribute(snapshot, context());
+    expect(result.groups.get(`${280}:1700000000000`)).toBe("harness");
+    expect(result.groups.get(`${281}:1700000000000`)).toBe("harness");
+    expect(result.groups.get(`${282}:1700000000000`)).toBe("harness");
+    expect(result.groups.get(`${283}:1700000000000`)).toBe("unattributed");
+  });
+
   it("leaves an ambiguous MCP command line unattributed", () => {
     const snapshot = rawSnapshot([
       server,
