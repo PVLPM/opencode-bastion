@@ -1,15 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 import { For, Show, createMemo } from "solid-js";
 
-import { fetchPrices } from "../data/prices";
-import type { FirstUserMessages } from "./first-user";
-import { createTuiFleetSource, type TuiFleetData, type TuiFleetHost } from "./source";
+import type { TuiFleetCaches } from "./caches";
+import { createTuiFleetSource, type TuiFleetData } from "./source";
 import { tuiFleetView, type TuiAgentRow } from "./view";
 
 export interface FleetPanelProps {
   readonly data: TuiFleetData;
-  readonly diff: TuiFleetHost["diff"];
-  readonly firstUser: FirstUserMessages;
+  readonly caches: TuiFleetCaches;
   readonly sessionID: string;
   readonly width: number;
   readonly log: (message: string, cause: unknown) => void;
@@ -27,9 +25,9 @@ function AgentBlock(props: { readonly row: TuiAgentRow }) {
 /** The Agent Fleet session panel: header, orchestrator, active, finished, lanes. */
 export function FleetPanel(props: FleetPanelProps) {
   const source = createTuiFleetSource(props.data, () => props.sessionID, {
-    diff: props.diff,
-    firstUser: props.firstUser,
-    fetchPrices,
+    lineRefresh: props.caches.lineRefresh,
+    firstUser: props.caches.firstUser,
+    fetchPrices: props.caches.fetchPrices,
     log: props.log,
   });
   // `width` includes the host panel's chrome and this box's one-column padding.

@@ -1,8 +1,8 @@
-import type { FileDiffInfo, SessionInfo } from "@opencode/client/promise";
+import type { SessionInfo } from "@opencode/client/promise";
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 
-import { type FleetReadData, type FleetSyncData, type SessionDiffRange } from "../data/fleet-view";
-import { createFleetPart, createLineRefresh } from "../data/line-refresh";
+import type { FleetReadData, FleetSyncData } from "../data/fleet-view";
+import { createFleetPart, type LineRefresh } from "../data/line-refresh";
 import type { PriceTable } from "../model/pricing";
 import type { FleetView, LanesView } from "../model/types";
 import type { FirstUserMessages } from "./first-user";
@@ -11,8 +11,8 @@ import type { FirstUserMessages } from "./first-user";
 export type TuiFleetData = FleetReadData & FleetSyncData;
 
 export interface TuiFleetHost {
-  /** `ctx.client.session.diff`, in the TUI's sandboxed client. */
-  readonly diff: (input: SessionDiffRange) => Promise<readonly FileDiffInfo[]>;
+  /** The module-lifetime diff cache; reopening the panel reuses its answers. */
+  readonly lineRefresh: LineRefresh;
   /** The session's first prompt, when the store's page may not hold it. */
   readonly firstUser: FirstUserMessages;
   readonly fetchPrices: () => Promise<PriceTable>;
@@ -40,7 +40,7 @@ export function createTuiFleetSource(
   const [now, setNow] = createSignal(Date.now());
   const [revision, setRevision] = createSignal(0);
   const [ready, setReady] = createSignal(false);
-  const lineRefresh = createLineRefresh((input) => host.diff(input));
+  const lineRefresh = host.lineRefresh;
   let syncedRoot: string | undefined;
   let disposed = false;
 
@@ -88,8 +88,10 @@ export function createTuiFleetSource(
   createEffect(() => {
     const rootID = data.session.root(routed());
     if (rootID === syncedRoot) return;
+    const previous = syncedRoot;
     syncedRoot = rootID;
-    lineRefresh.reset();
+    // A fresh panel must not wipe the module's cache; only a route change drops it.
+    if (previous !== undefined) lineRefresh.reset();
     setReady(false);
     setRevision((value) => value + 1);
     void syncFamily(rootID).catch((cause) => {

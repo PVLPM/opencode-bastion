@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
-import { Show, createSignal } from "solid-js";
+import { Show, createRoot, createSignal } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 
 import type { Module } from "../../../shared/module";
-import { createFirstUserMessages } from "./first-user";
+import { fetchPrices } from "../data/prices";
+import { createTuiFleetCaches } from "./caches";
 import { FleetPanel } from "./panel";
 
 /** The session.panel name this module owns. */
@@ -24,17 +25,20 @@ export const agentFleetTui: Module<FleetTuiContext> = {
     // keymap.layer has no disposer of its own, so the layer stays registered and
     // drops its commands while the module is unmounted.
     const [mounted, setMounted] = createSignal(true);
-    // One lookup per session for the whole module lifetime; closing the panel
-    // must not make the next open ask the host again.
-    const firstUser = createFirstUserMessages((input) => ctx.client.message.list(input), ctx.log);
+    // Diffs, the first-prompt lookup and the price catalog outlive a panel open;
+    // the module's owner disposes them when Agent Fleet is withdrawn.
+    let disposeCaches: (() => void) | undefined;
+    const caches = createRoot((dispose) => {
+      disposeCaches = dispose;
+      return createTuiFleetCaches(ctx.client, fetchPrices, ctx.log);
+    });
     const releaseSlot = ctx.ui.slot({
       append: "session.panel",
       render: (input) => (
         <Show when={input.name === FLEET_PANEL}>
           <FleetPanel
             data={ctx.data}
-            diff={(range) => ctx.client.session.diff(range)}
-            firstUser={firstUser}
+            caches={caches}
             sessionID={input.sessionID}
             width={input.width}
             log={ctx.log}
@@ -62,6 +66,7 @@ export const agentFleetTui: Module<FleetTuiContext> = {
       setMounted(false);
       releaseSlot();
       ctx.ui.panel.close();
+      disposeCaches?.();
     };
   },
 };

@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createLineRefresh } from "../../../../src/modules/agent-fleet/data/line-refresh";
 import type { FirstUserMessages } from "../../../../src/modules/agent-fleet/tui/first-user";
 import {
   createTuiFleetSource,
@@ -41,7 +42,7 @@ function mount(
 ) {
   return createRoot((dispose) => ({
     ...createTuiFleetSource(fake.data, () => routed, {
-      diff: (input) => fake.client.session.diff(input),
+      lineRefresh: createLineRefresh((input) => fake.client.session.diff(input)),
       firstUser,
       fetchPrices: () => fake.host.fetchPrices(),
       log: () => undefined,
