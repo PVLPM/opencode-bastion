@@ -99,6 +99,13 @@ try {
   startedAt = Date.now();
   await page.evaluate(() => window.__bastionDemo.start());
 
+  // The panel opens in Detail, as it does for a user. Once all five children
+  // exist, switch to Fit: the whole session maps onto the visible width, so
+  // every block keeps a readable label for the rest of the story.
+  await page.waitForTimeout(8_600);
+  await page.locator(".bn-seg__item", { hasText: "Fit" }).click();
+  await page.waitForTimeout(300);
+
   // The finished state must be stable: the final verification opens a block
   // after the children finish and closes it once more.
   await page.waitForFunction(
@@ -226,10 +233,11 @@ console.log(
   `video ${await fileSize(videoPath)}; trim ${trim.toFixed(2)}s; encode ${duration.toFixed(2)}s`,
 );
 
-// One pass: 15 fps, cropped to the panel surface, and q78 with the text preset
-// for the 12 px UI text. The crop is the tighter README framing; 15 fps keeps
-// the beams readable without paying for the original 24 fps.
-const cut = `fps=15,trim=start=${trim.toFixed(3)}:end=${end.toFixed(3)},setpts=PTS-STARTPTS,${CROP}`;
+// One pass: 13 fps, cropped to the panel surface, and q72 with the text preset
+// for the 12 px UI text. The crop is the tighter README framing; 13 fps keeps
+// the beams readable while the Fit view's denser labels stay inside the size
+// budget.
+const cut = `fps=13,trim=start=${trim.toFixed(3)}:end=${end.toFixed(3)},setpts=PTS-STARTPTS,${CROP}`;
 run("ffmpeg", [
   "-y",
   "-i",
@@ -240,7 +248,7 @@ run("ffmpeg", [
   "-c:v",
   "libwebp_anim",
   "-quality",
-  "78",
+  "72",
   "-preset",
   "text",
   "-compression_level",

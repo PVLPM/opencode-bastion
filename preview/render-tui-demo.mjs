@@ -53,8 +53,16 @@ async function main() {
         font-size: ${fontPx}px; line-height: ${linePx}px;
         color: ${defaultFg}; background: ${defaultBg};
       }
-      #term div { height: ${linePx}px; white-space: pre; }
-      #term span { white-space: pre; }
+      #term div { height: ${linePx}px; line-height: ${linePx}px; overflow: hidden; white-space: pre; }
+      /* A span's background paints its font box, which is shorter than the
+         line box; block boxes fill the row so no seam shows between rows. */
+      #term span {
+        display: inline-block;
+        height: ${linePx}px;
+        line-height: ${linePx}px;
+        vertical-align: top;
+        white-space: pre;
+      }
     </style><div id="term"></div>`);
 
     for (let index = 0; index < frames.length; index += 1) {
@@ -101,7 +109,7 @@ async function main() {
     "-c:v",
     "libwebp_anim",
     "-quality",
-    "80",
+    "76",
     "-compression_level",
     "6",
     "-loop",

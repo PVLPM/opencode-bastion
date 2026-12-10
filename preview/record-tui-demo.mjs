@@ -398,7 +398,9 @@ class Screen {
         this.col = 0;
         break;
       case "m":
-        this.sgr(raw);
+        // `>4;2m` is modifyOtherKeys, not an SGR underline; private finals are
+        // not text style at all.
+        if (!privateMode) this.sgr(raw);
         break;
       case "s":
         this.saved = { row: this.row, col: this.col };
@@ -547,7 +549,7 @@ function chunk(delta, finish = null, usage = undefined) {
     id: "chatcmpl-bastion-demo",
     object: "chat.completion.chunk",
     created: 0,
-    model: "mock-model",
+    model: "sable-3-flash",
     choices: [{ index: 0, delta, finish_reason: finish }],
   };
   if (usage !== undefined) payload.usage = usage;
@@ -559,7 +561,7 @@ function completion(message, finish, usage) {
     id: "chatcmpl-bastion-demo",
     object: "chat.completion",
     created: 0,
-    model: "mock-model",
+    model: "sable-3-flash",
     choices: [{ index: 0, message, finish_reason: finish }],
   };
   if (usage !== undefined) payload.usage = usage;
@@ -650,7 +652,12 @@ async function mockReply(parsed, requestLog) {
   const stream = new ReadableStream({
     start(controller) {
       controller.enqueue(encoder.encode(chunk({ role: "assistant", content: "" })));
-      controller.enqueue(encoder.encode(chunk({ content: reply })));
+      // A real reply takes time. Spread the text over the turn's hold, or over
+      // 1.2 s when the turn is not held, so the host reports 75 tok/s or less
+      // instead of a rate no model reaches.
+      const duration = hold > 0 ? hold : 1_200;
+      const parts = Math.min(6, Math.max(3, Math.ceil(reply.length / 6)));
+      let part = 0;
       const finish = () => {
         try {
           controller.enqueue(encoder.encode(chunk({}, "stop", usage)));
@@ -660,8 +667,22 @@ async function mockReply(parsed, requestLog) {
           // the client went away
         }
       };
-      if (hold > 0) setTimeout(finish, hold);
-      else finish();
+      const send = () => {
+        try {
+          const from = Math.floor((part * reply.length) / parts);
+          const to = Math.floor(((part + 1) * reply.length) / parts);
+          controller.enqueue(encoder.encode(chunk({ content: reply.slice(from, to) })));
+        } catch {
+          return;
+        }
+        part += 1;
+        if (part >= parts) {
+          setTimeout(finish, duration / parts);
+          return;
+        }
+        setTimeout(send, duration / parts);
+      };
+      send();
     },
   });
   return new Response(stream, {
@@ -748,7 +769,7 @@ async function main() {
       if (url.pathname.endsWith("/models")) {
         return Response.json({
           object: "list",
-          data: [{ id: "mock-model", object: "model", created: 0, owned_by: "mock" }],
+          data: [{ id: "sable-3-flash", object: "model", created: 0, owned_by: "sable" }],
         });
       }
       let parsed = {};
@@ -769,11 +790,11 @@ async function main() {
     provider: {
       mock: {
         npm: "@ai-sdk/openai-compatible",
-        name: "Mock",
+        name: "Lattice",
         options: { baseURL: `http://127.0.0.1:${mockPort}/v1`, apiKey: "mock" },
         models: {
-          "mock-model": {
-            name: "Demo Model",
+          "sable-3-flash": {
+            name: "Sable 3 Flash",
             limit: { context: 200_000, output: 16_000 },
             variants: { high: {}, low: {} },
           },
@@ -784,23 +805,23 @@ async function main() {
       explorer: {
         description: "Reads the pricing code and reports the components.",
         mode: "subagent",
-        model: "mock/mock-model",
+        model: "mock/sable-3-flash",
         color: "#7aa2f7",
       },
       designer: {
         description: "Sketches the pricing toggle and its spacing.",
         mode: "subagent",
-        model: "mock/mock-model",
+        model: "mock/sable-3-flash",
         color: "#bb9af7",
       },
       fixer: {
         description: "Fixes the checkout rounding and verifies it.",
         mode: "subagent",
-        model: "mock/mock-model",
+        model: "mock/sable-3-flash",
         color: "#9ece6a",
       },
     },
-    model: "mock/mock-model",
+    model: "mock/sable-3-flash",
   };
   await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
 
@@ -890,7 +911,7 @@ async function main() {
     const root = await createSession({
       title: "Ship the pricing page",
       agent: "build",
-      model: { providerID: "mock", id: "mock-model", variant: "high" },
+      model: { providerID: "mock", id: "sable-3-flash", variant: "high" },
     });
     await runTurn(root.id, "Ship the pricing page.", "orchestrator seed");
     const children = [];
@@ -904,7 +925,7 @@ async function main() {
         title,
         parentID: root.id,
         agent,
-        model: { providerID: "mock", id: "mock-model", variant: "high" },
+        model: { providerID: "mock", id: "sable-3-flash", variant: "high" },
       });
       await runTurn(child.id, text, `${title} seed`);
       children.push(child);
@@ -940,17 +961,17 @@ async function main() {
         "session view",
       );
       if (!booted) fail("The TUI did not open the seeded session.");
-      await wait(600);
-
       captureTimer = setInterval(() => {
         frames.push(screen.frame());
       }, FRAME_MS);
 
-      await wait(400);
+      // The panel opens within the first two seconds, so the recording does not
+      // spend its opening on a bare session view.
+      await wait(200);
       terminal.write("\x10"); // ctrl+p opens the palette
-      await wait(500);
+      await wait(250);
       terminal.write("open Agent");
-      await wait(700);
+      await wait(350);
       terminal.write("\r");
 
       const panelSeen = await waitFor(
@@ -964,7 +985,7 @@ async function main() {
       if (!panelSeen) fail("The Agent Fleet panel never appeared.");
       console.log("panel seen");
 
-      await wait(600);
+      await wait(400);
       const revisions = [
         [children[0], "Recheck the component survey.", 0, "explorer"],
         [children[1], "Tighten the toggle spacing.", 150, "designer"],

@@ -56,6 +56,10 @@ or an encoder failure.
 | 27.4–29.6 s | Orchestrator details expand, then collapse |
 | ~31 s | Final state, then loop |
 
+The panel opens in Detail, as it does for a user. At 8.6 s, once all five
+children exist, the recording picks Fit; the whole session then maps onto the
+visible width, so every block keeps a readable label for the rest of the story.
+
 Delegation beams are emitted at roughly 2.3, 3.7, 5.0, 6.3, 7.6 and 18.9 s;
 return beams at roughly 8.7, 10.7, 15.9, 17.1, 20.5 and 22.4 s. The model is
 deterministic; frame timing may vary by a frame.
@@ -68,20 +72,20 @@ deterministic; frame timing may vary by a frame.
 - `preview/preview.css` owns the recording frame: `.pv-demo__surface` is
   `600 × 770`.
 - `preview/record-demo.mjs` owns the capture: `800 × 830` viewport and video,
-  Orchestrator details, hold timings, and the `640 × 800` crop, 15 fps, q78 with
-  libwebp's `text` preset. If the frame height changes, update all four places
-  (surface, viewport, `recordVideo.size`, `CROP`) and re-check that the six
-  cards plus the Lanes still fit.
+  Orchestrator details, hold timings, the 8.6 s switch to Fit, and the
+  `640 × 800` crop, 13 fps, q72 with libwebp's `text` preset. If the frame height
+  changes, update all four places (surface, viewport, `recordVideo.size`,
+  `CROP`) and re-check that the six cards plus the Lanes still fit.
 - `770 px` is the smallest height that keeps all six cards visible with a 10 px
   gap above the Lanes. Do not lower it without measuring the final Explorer card.
 - The details target is the Orchestrator because it is the first card and always
   visible; finished children are newest-first, so Explorer is last at the end.
 - The WebP is committed as a product asset. `preview/.screens/` is not.
 
-The committed Desktop demo is 15 fps, `640 × 800`, q78 `text` preset: about
-32.9 s and 3.38 MB. It was recorded at 24 fps/q90 before v0.2.0 (33.1 s,
-7.18 MB); the lower frame rate and quality keep the 12 px UI text legible while
-halving the file.
+The committed Desktop demo is 13 fps, `640 × 800`, q72 `text` preset: about
+32.9 s and 3.30 MB. It was recorded at 24 fps/q90 before v0.2.0 (33.1 s,
+7.18 MB); the lower frame rate and quality keep the 12 px UI text legible and
+leave room in the size budget for the Fit half of the story.
 
 ### Review the encoded WebP
 
@@ -150,15 +154,17 @@ encoder fails.
 
 | Approx. | State |
 | --- | --- |
-| 0–1.5 s | Routed session visible; four seeded agents |
-| 1.5–2.7 s | Palette opens, `open Agent` filters to Bastion |
-| 2.7 s | Agent Fleet panel opens |
-| 4–8 s | Explorer, Designer and Fixer run again; rows show running and `+N` |
-| 6–11 s | Each revision writes a file and finishes; rows move to Finished |
-| 12–15.1 s | Final state; Lanes keep the execution blocks |
+| 0–0.2 s | Routed session with the four seeded agents |
+| 0.2–0.9 s | Palette opens, `open Agent` filters to Bastion |
+| ~1 s | Agent Fleet panel opens |
+| 1.5–6 s | Explorer, Designer and Fixer run again; rows show running and `+N` |
+| 4–9 s | Each revision writes a file and finishes; rows move to Finished |
+| 9 s–end | Final state; Lanes keep the execution blocks |
 
 The panel shows the production TUI rows: header, orchestrator, active agents,
-`Finished (n)`, and the Lanes with each agent's blocks. Every prompt, title and
+`Finished (n)`, and the Lanes with each agent's blocks. The header, section
+labels, status words and lane bars take their colors from the host terminal
+theme, so they read like the session view beside them. Every prompt, title and
 file path in the recording is synthetic.
 
 ### Tuning
@@ -170,11 +176,14 @@ file path in the recording is synthetic.
   is deep; the project is a git repository because the panel's `+N −M` comes
   from git snapshots. A missing seed commit leaves the counts at zero.
 - `COLS`, `ROWS`, `FPS` and `FINAL_HOLD_MS` at the top of the recorder tune the
-  frame; `WIDTH` and the q80 setting live in `preview/render-tui-demo.mjs`.
-- The committed TUI demo is `1000 × 690`, 151 captured frames at 10 fps,
-  about 15.1 s, 0.58 MB. libwebp merges identical consecutive frames, so the
-  container's average frame rate is lower than the capture rate; playback keeps
-  the captured durations.
+  frame; `WIDTH` and the q76 setting live in `preview/render-tui-demo.mjs`.
+- The mock provider is `Lattice` with the synthetic `Sable 3 Flash` model, and
+  each reply is spread over the turn's hold (or 1.2 s) so the host reports a
+  plausible rate instead of an absurd one.
+- The committed TUI demo is `1000 × 690`, 138 captured frames at 10 fps,
+  about 13.8 s, encoded at q76. libwebp merges identical consecutive frames, so
+  the container's average frame rate is lower than the capture rate; playback
+  keeps the captured durations.
 - `%TEMP%\btui` is disposable. The recorder removes it at the next run.
 
 ### Review the encoded WebP
@@ -187,6 +196,8 @@ ffmpeg -i docs/images/agent-fleet-tui.webp \
 Inspect at least:
 
 - The palette frame shows exactly one `Bastion: open Agent Fleet` row.
+- The panel is visible within the first two seconds; no row is underlined by a
+  private escape sequence.
 - The panel header counts four agents and the running/waiting counts.
 - Explorer, Designer and Fixer show running rows, then move to Finished in
   end order; the rows carry `+N −M` after the writes.
