@@ -4,7 +4,7 @@ import type { ProcessRow, RawSnapshot } from "../model/types";
 import { parseCmdline } from "./linux/cmdline";
 import { parseSmapsRollup } from "./linux/smaps";
 import { parseMeminfo, parseProcessStat, parseSystemStat, USER_HZ } from "./linux/stat";
-import { enrichTracked } from "./tracked";
+import { clientPidOf, enrichTracked } from "./tracked";
 import type { Collector } from "./types";
 
 const MS_PER_TICK = 1000 / USER_HZ;
@@ -18,7 +18,7 @@ function read(path: string): Buffer | undefined {
   }
 }
 
-export function createLinuxCollector(cores: number): Collector {
+export function createLinuxCollector(cores: number, clientPid = clientPidOf()): Collector {
   function commandOf(row: ProcessRow): string | undefined {
     const bytes = read(`/proc/${row.pid}/cmdline`);
     if (bytes === undefined) return undefined;
@@ -56,14 +56,10 @@ export function createLinuxCollector(cores: number): Collector {
           startTime,
         });
       }
-      const processes = enrichTracked(
-        rows,
-        process.pid,
-        process.execPath,
-        false,
-        commandOf,
-        (row) => ({ cpuTime: row.cpuTime, memory: memoryOf(row.pid) }),
-      );
+      const processes = enrichTracked(rows, process.pid, clientPid, [], commandOf, (row) => ({
+        cpuTime: row.cpuTime,
+        memory: memoryOf(row.pid),
+      }));
       return {
         time,
         processes,

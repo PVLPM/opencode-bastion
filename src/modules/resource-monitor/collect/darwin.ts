@@ -2,7 +2,7 @@ import { dlopen, FFIType } from "bun:ffi";
 
 import type { ProcessRow, RawSnapshot, SystemRow } from "../model/types";
 import { decodeRusage, decodeTaskInfo } from "./darwin/task";
-import { enrichTracked } from "./tracked";
+import { clientPidOf, enrichTracked } from "./tracked";
 import type { Collector } from "./types";
 
 const PROC_ALL_PIDS = 1;
@@ -27,7 +27,7 @@ function wrapDelta(current: number, previous: number): number {
   return delta < 0 ? delta + UINT32_RANGE : delta;
 }
 
-export function createDarwinCollector(cores: number): Collector {
+export function createDarwinCollector(cores: number, clientPid = clientPidOf()): Collector {
   const lib = dlopen("/usr/lib/libSystem.B.dylib", {
     proc_listpids: {
       args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.i32],
@@ -155,13 +155,8 @@ export function createDarwinCollector(cores: number): Collector {
           startTime: task.startTime,
         });
       }
-      const processes = enrichTracked(
-        rows,
-        process.pid,
-        process.execPath,
-        false,
-        commandOf,
-        (row) => usageOf(row.pid),
+      const processes = enrichTracked(rows, process.pid, clientPid, [], commandOf, (row) =>
+        usageOf(row.pid),
       );
       return {
         time,

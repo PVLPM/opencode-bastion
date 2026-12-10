@@ -1,40 +1,48 @@
-import { installRootOf, isUnder } from "../model/install-root";
-import { ancestorsOf, descendantsOf, indexByPid } from "../model/tree";
+import { isShellOrTerminal } from "../model/attribution";
+import { descendantsOf, indexByPid, parentOf } from "../model/tree";
 import type { ProcessRow } from "../model/types";
 
 /**
+ * The parent the host says launched this server: Desktop sets its client id on
+ * the sidecar. A TUI or CLI server has no such parent, and its parent is a shell.
+ */
+export function clientPidOf(
+  env: { readonly OPENCODE_CLIENT?: string | undefined } = process.env,
+  ppid: number = process.ppid,
+): number | undefined {
+  return env.OPENCODE_CLIENT === "desktop" ? ppid : undefined;
+}
+
+function addTree(
+  rows: readonly ProcessRow[],
+  byPid: ReadonlyMap<number, ProcessRow>,
+  rootPid: number,
+  keys: Set<string>,
+): void {
+  const root = byPid.get(rootPid);
+  if (root !== undefined) keys.add(root.key);
+  for (const row of descendantsOf(byPid, rows, rootPid)) keys.add(row.key);
+}
+
+/**
  * The rows the collector must resolve a command and private memory for: the
- * server, its tree, its Desktop ancestors and the app processes beside them.
- * `commandOf` runs only for ancestors and Desktop candidates, never per row.
+ * server, its tree, the client's subtree and any caller-supplied service roots.
  */
 export function trackedKeys(
   rows: readonly ProcessRow[],
   serverPid: number,
-  execPath: string,
-  caseInsensitive: boolean,
-  commandOf: (row: ProcessRow) => string | undefined,
+  clientPid: number | undefined,
+  extraPids: readonly number[] = [],
 ): ReadonlySet<string> {
   const byPid = indexByPid(rows);
   const keys = new Set<string>();
+  addTree(rows, byPid, serverPid, keys);
   const server = byPid.get(serverPid);
-  if (server !== undefined) keys.add(server.key);
-  for (const row of descendantsOf(byPid, rows, serverPid)) keys.add(row.key);
-
-  const root = installRootOf(execPath);
-  let desktop: ProcessRow | undefined;
-  for (const row of ancestorsOf(byPid, serverPid)) {
-    const command = commandOf(row);
-    if (command === undefined || !isUnder(command, root, caseInsensitive)) break;
-    keys.add(row.key);
-    desktop = row;
+  const parent = server === undefined ? undefined : parentOf(byPid, server);
+  if (parent !== undefined && parent.pid === clientPid && !isShellOrTerminal(parent.name)) {
+    addTree(rows, byPid, parent.pid, keys);
   }
-  if (desktop !== undefined) {
-    for (const row of descendantsOf(byPid, rows, desktop.pid)) {
-      if (keys.has(row.key)) continue;
-      const command = commandOf(row);
-      if (command !== undefined && isUnder(command, root, caseInsensitive)) keys.add(row.key);
-    }
-  }
+  for (const pid of extraPids) addTree(rows, byPid, pid, keys);
   return keys;
 }
 
@@ -42,12 +50,12 @@ export function trackedKeys(
 export function enrichTracked(
   rows: readonly ProcessRow[],
   serverPid: number,
-  execPath: string,
-  caseInsensitive: boolean,
+  clientPid: number | undefined,
+  extraPids: readonly number[],
   commandOf: (row: ProcessRow) => string | undefined,
   usageOf: (row: ProcessRow) => Pick<ProcessRow, "cpuTime" | "memory">,
 ): readonly ProcessRow[] {
-  const tracked = trackedKeys(rows, serverPid, execPath, caseInsensitive, commandOf);
+  const tracked = trackedKeys(rows, serverPid, clientPid, extraPids);
   return rows.map((row) => {
     if (!tracked.has(row.key)) return row;
     const enriched = { ...row, ...usageOf(row) };

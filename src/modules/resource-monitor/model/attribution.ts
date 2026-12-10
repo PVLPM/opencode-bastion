@@ -1,5 +1,4 @@
-import { isUnder } from "./install-root";
-import { ancestorsOf, descendantsOf, indexByPid, parentOf } from "./tree";
+import { descendantsOf, indexByPid, parentOf } from "./tree";
 import type { GroupId, LinkState, ProcessRow, RawSnapshot, ServerLink } from "./types";
 
 /** In-tree executables that are an agent harness; never matched outside the tree. */
@@ -23,8 +22,8 @@ export interface Endpoint {
 
 export interface AttributionContext {
   readonly serverPid: number;
-  readonly installRoot: string;
-  readonly caseInsensitive: boolean;
+  /** The server's parent when the host says it launched it; absent for a TUI or CLI server. */
+  readonly clientPid: number | undefined;
   readonly mcp: readonly McpTarget[];
   readonly endpoints: readonly Endpoint[];
   /** port → listening pid, resolved when the environment was read. */
@@ -71,10 +70,13 @@ function isHarness(row: ProcessRow): boolean {
   return script.some((token) => HARNESS_NAMES.includes(baseName(token)));
 }
 
-function underRoot(row: ProcessRow, context: AttributionContext): boolean {
-  return (
-    row.command !== undefined && isUnder(row.command, context.installRoot, context.caseInsensitive)
-  );
+/** A terminal or shell parent is never the client, even when it inherits the host's environment. */
+const SHELL_OR_TERMINAL =
+  /^(?:cmd|powershell|pwsh|explorer|conhost|wt|windowsterminal|bash|sh|dash|zsh|fish|nu|wsl|wslhost|mintty|tmux|screen|alacritty|kitty|wezterm(?:-gui)?|terminal|iterm2?|gnome-terminal(?:-server)?-?|konsole|xterm|tilix|warp|code|cursor)$/iu;
+
+export function isShellOrTerminal(name: string): boolean {
+  const parts = name.split(/[\\/]/u);
+  return SHELL_OR_TERMINAL.test((parts[parts.length - 1] ?? name).replace(/\.exe$/iu, ""));
 }
 
 /** A plain child of the runtime is not the runtime; only a named part's subtree inherits. */
@@ -92,16 +94,15 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
   const inTree = new Set<string>();
   for (const row of tree) inTree.add(row.key);
 
-  // Desktop ancestry: the server's parents while each stays inside the install root.
-  const desktop = new Map<string, ProcessRow>();
-  for (const row of ancestorsOf(byPid, context.serverPid)) {
-    if (!underRoot(row, context)) break;
-    if (!inTree.has(row.key)) desktop.set(row.key, row);
-    for (const child of descendantsOf(byPid, snapshot.processes, row.pid)) {
-      if (!inTree.has(child.key) && underRoot(child, context)) desktop.set(child.key, child);
+  // The client is the server's own parent when the host reports launching it; its
+  // subtree is the Desktop app, minus the server tree, which keeps its own groups.
+  const parent = server === undefined ? undefined : parentOf(byPid, server);
+  if (parent !== undefined && parent.pid === context.clientPid && !isShellOrTerminal(parent.name)) {
+    groups.set(parent.key, "opencode");
+    for (const child of descendantsOf(byPid, snapshot.processes, parent.pid)) {
+      if (!inTree.has(child.key)) groups.set(child.key, "opencode");
     }
   }
-  for (const row of desktop.values()) groups.set(row.key, "opencode");
 
   const matched = new Set<string>();
   for (const row of tree) {

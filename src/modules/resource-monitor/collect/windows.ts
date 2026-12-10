@@ -1,7 +1,7 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
 import type { ProcessRow, RawSnapshot, SystemRow } from "../model/types";
-import { enrichTracked } from "./tracked";
+import { clientPidOf, enrichTracked } from "./tracked";
 import type { Collector } from "./types";
 import { parseSpi } from "./windows/spi";
 
@@ -13,7 +13,11 @@ const PATH_BUFFER_CHARS = 32_768;
 const HUNDRED_NS_PER_SECOND = 10_000_000;
 
 /** `rootPid` exists for the out-of-process number check; the server uses its own pid. */
-export function createWindowsCollector(cores: number, rootPid = process.pid): Collector {
+export function createWindowsCollector(
+  cores: number,
+  rootPid = process.pid,
+  clientPid = clientPidOf(),
+): Collector {
   const ntdll = dlopen("ntdll.dll", {
     NtQuerySystemInformation: {
       args: [FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.ptr],
@@ -119,7 +123,7 @@ export function createWindowsCollector(cores: number, rootPid = process.pid): Co
       for (const key of commands.keys()) {
         if (!live.has(key)) commands.delete(key);
       }
-      const processes = enrichTracked(rows, rootPid, process.execPath, true, commandOf, (row) => ({
+      const processes = enrichTracked(rows, rootPid, clientPid, [], commandOf, (row) => ({
         cpuTime: row.cpuTime,
         memory: row.memory,
       }));

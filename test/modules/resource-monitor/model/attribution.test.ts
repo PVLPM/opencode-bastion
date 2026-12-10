@@ -8,13 +8,12 @@ import {
 import { processRow, rawSnapshot } from "../fixtures";
 
 const SERVER = 100;
-const ROOT = "C:\\app";
+const CLIENT = 90;
 
 function context(overrides: Partial<AttributionContext> = {}): AttributionContext {
   return {
     serverPid: SERVER,
-    installRoot: ROOT,
-    caseInsensitive: true,
+    clientPid: CLIENT,
     mcp: [],
     endpoints: [],
     listeners: new Map(),
@@ -24,77 +23,107 @@ function context(overrides: Partial<AttributionContext> = {}): AttributionContex
 
 const server = processRow({
   pid: SERVER,
-  ppid: 90,
+  ppid: CLIENT,
   name: "opencode-cli.exe",
-  command: `${ROOT}\\resources\\opencode-cli.exe`,
+  command: "C:\\tools\\opencode-cli.exe",
 });
-const desktop = processRow({
-  pid: 90,
+const client = processRow({
+  pid: CLIENT,
+  ppid: 50,
   startTime: 1_699_999_999_000,
   name: "OpenCode.exe",
-  command: `${ROOT}\\OpenCode.exe`,
+  command: "C:\\Program Files\\OpenCode\\OpenCode.exe",
 });
 const shell = processRow({
   pid: 50,
   startTime: 1_699_999_999_000,
-  name: "cmd.exe",
-  command: "C:\\Windows\\System32\\cmd.exe",
+  name: "explorer.exe",
+  command: "C:\\Windows\\explorer.exe",
 });
 
 describe("attribute", () => {
-  it("puts the server and the Desktop ancestry in opencode, never the shell above it", () => {
-    const snapshot = rawSnapshot([
-      server,
-      processRow({ pid: 101, ppid: SERVER }),
-      { ...desktop, ppid: 50 },
-      shell,
-    ]);
+  it("puts the server and its client parent's subtree in opencode, never the process above it", () => {
+    const snapshot = rawSnapshot([server, processRow({ pid: 101, ppid: SERVER }), client, shell]);
     const result = attribute(snapshot, context());
     expect(result.groups.get(server.key)).toBe("opencode");
-    expect(result.groups.get(desktop.key)).toBe("opencode");
+    expect(result.groups.get(`${101}:1700000000000`)).toBe("unattributed");
+    expect(result.groups.get(client.key)).toBe("opencode");
     expect(result.groups.has(shell.key)).toBe(false);
   });
 
-  it("takes the Desktop app's own processes from the install root, not its neighbours", () => {
+  it("takes every process under the client, including renderers and helpers", () => {
     const snapshot = rawSnapshot([
       server,
-      { ...desktop, ppid: 50 },
-      processRow({
-        pid: 91,
-        ppid: 90,
-        startTime: 1_699_999_999_100,
-        name: "OpenCode.exe",
-        command: `${ROOT}\\OpenCode.exe`,
-      }),
-      shell,
-    ]);
-    const result = attribute(snapshot, context());
-    expect(result.groups.get(`${91}:1699999999100`)).toBe("opencode");
-    expect(result.groups.has(shell.key)).toBe(false);
-  });
-
-  it("includes a renderer under the app directory and measures nothing outside it", () => {
-    const snapshot = rawSnapshot([
-      server,
-      { ...desktop, ppid: 50 },
+      client,
       processRow({
         pid: 92,
-        ppid: 90,
+        ppid: CLIENT,
         startTime: 1_699_999_999_200,
         name: "OpenCode.exe",
-        command: `${ROOT}\\OpenCode.exe`,
+        command: "C:\\Program Files\\OpenCode\\OpenCode.exe",
       }),
       processRow({
         pid: 95,
-        ppid: 90,
+        ppid: CLIENT,
         startTime: 1_699_999_999_300,
         name: "cmd.exe",
         command: "C:\\Windows\\System32\\cmd.exe",
       }),
+      shell,
     ]);
     const result = attribute(snapshot, context());
     expect(result.groups.get(`${92}:1699999999200`)).toBe("opencode");
-    expect(result.groups.has(`${95}:1699999999300`)).toBe(false);
+    expect(result.groups.get(`${95}:1699999999300`)).toBe("opencode");
+    expect(result.groups.has(shell.key)).toBe(false);
+  });
+
+  it("includes no parent when the host reports no client", () => {
+    const snapshot = rawSnapshot([server, client, shell]);
+    const result = attribute(snapshot, context({ clientPid: undefined }));
+    expect(result.groups.get(server.key)).toBe("opencode");
+    expect(result.groups.has(client.key)).toBe(false);
+    expect(result.groups.has(shell.key)).toBe(false);
+  });
+
+  it("refuses a shell parent even when the host names it as the client", () => {
+    const bash = processRow({
+      pid: 50,
+      ppid: 1,
+      name: "bash",
+      command: "/usr/bin/bash",
+    });
+    const innerServer = processRow({
+      pid: SERVER,
+      ppid: 50,
+      name: "opencode-cli",
+      command: "/usr/local/bin/opencode-cli",
+    });
+    const result = attribute(rawSnapshot([innerServer, bash]), context({ clientPid: 50 }));
+    expect(result.groups.get(innerServer.key)).toBe("opencode");
+    expect(result.groups.has(bash.key)).toBe(false);
+  });
+
+  it("keeps the server tree's own classification inside the client subtree", () => {
+    const snapshot = rawSnapshot([
+      server,
+      client,
+      processRow({
+        pid: 200,
+        ppid: SERVER,
+        name: "claude.exe",
+        command: "C:\\tools\\claude.exe",
+      }),
+      processRow({
+        pid: 92,
+        ppid: CLIENT,
+        startTime: 1_699_999_999_200,
+        name: "OpenCode.exe",
+        command: "C:\\Program Files\\OpenCode\\OpenCode.exe",
+      }),
+    ]);
+    const result = attribute(snapshot, context());
+    expect(result.groups.get(`${200}:1700000000000`)).toBe("harness");
+    expect(result.groups.get(`${92}:1699999999200`)).toBe("opencode");
   });
 
   it("classifies in-tree harnesses and their children, and never a same-named outsider", () => {
@@ -243,7 +272,7 @@ describe("attribute", () => {
         command: "/usr/local/bin/node /opt/harness/claude",
       }),
     ]);
-    const result = attribute(snapshot, context({ caseInsensitive: false }));
+    const result = attribute(snapshot, context());
     expect(result.groups.get(`${240}:1700000000000`)).toBe("harness");
     expect(result.groups.get(`${241}:1700000000000`)).toBe("harness");
     expect(result.groups.has(`${242}:1700000000000`)).toBe(false);
