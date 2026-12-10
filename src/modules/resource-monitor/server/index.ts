@@ -82,7 +82,7 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
     },
     ack: (client) => sampler.ack(client),
     unsubscribe: (client) => sampler.unsubscribe(client),
-    dispose: () => sampler.setEnabled(false),
+    dispose: () => sampler.dispose(),
   };
 }
 

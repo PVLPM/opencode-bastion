@@ -168,15 +168,15 @@ describe("sampler", () => {
     expect(history[59]?.time).toBe(1_061_000);
   });
 
-  it("starts no timer while disabled and restarts on a subscribe after enabling", () => {
+  it("stops on dispose and ignores a subscribe that arrives later", () => {
     const h = harness();
-    h.sampler.setEnabled(false);
-    h.sampler.subscribe("gui");
-    expect(h.scheduled()).toBe(0);
-    h.sampler.setEnabled(true);
     h.sampler.subscribe("gui");
     expect(h.scheduled()).toBe(1);
-    h.sampler.setEnabled(false);
+    h.sampler.dispose();
+    expect(h.sampler.clients()).toBe(0);
+    expect(h.sampler.current()).toEqual([]);
+    h.sampler.subscribe("tui");
+    expect(h.scheduled()).toBe(1);
     expect(h.sampler.clients()).toBe(0);
     h.advance(SAMPLE_INTERVAL_MS);
     h.tick();

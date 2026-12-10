@@ -25,11 +25,11 @@ export interface SamplerOptions {
 }
 
 export interface Sampler {
-  /** Records the client and starts sampling on the first one while enabled. */
+  /** Records the client and starts sampling on the first one. */
   readonly subscribe: (client: string, baseline?: RawSnapshot) => void;
   readonly ack: (client: string) => void;
   readonly unsubscribe: (client: string) => void;
-  readonly setEnabled: (enabled: boolean) => void;
+  readonly dispose: () => void;
   readonly clients: () => number;
   readonly current: () => readonly ResourceSample[];
   readonly links: () => readonly ServerLink[];
@@ -41,7 +41,7 @@ export function createSampler(options: SamplerOptions): Sampler {
   let links: readonly ServerLink[] = [];
   let previous: RawSnapshot | undefined;
   let stopTimer: (() => void) | undefined;
-  let enabled = true;
+  let disposed = false;
 
   const stop = (): void => {
     stopTimer?.();
@@ -79,8 +79,9 @@ export function createSampler(options: SamplerOptions): Sampler {
 
   return {
     subscribe(client, baseline) {
+      if (disposed) return;
       clients.set(client, options.now());
-      if (!enabled || stopTimer !== undefined) return;
+      if (stopTimer !== undefined) return;
       previous = baseline ?? options.collect();
       stopTimer = options.schedule(tick, SAMPLE_INTERVAL_MS);
     },
@@ -91,9 +92,8 @@ export function createSampler(options: SamplerOptions): Sampler {
       clients.delete(client);
       if (clients.size === 0) stop();
     },
-    setEnabled(next) {
-      enabled = next;
-      if (next) return;
+    dispose() {
+      disposed = true;
       clients.clear();
       stop();
     },
