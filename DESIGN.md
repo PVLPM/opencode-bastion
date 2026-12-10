@@ -394,7 +394,7 @@ The Resource Monitor's Desktop form is one line in the session header: a CPU and
 a RAM mark next to their values, with two 60 s charts and the group breakdown on
 hover or focus. It keeps the module quiet — no resting surface and no motion.
 
-- The line is 11.5px with a 1 line-height at weight 440 and tabular numerals,
+- The line is 12px with a 1 line-height at weight 440 and tabular numerals;
   set in the host's own face (`font: inherit`) because the readout sits beside
   the session title. The CPU half uses `--v2-text-text-base`; RAM is
   `--v2-text-text-muted`, 7px after it on the same baseline inside a transparent
@@ -431,10 +431,10 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   and private-memory subtotal right-aligned in fixed columns. A group starts
   **collapsed** and keeps its own chevron; its rows appear only when the user
   opens it. Rows are one process each, ever: children indent under their parent
-  within a group, 7px per level and capped at four levels, so a deep wrapper
-  chain cannot eat the label column. A row's name is the configured name when a
-  plugin, endpoint, MCP server or harness matched, else `exe · pid` — never a
-  guessed owner.
+  within a group, 7px per level and capped at six levels, so a deep wrapper
+  chain cannot eat the label column; the row's title names its depth. A row's
+  name is the configured name when a plugin, endpoint, MCP server or harness
+  matched, else `exe · pid` — never a guessed owner.
   - OpenCode: the Desktop processes, then one
     `Server + JS plugins (shared runtime)` row whose second line lists the
     loaded plugin names (no per-plugin numbers, D10), then each process a
