@@ -55,14 +55,22 @@ function headRow(agent: AgentView, now: number, width: number): string {
   return clip(parts.join("  "), width);
 }
 
+function modelPart(agent: AgentView): string | undefined {
+  if (agent.model === undefined) return undefined;
+  const effort = agent.effort;
+  if (effort === undefined || effort === "") return agent.model.name;
+  return `${agent.model.name} ${effort.charAt(0).toUpperCase()}${effort.slice(1)}`;
+}
+
 function detailRow(agent: AgentView, width: number): string | undefined {
   const parts: string[] = [];
+  if (agent.current) parts.push("current");
   for (const value of [
     agent.title,
     agent.task,
     statePart(agent),
     agent.activity,
-    agent.model?.name,
+    modelPart(agent),
     contextPart(agent),
   ]) {
     if (value === undefined || value === "" || parts.includes(value)) continue;

@@ -59,6 +59,17 @@ describe("tuiFleetView", () => {
     expect(view.root?.detail).toContain("50% ctx");
   });
 
+  it("shows the model's effort and marks the routed session", () => {
+    const fleet = testFleet(testRoot({ current: true, effort: "medium" }), [
+      runningChild({ effort: "low" }),
+    ]);
+    const view = tuiFleetView(fleet, undefined, at(0), 200);
+    expect(view.root?.detail).toContain("Opus 5.5 Medium");
+    expect(view.root?.detail).toContain("current");
+    expect(view.active[0]?.detail).toContain("Opus 5.5 Low");
+    expect(view.active[0]?.detail).not.toContain("current");
+  });
+
   it("labels a truncated diff as partial", () => {
     const fleet = testFleet(
       testRoot({ lines: { added: 4, removed: 1, files: 1, truncated: true } }),
