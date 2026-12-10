@@ -10,7 +10,10 @@ import { FleetPanel } from "./panel";
 /** The session.panel name this module owns. */
 const FLEET_PANEL = "fleet";
 
-export type FleetTuiContext = Pick<Plugin.Context, "client" | "data" | "keymap" | "ui"> & {
+export type FleetTuiContext = Pick<
+  Plugin.Context,
+  "client" | "data" | "keymap" | "theme" | "ui"
+> & {
   readonly log: (message: string, cause: unknown) => void;
 };
 
@@ -48,6 +51,7 @@ export const agentFleetTui: Module<FleetTuiContext> = {
                 caches={caches}
                 sessionID={input.sessionID}
                 width={input.width}
+                theme={ctx.theme}
                 log={ctx.log}
               />
             </Show>

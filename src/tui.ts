@@ -21,6 +21,7 @@ export default Plugin.define({
       client: ctx.client,
       data: ctx.data,
       keymap: ctx.keymap,
+      theme: ctx.theme,
       ui: ctx.ui,
       log,
     };
