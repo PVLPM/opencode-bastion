@@ -5,6 +5,7 @@ import {
   DETAILS_HINTS,
   DETAILS_WIDTH,
   detailsLines,
+  detailsWindow,
   groupLine,
   rowLine,
 } from "../../../../src/modules/resource-monitor/model/details-lines";
@@ -99,6 +100,50 @@ describe("details lines", () => {
     expect(lines[4]).toBe(groupLine(shared, false, false));
     expect(lines[5]).toContain("MCP servers");
     expect(detailsLines([opencode, shared, mcp], new Set(), undefined)).toHaveLength(3);
+  });
+
+  it("leaves a list that already fits untouched", () => {
+    expect(detailsWindow([opencode, shared, mcp], new Set(), undefined, 14)).toEqual(
+      detailsLines([opencode, shared, mcp], new Set(), undefined),
+    );
+  });
+
+  it("keeps the selected group inside a fixed window and marks the cut edges", () => {
+    const rows = Array.from({ length: 40 }, (_, index) => ({
+      key: `row:${index}`,
+      label: `row ${index}`,
+      depth: 0,
+      cpu: "0%",
+      memory: "1 MB",
+    }));
+    const big: BreakdownGroup = { ...opencode, rows };
+    const groups = [big, shared, mcp];
+
+    const top = detailsWindow(groups, new Set(["opencode"]), "opencode", 14);
+    expect(top).toHaveLength(14);
+    expect(top[0]).toContain("OpenCode");
+    expect(top[13]).toBe("  …");
+
+    const bottom = detailsWindow(groups, new Set(["opencode"]), "shared", 14);
+    expect(bottom).toHaveLength(14);
+    expect(bottom[0]).toBe("  …");
+    expect(bottom.some((line) => line.startsWith("› ") && line.includes("Shared services"))).toBe(
+      true,
+    );
+  });
+
+  it("falls back to the first non-empty group when nothing is selected", () => {
+    const rows = Array.from({ length: 40 }, (_, index) => ({
+      key: `row:${index}`,
+      label: `row ${index}`,
+      depth: 0,
+      cpu: "0%",
+      memory: "1 MB",
+    }));
+    const big: BreakdownGroup = { ...opencode, rows };
+    const lines = detailsWindow([shared, big, mcp], new Set(["opencode"]), undefined, 14);
+    expect(lines[1]).toContain("OpenCode");
+    expect(lines[0]).toContain("Shared services");
   });
 
   it("names the keys in the hints line", () => {

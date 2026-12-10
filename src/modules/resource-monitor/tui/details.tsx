@@ -4,7 +4,7 @@ import { For, Show, type Accessor } from "solid-js";
 
 import type { ResourceClient } from "../client";
 import { breakdown, type BreakdownGroup } from "../model/breakdown";
-import { DETAILS_HINTS, detailsLines, DETAILS_WIDTH } from "../model/details-lines";
+import { DETAILS_HINTS, DETAILS_WIDTH, detailsWindow } from "../model/details-lines";
 import {
   formatCpu,
   formatMemory,
@@ -112,7 +112,7 @@ function ResourceDetails(props: ResourceDetailsProps) {
             <text>{`RAM  ${memoryPeakLabel(memorySeries(props.client.history()))}`}</text>
             <text>{sparkline(memorySeries(props.client.history()))}</text>
             <text> </text>
-            <For each={detailsLines(groups(), props.expanded(), activeId())}>
+            <For each={detailsWindow(groups(), props.expanded(), activeId())}>
               {(line) => <text>{line}</text>}
             </For>
             <text> </text>

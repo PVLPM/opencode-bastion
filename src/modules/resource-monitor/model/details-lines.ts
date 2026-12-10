@@ -60,3 +60,42 @@ export function detailsLines(
   }
   return lines;
 }
+
+/** A terminal dialog cannot grow past the screen; the list keeps a fixed window. */
+const DETAILS_WINDOW = 14;
+
+function linesOfGroup(group: BreakdownGroup, open: boolean): number {
+  if (!open || group.empty) return 1;
+  let lines = 1;
+  for (const row of group.rows) lines += row.detail === undefined ? 1 : 2;
+  return lines;
+}
+
+/**
+ * The window of lines to draw, always the same height so the dialog never
+ * overflows: it follows the selected group, and an ellipsis says the list
+ * continues above or below.
+ */
+export function detailsWindow(
+  groups: readonly BreakdownGroup[],
+  expanded: ReadonlySet<GroupId>,
+  selected: GroupId | undefined,
+  height: number = DETAILS_WINDOW,
+): readonly string[] {
+  const lines = detailsLines(groups, expanded, selected);
+  if (lines.length <= height) return lines;
+  let top = 0;
+  let offset = 0;
+  for (const group of groups) {
+    if (group.id === (selected ?? groups.find((entry) => !entry.empty)?.id)) {
+      top = offset;
+      break;
+    }
+    offset += linesOfGroup(group, expanded.has(group.id));
+  }
+  const start = Math.min(Math.max(0, top - Math.floor(height / 2)), lines.length - height);
+  const window = lines.slice(start, start + height);
+  if (start > 0) window[0] = "  …";
+  if (start + height < lines.length) window[height - 1] = "  …";
+  return window;
+}
