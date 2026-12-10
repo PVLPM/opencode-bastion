@@ -44,6 +44,35 @@ describe("resource monitor server", () => {
     }
   });
 
+  it("rejects once when the collector fails at subscribe, with no environment log", async () => {
+    const log = vi.fn();
+    let calls = 0;
+    const failing: Collector = {
+      cores: 8,
+      snapshot: () => {
+        calls += 1;
+        throw new Error("os down");
+      },
+    };
+    const monitor = createResourceMonitor({
+      collector: () => failing,
+      listeners: () => new Map(),
+      mcp: async () => ({ data: [] }),
+      identity,
+      emit: vi.fn<(sample: ResourceSample) => void>(),
+      log,
+      now: () => 1_000,
+      schedule: () => () => {},
+    });
+    try {
+      await expect(monitor.subscribe("gui", { mcp: [], endpoints: [] })).rejects.toThrow("os down");
+      expect(calls).toBe(1);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      monitor.dispose();
+    }
+  });
+
   it("mounts through the module host and unmounts on disable", () => {
     const host = createModuleHost(
       [resourceMonitorServer],

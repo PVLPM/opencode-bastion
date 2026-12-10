@@ -3,7 +3,7 @@ import type { Listeners } from "../collect/ports/types";
 import type { Collector } from "../collect/types";
 import { attribute, type AttributionContext } from "../model/attribution";
 import type { ParsedConfig } from "../model/config";
-import type { RawSnapshot, ResourceSample, SubscribeResult } from "../model/types";
+import type { ResourceSample, SubscribeResult } from "../model/types";
 import { readEnvironment, type Environment, type ServerIdentity } from "./environment";
 import { createSampler } from "./sampler";
 
@@ -65,9 +65,9 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
 
   return {
     async subscribe(client, config) {
-      let baseline: RawSnapshot | undefined;
+      // A failed collector read rejects this subscribe once; only the environment read is optional.
+      const baseline = platform().snapshot(environment?.listenerPids ?? []);
       try {
-        baseline = platform().snapshot(environment?.listenerPids ?? []);
         environment = await readEnvironment(
           { mcp: options.mcp, config: async () => config },
           options.identity,
