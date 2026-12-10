@@ -225,6 +225,42 @@ describe("ResourceHeader", () => {
     );
   });
 
+  it("indents a deep tree up to six levels and names the depth in the title", async () => {
+    const deep: ResourceSample = {
+      ...sample,
+      rows: [
+        {
+          key: "deep:1",
+          group: "opencode",
+          label: "deep.exe · pid 1",
+          depth: 9,
+          cpuPct: 0,
+          memory: 1024,
+        },
+      ],
+    };
+    const host = mount({ value: deep });
+    open(host);
+    await Promise.resolve();
+    click(popover(host).querySelectorAll(".bn-rm__group")[0]);
+    await Promise.resolve();
+    const row = popover(host).querySelector<HTMLElement>(".bn-rm__row");
+    // 14px base plus six capped levels at 7px, not nine.
+    expect(row?.style.paddingLeft).toBe("56px");
+    expect(row?.querySelector(".bn-rm__row-label")?.getAttribute("title")).toBe(
+      "deep.exe · pid 1 · depth 9",
+    );
+  });
+
+  it("points no aria-controls at a row list that is closed", async () => {
+    const host = mount({ value: sample });
+    open(host);
+    await Promise.resolve();
+    const groups = [...popover(host).querySelectorAll(".bn-rm__group")];
+    expect(groups.length).toBeGreaterThan(0);
+    for (const button of groups) expect(button.hasAttribute("aria-controls")).toBe(false);
+  });
+
   it("remembers the expanded groups on this device", async () => {
     window.localStorage.setItem("bn.resource-monitor.groups", "mcp");
     const host = mount({ value: sample });

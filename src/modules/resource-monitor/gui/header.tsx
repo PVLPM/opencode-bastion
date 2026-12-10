@@ -27,8 +27,10 @@ interface ResourceHeaderProps {
 }
 
 /** A capped indent keeps a deep wrapper chain from eating the label column. */
+const MAX_INDENT = 6;
+
 function indent(depth: number): string {
-  return `${14 + Math.min(depth, 4) * 7}px`;
+  return `${14 + Math.min(depth, MAX_INDENT) * 7}px`;
 }
 
 /**
@@ -179,7 +181,6 @@ export function ResourceHeader(props: ResourceHeaderProps) {
                           type="button"
                           class="bn-rm__group"
                           aria-expanded={isOpen()}
-                          aria-controls={`${popoverId}-${group.id}`}
                           disabled={group.empty}
                           onClick={() => toggleGroup(group.id)}
                         >
@@ -196,14 +197,17 @@ export function ResourceHeader(props: ResourceHeaderProps) {
                           <span class="bn-rm__num bn-rm__num--dim">{group.memory}</span>
                         </button>
                         <Show when={isOpen() && !group.empty}>
-                          <ul class="bn-rm__rows" id={`${popoverId}-${group.id}`}>
+                          <ul class="bn-rm__rows">
                             <For each={group.rows}>
                               {(row: BreakdownRow) => (
                                 <li
                                   class="bn-rm__row"
                                   style={{ "padding-left": indent(row.depth) }}
                                 >
-                                  <span class="bn-rm__row-label" title={row.label}>
+                                  <span
+                                    class="bn-rm__row-label"
+                                    title={`${row.label} · depth ${row.depth}`}
+                                  >
                                     {row.label}
                                   </span>
                                   <span class="bn-rm__num">{row.cpu}</span>
