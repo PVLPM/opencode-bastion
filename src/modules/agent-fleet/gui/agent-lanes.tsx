@@ -22,10 +22,10 @@ import {
   type LaneScale,
   type LanesGeometry,
   laneGeometry,
-  laneSpan,
+  stepZoom,
   LANE_HEIGHT,
-  outgrowsDetail,
 } from "./lane-geometry";
+import { readZoom, writeZoom } from "./zoom-store";
 import { statusLabel } from "./status";
 import { LaneTip } from "./lane-tip";
 
@@ -43,6 +43,8 @@ const KEY_STEP = 24;
 const RESERVED = 160;
 /** Width used before the scroller has been measured. */
 const FALLBACK_VIEWPORT = 240;
+/** Absorbs fractional scrollLeft rounding: a view this close to the end counts as pinned. */
+const EDGE_SLACK = 4;
 
 const SCALE_OPTIONS: readonly { value: LaneScale; label: string; hint: string }[] = [
   { value: "fit", label: "Fit", hint: "Whole session; older time is compressed" },
@@ -325,18 +327,18 @@ export function AgentLanes(props: AgentLanesProps) {
   };
   onCleanup(() => clearTimeout(leaveTimer));
 
-  // Until the user picks a scale, a session the Detail view would have to scroll opens in Fit.
-  const [chosen, setChosen] = createSignal<LaneScale>();
-  const scale = createMemo<LaneScale>((previous) => {
-    if (!open()) return previous;
-    const picked = chosen();
-    if (picked !== undefined) return picked;
-    const span = laneSpan(props.lanes, props.now)?.span ?? 0;
-    return outgrowsDetail(span, viewport()) ? "fit" : "detail";
-  }, "detail");
+  const [scale, setScale] = createSignal<LaneScale>("detail");
+  const [zoom, setZoom] = createSignal(readZoom(window.localStorage));
   const geometry = createMemo<LanesGeometry | undefined>((previous) =>
-    open() ? laneGeometry(props.lanes, props.now, viewport(), scale()) : previous,
+    open() ? laneGeometry(props.lanes, props.now, viewport(), scale(), zoom()) : previous,
   );
+  const zoomBy = (direction: 1 | -1) => {
+    const next = stepZoom(zoom(), direction);
+    if (next === zoom()) return;
+    pinned = true;
+    setZoom(next);
+    writeZoom(window.localStorage, next);
+  };
   const lanes = createKeyed(
     () => geometry()?.lanes ?? [],
     (lane) => lane.sessionID,
@@ -353,6 +355,12 @@ export function AgentLanes(props: AgentLanesProps) {
   const resize = (next: number) =>
     setHeight(Math.round(Math.min(maxHeight(), Math.max(MIN_LANES_HEIGHT, next))));
 
+  const followNewest = () => {
+    if (scroller !== undefined && pinned && scale() === "detail") {
+      scroller.scrollLeft = scroller.scrollWidth;
+    }
+  };
+
   const measure = () => {
     const host = region?.parentElement?.clientHeight ?? 0;
     if (host > 0) {
@@ -363,17 +371,12 @@ export function AgentLanes(props: AgentLanesProps) {
     if (scroller === undefined) return;
     const width = scroller.clientWidth - (labels?.offsetWidth ?? 0);
     setViewport(width > 0 ? width : FALLBACK_VIEWPORT);
-  };
-
-  const followNewest = () => {
-    if (scroller !== undefined && pinned && scale() === "detail") {
-      scroller.scrollLeft = scroller.scrollWidth;
-    }
+    followNewest();
   };
 
   const onScroll = () => {
     if (scroller === undefined) return;
-    pinned = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 4;
+    pinned = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - EDGE_SLACK;
   };
 
   const canvasWidth = createMemo(() => geometry()?.width);
@@ -387,7 +390,6 @@ export function AgentLanes(props: AgentLanesProps) {
     if (region?.parentElement !== null && region?.parentElement !== undefined)
       observer.observe(region.parentElement);
     measure();
-    followNewest();
     onCleanup(() => observer.disconnect());
   });
 
@@ -460,9 +462,31 @@ export function AgentLanes(props: AgentLanesProps) {
             animate={props.animate}
             select={(value) => {
               pinned = true;
-              setChosen(value);
+              setScale(value);
             }}
           />
+        </Show>
+        <Show when={open() && scale() === "detail"}>
+          <div class="bn-lanes__zoom">
+            <button
+              class="bn-lanes__zoom-button"
+              type="button"
+              aria-label="Zoom out"
+              disabled={stepZoom(zoom(), -1) === zoom()}
+              onClick={() => zoomBy(-1)}
+            >
+              <Icon name="minus" size="small" />
+            </button>
+            <button
+              class="bn-lanes__zoom-button"
+              type="button"
+              aria-label="Zoom in"
+              disabled={stepZoom(zoom(), 1) === zoom()}
+              onClick={() => zoomBy(1)}
+            >
+              <Icon name="plus" size="small" />
+            </button>
+          </div>
         </Show>
         <Show when={geometry()}>
           {(measured) => <span class="bn-lanes__span">{formatDuration(measured().span)}</span>}
@@ -480,6 +504,7 @@ export function AgentLanes(props: AgentLanesProps) {
         aria-hidden={open() ? undefined : "true"}
         inert={!open()}
         data-scale={scale()}
+        data-zoom={zoom()}
         style={{ height: `${open() ? height() : 0}px` }}
         onScroll={onScroll}
       >

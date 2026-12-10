@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createModuleHost,
+  withdrawAll,
   type Cleanup,
   type Module,
   type ModuleId,
@@ -157,5 +158,44 @@ describe("createModuleHost", () => {
     expect(fleetSetup).toHaveBeenCalledTimes(1);
     expect(fleetCleanup).toHaveBeenCalledTimes(1);
     expect(monitorCleanup).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("withdrawAll", () => {
+  it("runs every cleanup, then disposes, even when one throws", async () => {
+    const order: string[] = [];
+    const withdrawal = withdrawAll(
+      [
+        () => {
+          order.push("first");
+        },
+        () => {
+          order.push("broken");
+          throw new Error("boom");
+        },
+        () => {
+          order.push("last");
+          return Promise.resolve();
+        },
+      ],
+      () => order.push("dispose"),
+    );
+
+    await expect(withdrawal).rejects.toThrow("boom");
+    expect(order).toStrictEqual(["first", "broken", "last", "dispose"]);
+  });
+
+  it("waits for asynchronous cleanups before settling", async () => {
+    const order: string[] = [];
+    await withdrawAll(
+      [
+        () =>
+          Promise.resolve().then(() => {
+            order.push("cleanup");
+          }),
+      ],
+      () => order.push("dispose"),
+    );
+    expect(order).toStrictEqual(["dispose", "cleanup"]);
   });
 });

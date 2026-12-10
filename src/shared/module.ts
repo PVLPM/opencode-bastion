@@ -13,6 +13,27 @@ export interface ModuleHost {
 }
 
 /**
+ * Withdraws every registration, then disposes. A throwing cleanup does not skip
+ * the rest, and the caller receives the rejection.
+ */
+export function withdrawAll(cleanups: readonly Cleanup[], dispose: () => void): Promise<void> {
+  const pending: Promise<void>[] = [];
+  try {
+    for (const cleanup of cleanups) {
+      try {
+        const result = cleanup();
+        if (result !== undefined) pending.push(result);
+      } catch (cause) {
+        pending.push(Promise.reject(cause));
+      }
+    }
+  } finally {
+    dispose();
+  }
+  return Promise.all(pending).then(() => undefined);
+}
+
+/**
  * Mounts and unmounts modules from the enabled settings, isolating each
  * module's failures so one module cannot take the host or its siblings down.
  */

@@ -86,8 +86,9 @@ code navigation. Each worktree keeps its own local index:
 - Allowed host imports per part: GUI = `@opencode/plugin/gui`,
   `@opencode/plugin/rpc`, `@opencode/client/*` and `solid-js`; server =
   `@opencode/plugin`, `@opencode/plugin/rpc` and Node/Bun built-ins; TUI =
-  `@opencode/plugin/tui`, `@opencode/plugin/rpc` and `solid-js`. Anything else
-  must be bundled or avoided; dev-only packages must never leak into `src/`.
+  `@opencode/plugin/tui`, `@opencode/plugin/rpc`, `@opentui/solid` and
+  `solid-js`. Anything else must be bundled or avoided; dev-only packages must
+  never leak into `src/`.
 - Resource Monitor: every PID belongs to exactly one group, and totals come from
   that partition, so nothing is counted twice.
 - Local state is presentation only: disclosures, ticker transitions, lane scale,

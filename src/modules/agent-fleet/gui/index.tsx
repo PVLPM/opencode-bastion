@@ -1,4 +1,3 @@
-import type { JsonValue } from "@opencode/client/promise";
 import {
   Command,
   ComposerPill,
@@ -11,9 +10,9 @@ import {
 } from "@opencode/plugin/gui";
 import { createEffect, createRoot, createSignal, onCleanup } from "solid-js";
 
-import type { Cleanup, Module } from "../../../shared/module";
+import { withdrawAll, type Cleanup, type Module } from "../../../shared/module";
 import { createFleetSource } from "../data/fleet-source";
-import { parsePriceTable, type PriceTable } from "../model/pricing";
+import { fetchPrices } from "../data/prices";
 import { FleetPanel } from "./fleet-panel";
 import { pillView } from "./pill";
 import radar from "./radar.css?inline";
@@ -22,41 +21,10 @@ import styles from "./styles.css?inline";
 const PANEL_ID = "fleet";
 const FLEET_TAB = { id: PANEL_ID, title: "Agent Fleet" } as const;
 
-async function fetchPrices(): Promise<PriceTable> {
-  const response = await fetch("https://models.dev/api.json");
-  if (!response.ok) throw new Error(`models.dev ${response.status}`);
-  // The body is external JSON: decode its shape before use.
-  const payload: JsonValue = await response.json();
-  const table = parsePriceTable(payload);
-  if (table === undefined) throw new Error("models.dev returned an unexpected body");
-  return table;
-}
-
 function revealFleet(ctx: FleetGuiContext, session: SessionRef | undefined): void {
   if (session === undefined) return;
   const key = `${ctx.id}:${PANEL_ID}`;
   if (ctx.layout.state(key, session) !== "visible") ctx.layout.open(key, session);
-}
-
-/**
- * Withdraws every registration, then disposes the root. A throwing
- * registration does not skip the rest; the caller gets the rejection.
- */
-function withdrawAll(cleanups: readonly Cleanup[], dispose: () => void): Promise<void> {
-  const pending: Promise<void>[] = [];
-  try {
-    for (const cleanup of cleanups) {
-      try {
-        const result = cleanup();
-        if (result !== undefined) pending.push(result);
-      } catch (cause) {
-        pending.push(Promise.reject(cause));
-      }
-    }
-  } finally {
-    dispose();
-  }
-  return Promise.all(pending).then(() => undefined);
 }
 
 export type FleetGuiContext = Pick<Context, "add" | "id" | "layout" | "sessions" | "tabs" | "ui">;

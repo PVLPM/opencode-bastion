@@ -20,6 +20,10 @@ function iconPath(name: IconName): string {
       return "M3.4 8.4 6.3 11.3 12.6 4.9";
     case "dash":
       return "M4 8h8";
+    case "minus":
+      return "M4 8h8";
+    case "plus":
+      return "M8 4v8M4 8h8";
     case "sessions-stack":
       return "M3 5.2h10M3 8h10M3 10.8h6";
     default:

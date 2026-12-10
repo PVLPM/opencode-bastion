@@ -647,6 +647,36 @@ describe("priceSession", () => {
 
     expect(calls).toStrictEqual([true]);
   });
+
+  it("prices each request of a mixed-model session with its own model", () => {
+    const calls: (string | undefined)[] = [];
+    const result = priceSession({
+      base: 0,
+      tokens: makeTokens({ input: 3_000 }),
+      records: usageRecords([
+        makeAssistant({
+          id: "msg-a",
+          completed: 10,
+          model: { providerID: "anthropic", id: "claude-x" },
+          tokens: makeTokens({ input: 1_000 }),
+        }),
+        makeAssistant({
+          id: "msg-b",
+          completed: 20,
+          model: { providerID: "gateway", id: "solo" },
+          tokens: makeTokens({ input: 2_000 }),
+        }),
+      ]),
+      price: (ref, _tokens, _aggregated) => {
+        calls.push(ref?.id);
+        return ref?.id === "claude-x" ? 1 : 10;
+      },
+    });
+
+    expect(calls).toStrictEqual(["claude-x", "solo"]);
+    expect(result.money).toStrictEqual({ usd: 11, estimated: true });
+    expect(result.extra).toBe(11);
+  });
 });
 
 describe("canonicalPriceProvider", () => {

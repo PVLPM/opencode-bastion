@@ -57,6 +57,11 @@ function messageWithSnapshot(
   return message;
 }
 
+/** A completed turn: the prompt that opened it and its closing assistant. */
+function turn(prompt: number, completed: number, files?: readonly string[]): SessionMessageInfo[] {
+  return [makeUser(prompt), messageWithSnapshot(completed, files)];
+}
+
 function historyMessages(count: number, start = 0): SessionMessageInfo[] {
   return Array.from({ length: count }, (_, index) =>
     makeAssistant({ id: `msg-${start + index}`, created: start + index }),
@@ -1095,7 +1100,7 @@ describe("createFleetSource lines", () => {
     let additions = 2;
     const fake = createFakeHost({
       routed: "ses-root",
-      sessions: [{ info: makeSession({ id: "ses-root" }), messages: [messageWithSnapshot(100)] }],
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: turn(50, 100) }],
       diff: () =>
         Promise.resolve([
           { file: "src/a.ts", patch: "", additions, deletions: 1, status: "modified" },
@@ -1129,10 +1134,51 @@ describe("createFleetSource lines", () => {
     });
   });
 
+  it("asks for the whole session's range and counts both turns", async () => {
+    const fake = createFakeHost({
+      routed: "ses-root",
+      sessions: [
+        {
+          info: makeSession({ id: "ses-root" }),
+          messages: [
+            makeUser(10),
+            messageWithSnapshot(100),
+            makeUser(150),
+            messageWithSnapshot(200),
+          ],
+        },
+      ],
+      // The first turn touched a.ts, the second b.ts. A newest-turn-only call
+      // would return b.ts alone, so the totals below guard the range too.
+      diff: (input) =>
+        Promise.resolve(
+          input.from === "msg-user-10"
+            ? [
+                { file: "src/a.ts", patch: "", additions: 4, deletions: 1, status: "modified" },
+                { file: "src/b.ts", patch: "", additions: 2, deletions: 3, status: "modified" },
+              ]
+            : [{ file: "src/b.ts", patch: "", additions: 2, deletions: 3, status: "modified" }],
+        ),
+    });
+
+    await withSource(fake.host, async (source) => {
+      await flush();
+      expect(fake.calls.diffRanges).toStrictEqual([
+        { sessionID: "ses-root", from: "msg-user-10", to: "msg-user-150" },
+      ]);
+      expect(source.fleet()?.root.lines).toStrictEqual({
+        added: 6,
+        removed: 4,
+        files: 2,
+        truncated: false,
+      });
+    });
+  });
+
   it("counts each file once when the diff repeats a path", async () => {
     const fake = createFakeHost({
       routed: "ses-root",
-      sessions: [{ info: makeSession({ id: "ses-root" }), messages: [messageWithSnapshot(100)] }],
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: turn(50, 100) }],
       diff: () =>
         Promise.resolve([
           { file: "src/a.ts", patch: "", additions: 2, deletions: 1, status: "modified" },
@@ -1154,7 +1200,7 @@ describe("createFleetSource lines", () => {
   it("excludes the truncation sentinel from the file count and the lines", async () => {
     const fake = createFakeHost({
       routed: "ses-root",
-      sessions: [{ info: makeSession({ id: "ses-root" }), messages: [messageWithSnapshot(100)] }],
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: turn(50, 100) }],
       diff: () =>
         Promise.resolve([
           { file: "src/a.ts", patch: "", additions: 2, deletions: 1, status: "modified" },
@@ -1183,7 +1229,7 @@ describe("createFleetSource lines", () => {
   it("reports an empty diff as no changes", async () => {
     const fake = createFakeHost({
       routed: "ses-root",
-      sessions: [{ info: makeSession({ id: "ses-root" }), messages: [messageWithSnapshot(100)] }],
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: turn(50, 100) }],
       diff: () => Promise.resolve([]),
     });
 
@@ -1204,7 +1250,7 @@ describe("createFleetSource lines", () => {
       sessions: [
         {
           info: makeSession({ id: "ses-root" }),
-          messages: [makeAssistant({ created: 100, completed: 100 })],
+          messages: [makeUser(50), makeAssistant({ created: 100, completed: 100 })],
         },
       ],
       diff: () =>
@@ -1225,15 +1271,10 @@ describe("createFleetSource lines", () => {
     });
   });
 
-  it("requests the cumulative diff on first load even when the latest turn reports no files", async () => {
+  it("requests the whole-session diff on first load when the turn reports no files", async () => {
     const fake = createFakeHost({
       routed: "ses-root",
-      sessions: [
-        {
-          info: makeSession({ id: "ses-root" }),
-          messages: [messageWithSnapshot(100, [])],
-        },
-      ],
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: turn(50, 100, []) }],
       diff: () =>
         Promise.resolve([
           { file: "src/a.ts", patch: "", additions: 3, deletions: 2, status: "modified" },
@@ -1243,34 +1284,18 @@ describe("createFleetSource lines", () => {
     await withSource(fake.host, async (source) => {
       await flush();
       expect(fake.calls.diffCalls).toStrictEqual(["ses-root"]);
-      expect(source.fleet()?.root.lines).toStrictEqual({
-        added: 3,
-        removed: 2,
-        files: 1,
-        truncated: false,
-      });
-
-      fake.addMessage("ses-root", messageWithSnapshot(200, []));
-      await flush();
-      expect(fake.calls.diffCalls).toStrictEqual(["ses-root"]);
-      expect(source.fleet()?.root.lines).toStrictEqual({
-        added: 3,
-        removed: 2,
-        files: 1,
-        truncated: false,
+      expect(fake.calls.diffRanges[0]).toStrictEqual({
+        sessionID: "ses-root",
+        from: "msg-user-50",
+        to: "msg-user-50",
       });
     });
   });
 
-  it("keeps the last known stats when a later turn reports no changed files", async () => {
+  it("refetches when a later turn reports no changed files", async () => {
     const fake = createFakeHost({
       routed: "ses-root",
-      sessions: [
-        {
-          info: makeSession({ id: "ses-root" }),
-          messages: [messageWithSnapshot(100)],
-        },
-      ],
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: turn(50, 100) }],
       diff: () =>
         Promise.resolve([
           { file: "src/a.ts", patch: "", additions: 3, deletions: 2, status: "modified" },
@@ -1279,17 +1304,17 @@ describe("createFleetSource lines", () => {
 
     await withSource(fake.host, async (source) => {
       await flush();
-      expect(fake.calls.diffCalls).toStrictEqual(["ses-root"]);
-      expect(source.fleet()?.root.lines).toStrictEqual({
-        added: 3,
-        removed: 2,
-        files: 1,
-        truncated: false,
-      });
+      expect(fake.calls.diffCalls).toHaveLength(1);
 
+      fake.addMessage("ses-root", makeUser(150));
       fake.addMessage("ses-root", messageWithSnapshot(200, []));
       await flush();
-      expect(fake.calls.diffCalls).toStrictEqual(["ses-root"]);
+      expect(fake.calls.diffCalls).toHaveLength(2);
+      expect(fake.calls.diffRanges[1]).toStrictEqual({
+        sessionID: "ses-root",
+        from: "msg-user-50",
+        to: "msg-user-150",
+      });
       expect(source.fleet()?.root.lines).toStrictEqual({
         added: 3,
         removed: 2,
@@ -1305,7 +1330,7 @@ describe("createFleetSource lines", () => {
       sessions: [
         {
           info: makeSession({ id: "ses-root" }),
-          messages: [makeAssistant({ created: 100, completed: 100 })],
+          messages: turn(50, 100),
         },
       ],
       diff: () =>
@@ -1336,7 +1361,7 @@ describe("createFleetSource lines", () => {
       sessions: [
         {
           info: makeSession({ id: "ses-root" }),
-          messages: [messageWithSnapshot(100)],
+          messages: turn(50, 100),
         },
       ],
       diff: () => Promise.reject(new Error("diff failed")),
@@ -1345,6 +1370,42 @@ describe("createFleetSource lines", () => {
     await withSource(fake.host, async (source) => {
       await flush();
       expect(fake.calls.diffCalls).toStrictEqual(["ses-root"]);
+      expect(source.fleet()?.root.lines).toBeUndefined();
+    });
+  });
+
+  it("waits for the older pages before asking for the session diff", async () => {
+    const fake = createFakeHost({
+      routed: "ses-root",
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: turn(100, 150) }],
+      olderMessages: { "ses-root": [makeUser(10), messageWithSnapshot(60)] },
+      diff: () => Promise.resolve([]),
+    });
+
+    await withSource(fake.host, async (source) => {
+      await flush();
+      expect(fake.calls.diffRanges).toStrictEqual([
+        { sessionID: "ses-root", from: "msg-user-10", to: "msg-user-100" },
+      ]);
+      expect(source.fleet()?.root.lines).toStrictEqual({
+        added: 0,
+        removed: 0,
+        files: 0,
+        truncated: false,
+      });
+    });
+  });
+
+  it("requests no diff for a session without a user message", async () => {
+    const fake = createFakeHost({
+      routed: "ses-root",
+      sessions: [{ info: makeSession({ id: "ses-root" }), messages: [messageWithSnapshot(100)] }],
+      diff: () => Promise.resolve([]),
+    });
+
+    await withSource(fake.host, async (source) => {
+      await flush();
+      expect(fake.calls.diffCalls).toStrictEqual([]);
       expect(source.fleet()?.root.lines).toBeUndefined();
     });
   });

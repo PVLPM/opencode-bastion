@@ -170,11 +170,10 @@ These behaviors have already been wrong once and must not regress:
   removed on `animationend`; the exact formatted text is accessible and the
   visual layer is `aria-hidden`; token reels appear in the card metric and the
   header total.
-- **Line refresh**: a new completed assistant turn with changed files refetches;
-  an unchanged completed time does not; absent snapshot metadata still queries the
-  authoritative diff; an explicit `files: []` skips the refresh but keeps the last
-  known cumulative diff. Only a scope or session change with no completed
-  assistant clears the counter.
+- **Line refresh**: the request carries the session's first and newest user
+  message ids and is skipped until the older pages have loaded; a new completed
+  turn refetches even when it explicitly reports no files; an unchanged
+  completed time and newest prompt do not.
 - **Finished move**: a card moved to Finished keeps its open details and keyboard
   focus; it is moved, not remounted.
 - **Scale control**: the indicator is the first child and `aria-hidden`; it tracks
@@ -200,3 +199,8 @@ These behaviors have already been wrong once and must not regress:
   unavailable server does not.
 - Do not duplicate the same scenario across model, data and DOM layers unless
   each layer proves a distinct boundary. The full gate is `pnpm verify`.
+
+- A Lanes geometry change proves Now at the right inset, closed blocks still
+  while the clock advances, and `stepZoom` clamping at both ends of the ladder.
+- A TUI view change ships with a unit test of its pure row builder; TUI JSX
+  itself is verified in the real TUI, not in happy-dom.

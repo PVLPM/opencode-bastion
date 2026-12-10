@@ -16,6 +16,7 @@ import type {
   FleetHost,
   FleetSession,
 } from "../../../../src/modules/agent-fleet/data/fleet-source";
+import type { SessionDiffRange } from "../../../../src/modules/agent-fleet/data/fleet-view";
 import type { PriceTable } from "../../../../src/modules/agent-fleet/model/pricing";
 
 interface FakeSession {
@@ -47,7 +48,7 @@ export interface FakeHostOptions {
   readonly modelsByLocation?: Readonly<Record<string, ModelInfo[]>>;
   readonly providersByLocation?: Readonly<Record<string, ProviderInfo[]>>;
   readonly providersOnSync?: Readonly<Record<string, readonly ProviderInfo[]>>;
-  readonly diff?: (sessionID: string) => Promise<FileDiffInfo[]>;
+  readonly diff?: (input: SessionDiffRange) => Promise<FileDiffInfo[]>;
   readonly prices?: () => Promise<PriceTable>;
   readonly sessionGate?: Promise<void>;
   readonly messageGate?: Promise<void>;
@@ -149,6 +150,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
   const modelSyncs: string[] = [];
   const providerSyncs: string[] = [];
   const diffCalls: string[] = [];
+  const diffRanges: SessionDiffRange[] = [];
   const openTabs: { server: string; id: string }[] = [];
   let priceFetches = 0;
 
@@ -227,7 +229,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       family: (sessionID) => family(sessionID),
       status: (sessionID) => statuses()[sessionID] ?? "idle",
       cost: (sessionID) => familyCost(sessionID),
-      sync: (sessionID, syncOptions) => {
+      sync: (sessionID, syncOptions?: { children?: boolean }) => {
         sessionSyncs.push({ id: sessionID, children: syncOptions?.children === true });
         if (failSessionSyncs.delete(sessionID)) {
           return Promise.reject(new Error(`Failed to sync ${sessionID}`));
@@ -363,7 +365,8 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     session: {
       diff: (input) => {
         diffCalls.push(input.sessionID);
-        return options.diff?.(input.sessionID) ?? Promise.resolve([]);
+        diffRanges.push({ ...input });
+        return options.diff?.(input) ?? Promise.resolve([]);
       },
     },
   };
@@ -399,6 +402,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
   return {
     host,
     data,
+    client,
     setRouted: (sessionID: string | undefined) => setRoutedID(sessionID),
     setConnected: (value: boolean) => setConnectedSignal(value),
     setVisible: (value: boolean) => setVisibleSignal(value),
@@ -489,6 +493,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       modelSyncs,
       providerSyncs,
       diffCalls,
+      diffRanges,
       openTabs,
       priceFetches: () => priceFetches,
     },

@@ -1,20 +1,27 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_DETAIL_ZOOM,
   fitScale,
   formatTick,
   handoffPath,
   laneGeometry,
-  pickScale,
+  stepZoom,
 } from "../../../../src/modules/agent-fleet/gui/lane-geometry";
 import { at, familyLanes, handoff, lane, lanesView } from "./lane-fixtures";
 
-/** familyLanes spans 0..50 s at now = +50 s; 1000 px fits it at 10 px per second. */
-const VIEWPORT = 1000;
+/**
+ * familyLanes spans 50 s at now = +50 s. At 10 px per second its content is
+ * 500 px plus both insets, so it fills this viewport exactly: the first block
+ * keeps START_PAD and now sits at VIEWPORT - END_PAD.
+ */
+const VIEWPORT = 532;
+const ZOOM = 10;
 const START = 8;
+const RIGHT = VIEWPORT - 24;
 
 function geometry(nowSeconds = 50, view = familyLanes()) {
-  const result = laneGeometry(view, at(nowSeconds), VIEWPORT);
+  const result = laneGeometry(view, at(nowSeconds), VIEWPORT, "detail", ZOOM);
   if (result === undefined) throw new Error("expected lanes");
   return result;
 }
@@ -113,8 +120,9 @@ describe("laneGeometry", () => {
     ["three characters wide", 0.75, 30],
   ])("hides the label on a block %s", (_name, seconds, labelWidth) => {
     const root = lane("ses_root", "Orchestrator", [[0, seconds]], true);
-    const block = geometry(50, lanesView([root])).lanes[0]?.blocks[0];
-    expect(block?.labelWidth).toBe(labelWidth);
+    const result = laneGeometry(lanesView([root]), at(50), VIEWPORT, "detail", 40);
+    if (result === undefined) throw new Error("expected lanes");
+    expect(result.lanes[0]?.blocks[0]?.labelWidth).toBe(labelWidth);
   });
 
   it("never gives a label more room than its block", () => {
@@ -219,13 +227,49 @@ describe("fitScale", () => {
   });
 });
 
-describe("pickScale", () => {
+describe("detail anchoring", () => {
+  it("keeps now at the right edge on a canvas that fits", () => {
+    const result = geometry();
+    expect(result.width).toBe(VIEWPORT);
+    expect(result.nowX).toBe(RIGHT);
+  });
+
+  it("leaves empty space before a short session and none after now", () => {
+    const short = lanesView([lane("ses_root", "Orchestrator", [[0, undefined]], true)]);
+    const result = laneGeometry(short, at(20), 320, "detail", DEFAULT_DETAIL_ZOOM);
+    if (result === undefined) throw new Error("expected lanes");
+    expect(result.width).toBe(320);
+    expect(result.nowX).toBe(320 - 24);
+    expect(result.lanes[0]?.blocks[0]?.x).toBe(320 - 24 - 100);
+    expect(result.lanes[0]?.blocks[0]?.x).toBeGreaterThan(START);
+  });
+
+  it("grows the canvas to the left once history outgrows the width", () => {
+    const long = lanesView([lane("ses_root", "Orchestrator", [[0, undefined]], true)]);
+    const result = laneGeometry(long, at(600), 200, "detail", 5);
+    if (result === undefined) throw new Error("expected lanes");
+    expect(result.width).toBe(600 * 5 + START + 24);
+    expect(result.nowX).toBe(600 * 5 + START);
+    expect(result.lanes[0]?.blocks[0]?.x).toBe(START);
+  });
+
+  it("keeps closed blocks still while now advances", () => {
+    expect(block("ses_root", 0, 55)).toEqual(block("ses_root", 0, 50));
+    expect(block("ses_fixer_b", 0, 55)).toEqual(block("ses_fixer_b", 0, 50));
+    expect(geometry(55).nowX).toBe(geometry(55).width - 24);
+  });
+});
+
+describe("stepZoom", () => {
   it.each([
-    ["the largest zoom that fits", 10_000, 500, 40],
-    ["a smaller zoom once the span outgrows it", 60_000, 500, 5],
-    ["one pixel per second at most, then scroll", 3_600_000, 500, 1],
-  ])("picks %s", (_name, span, viewport, scale) => {
-    expect(pickScale(span, viewport)).toBe(scale);
+    ["clamps at the largest zoom", 40, 1, 40],
+    ["steps down from the largest zoom", 40, -1, 20],
+    ["zooms in from the default", 5, 1, 10],
+    ["zooms out from the default", 5, -1, 2],
+    ["clamps at the smallest zoom", 1, -1, 1],
+    ["returns the default for a value off the ladder", 7, 1, DEFAULT_DETAIL_ZOOM],
+  ] as const)("%s", (_name, zoom, direction, expected) => {
+    expect(stepZoom(zoom, direction)).toBe(expected);
   });
 });
 

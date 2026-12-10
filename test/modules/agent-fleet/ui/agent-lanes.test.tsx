@@ -13,6 +13,7 @@ afterEach(() => {
   for (const dispose of disposers) dispose();
   disposers.length = 0;
   document.body.innerHTML = "";
+  localStorage.clear();
 });
 
 function mountLanes(initial: LanesView, nowSeconds = 50, animate = true) {
@@ -114,16 +115,31 @@ describe("AgentLanes", () => {
     }
   });
 
-  it("opens a session too long for Detail in Fit, and lets the user switch", () => {
+  it("opens at the default zoom and never steps it on its own", () => {
     const long = lanesView([lane("ses_root", "Orchestrator", [[0, undefined]], true)]);
-    const { host } = mountLanes(long, 3600);
-    const checked = () =>
-      host.querySelector('input[type="radio"]:checked')?.getAttribute("data-bn-scale");
-    expect(checked()).toBe("fit");
-    expect(scroller(host).dataset.scale).toBe("fit");
-    host.querySelector<HTMLInputElement>('[data-bn-scale="detail"]')?.click();
-    expect(checked()).toBe("detail");
+    const { host, setNow } = mountLanes(long, 600);
     expect(scroller(host).dataset.scale).toBe("detail");
+    expect(scroller(host).dataset.zoom).toBe("5");
+    setNow(700);
+    expect(scroller(host).dataset.scale).toBe("detail");
+    expect(scroller(host).dataset.zoom).toBe("5");
+  });
+
+  it("steps and remembers the Detail zoom", () => {
+    const { host } = mountLanes(familyLanes());
+    host.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.click();
+    expect(scroller(host).dataset.zoom).toBe("10");
+    expect(localStorage.getItem("bn.agent-fleet.lanes.zoom")).toBe("10");
+    host.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')?.click();
+    expect(scroller(host).dataset.zoom).toBe("5");
+  });
+
+  it("starts at the remembered zoom and disables the ends of the ladder", () => {
+    localStorage.setItem("bn.agent-fleet.lanes.zoom", "40");
+    const { host } = mountLanes(familyLanes());
+    expect(scroller(host).dataset.zoom).toBe("40");
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')?.disabled).toBe(false);
   });
 
   it("opens a short session in Detail", () => {
@@ -242,11 +258,13 @@ describe("AgentLanes", () => {
   });
 
   it("clips a short block's label inside the block", () => {
-    const view = lanesView([lane("ses_root", "Orchestrator", [[0, 1]], true)]);
+    const view = lanesView([lane("ses_root", "Orchestrator", [[0, 8]], true)]);
     const { host } = mountLanes(view);
     const label = host.querySelector<HTMLElement>(".bn-block__label");
+    const block = label?.previousElementSibling;
+    if (!(block instanceof HTMLElement)) throw new Error("label without a block");
     expect(label?.textContent).toBe("Orchestrator 0");
-    expect(label?.style.left).toBe("8px");
+    expect(label?.style.left).toBe(block.style.left);
     expect(label?.style.maxWidth).toBe("40px");
     expect(label?.hasAttribute("data-short")).toBe(false);
   });
@@ -361,6 +379,69 @@ describe("AgentLanes", () => {
       setNow(700);
       expect(element.scrollLeft).toBe(expected);
       for (const dispose of disposers.splice(0)) dispose();
+    }
+  });
+
+  it("re-pins the right edge on new work and on a resize, until the user scrolls back", () => {
+    const long = lanesView([lane("ses_root", "Orchestrator", [[0, undefined]], true)]);
+    const callbacks: (() => void)[] = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+    Object.defineProperty(window, "ResizeObserver", {
+      configurable: true,
+      value: FakeResizeObserver,
+    });
+    try {
+      const { host, setNow } = mountLanes(long, 600);
+      const element = scroller(host);
+      let clientWidth = 400;
+      let left = 0;
+      Object.defineProperty(element, "scrollWidth", {
+        configurable: true,
+        get: () =>
+          Number.parseFloat(
+            host.querySelector<HTMLElement>(".bn-lanes__track")?.style.width ?? "0",
+          ),
+      });
+      Object.defineProperty(element, "clientWidth", {
+        configurable: true,
+        get: () => clientWidth,
+      });
+      Object.defineProperty(element, "scrollLeft", {
+        configurable: true,
+        get: () => left,
+        set: (value: number) => {
+          left = Math.min(value, Math.max(0, element.scrollWidth - clientWidth));
+        },
+      });
+      const resize = () => {
+        for (const callback of callbacks) callback();
+      };
+      resize();
+      expect(element.scrollLeft).toBe(element.scrollWidth - clientWidth);
+      setNow(700);
+      expect(element.scrollLeft).toBe(element.scrollWidth - clientWidth);
+
+      element.scrollLeft = 0;
+      element.dispatchEvent(new Event("scroll"));
+      setNow(800);
+      clientWidth = 200;
+      resize();
+      expect(element.scrollLeft).toBe(0);
+
+      element.scrollLeft = element.scrollWidth;
+      element.dispatchEvent(new Event("scroll"));
+      setNow(900);
+      expect(element.scrollLeft).toBe(element.scrollWidth - clientWidth);
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(window, "ResizeObserver");
+      else Object.defineProperty(window, "ResizeObserver", original);
     }
   });
 });
