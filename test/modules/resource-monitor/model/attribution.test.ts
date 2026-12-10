@@ -249,6 +249,84 @@ describe("attribute", () => {
     expect(result.groups.get(`${283}:1700000000000`)).toBe("opencode");
   });
 
+  it.each([
+    {
+      name: "a one-token tail never matches a longer token",
+      commandRow: "C:/Users/User/.local/bin/uvx.EXE mcp-for-blender",
+      targets: [
+        { name: "blender", command: ["uvx.EXE", "mcp-for-blender"] },
+        { name: "browse", command: ["browse.exe", "mcp"] },
+      ],
+      expected: "blender",
+    },
+    {
+      name: "the browse launcher matches its own mcp tail",
+      commandRow: "C:/Users/User/.local/bin/browse.exe mcp",
+      targets: [
+        { name: "blender", command: ["uvx.EXE", "mcp-for-blender"] },
+        { name: "browse", command: ["browse.exe", "mcp"] },
+      ],
+      expected: "browse",
+    },
+    {
+      name: "a quoted launcher path keeps its spaces",
+      commandRow: '"C:/Program Files/uvx/uvx.exe" hindsight serve',
+      targets: [{ name: "hindsight", command: ["C:/Program Files/uvx/uvx.exe", "hindsight"] }],
+      expected: "hindsight",
+    },
+    {
+      name: "a longer configured command wins when several tails match",
+      commandRow: "/usr/local/bin/npx mcp server",
+      targets: [
+        { name: "short", command: ["npx", "mcp"] },
+        { name: "long", command: ["npx", "mcp", "server"] },
+      ],
+      expected: "long",
+    },
+  ])("matches whole argv tokens: $name", ({ commandRow, targets, expected }) => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({ pid: 290, ppid: SERVER, name: "launcher.exe", command: commandRow }),
+    ]);
+    const result = attribute(snapshot, context({ mcp: targets }));
+    expect(result.groups.get(`${290}:1700000000000`)).toBe("mcp");
+    expect(result.names.get(`${290}:1700000000000`)).toBe(expected);
+  });
+
+  it("does not match a one-token tail inside a longer token", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({
+        pid: 291,
+        ppid: SERVER,
+        name: "npx.exe",
+        command: "C:/tools/npx.exe mcp-for-blender",
+      }),
+    ]);
+    const result = attribute(
+      snapshot,
+      context({ mcp: [{ name: "browse", command: ["browse.exe", "mcp"] }] }),
+    );
+    expect(result.groups.get(`${291}:1700000000000`)).toBe("opencode");
+    expect(result.names.get(`${291}:1700000000000`)).toBeUndefined();
+  });
+
+  it("names the ACP agent harness vibe, not vibe-acp", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({
+        pid: 292,
+        ppid: SERVER,
+        name: "vibe-acp.exe",
+        command: "C:/tools/vibe-acp.exe",
+      }),
+    ]);
+    const result = attribute(snapshot, context());
+    expect(HARNESS_NAMES).toContain("vibe-acp");
+    expect(result.groups.get(`${292}:1700000000000`)).toBe("harness");
+    expect(result.names.get(`${292}:1700000000000`)).toBe("vibe");
+  });
+
   it("leaves an ambiguous MCP command line unattributed", () => {
     const snapshot = rawSnapshot([
       server,

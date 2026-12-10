@@ -2,7 +2,19 @@ import { descendantsOf, indexByPid, parentOf } from "./tree";
 import type { GroupId, ProcessRow, RawSnapshot } from "./types";
 
 /** In-tree executables that are an agent harness; never matched outside the tree. */
-export const HARNESS_NAMES: readonly string[] = ["claude", "codex", "gemini", "qwen", "vibe"];
+export const HARNESS_NAMES: readonly string[] = [
+  "claude",
+  "codex",
+  "gemini",
+  "qwen",
+  "vibe",
+  "vibe-acp",
+];
+
+/** The ACP agent is `vibe-acp` on disk; the product and the UI call it vibe. */
+function harnessLabel(name: string): string {
+  return name === "vibe-acp" ? "vibe" : name;
+}
 
 /** Runtimes whose first argument is the script that identifies the harness. */
 const INTERPRETER_NAMES: readonly string[] = ["node", "bun", "deno"];
@@ -69,17 +81,74 @@ export function fileName(row: ProcessRow): string {
   return (parts[parts.length - 1] ?? row.name).replace(/^["']|["']$/gu, "");
 }
 
+/** Split a command line into argv tokens; quotes group a path with spaces. */
+function commandTokens(command: string): readonly string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (const character of command) {
+    if (character === '"') {
+      quoted = !quoted;
+      continue;
+    }
+    if (!quoted && /\s/u.test(character)) {
+      if (current !== "") tokens.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  if (current !== "") tokens.push(current);
+  return tokens;
+}
+
+/** True when `tail` appears as a contiguous run of whole tokens in `tokens`. */
+function containsRun(tokens: readonly string[], tail: readonly string[]): boolean {
+  if (tail.length === 0) return false;
+  const haystack = tokens.map((token) => token.toLowerCase());
+  const needle = tail.map((token) => token.toLowerCase());
+  for (let start = 0; start + needle.length <= haystack.length; start += 1) {
+    let matched = true;
+    for (let offset = 0; offset < needle.length; offset += 1) {
+      if (haystack[start + offset] !== needle[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
 /**
  * The launcher a stdio server spawns is identified by the configured argv tail,
- * which survives npx, uvx and bunx wrappers; a command with no tail falls back
- * to its image name.
+ * which survives npx, uvx and bunx wrappers. The tail must be a contiguous run
+ * of whole tokens, so `browse`'s `mcp` never claims `mcp-for-blender`; a command
+ * with no tail falls back to its image name.
  */
 function matchesTarget(row: ProcessRow, command: readonly string[]): boolean {
   if (row.command === undefined) return false;
-  const tail = command.slice(1).join(" ");
-  if (tail !== "") return row.command.toLowerCase().includes(tail.toLowerCase());
+  const tokens = commandTokens(row.command);
+  const tail = command.slice(1);
+  if (tail.length > 0) return containsRun(tokens, tail);
   const first = command[0];
   return first !== undefined && executableName(row) === baseName(first);
+}
+
+/** The most specific matching target; an equal longest pair stays ambiguous. */
+function bestTarget(matches: readonly McpTarget[]): McpTarget | undefined {
+  const lengthOf = (target: McpTarget): number => (target.command?.length ?? 0) - 1;
+  let best: McpTarget | undefined;
+  let tied = false;
+  for (const match of matches) {
+    if (best === undefined || lengthOf(match) > lengthOf(best)) {
+      best = match;
+      tied = false;
+    } else if (lengthOf(match) === lengthOf(best)) {
+      tied = true;
+    }
+  }
+  return tied ? undefined : best;
 }
 
 /** Agent CLIs shipped as an npm package run a `cli` entry under a runtime. */
@@ -92,13 +161,13 @@ const HARNESS_PACKAGE_DIRS: readonly (readonly [string, string])[] = [
 /** The harness a process is, or undefined; never matched outside the tree. */
 function harnessName(row: ProcessRow): string | undefined {
   const name = executableName(row);
-  if (HARNESS_NAMES.includes(name)) return name;
+  if (HARNESS_NAMES.includes(name)) return harnessLabel(name);
   if (!INTERPRETER_NAMES.includes(name) || row.command === undefined) return undefined;
   // shortcut: a script path with a space is ambiguous in the joined argv, so it stays unattributed.
   const script = row.command.split(/\s+/u).slice(1);
   for (const token of script) {
     const base = baseName(token);
-    if (HARNESS_NAMES.includes(base)) return base;
+    if (HARNESS_NAMES.includes(base)) return harnessLabel(base);
   }
   for (const token of script) {
     const normalized = token.replace(/\\/gu, "/");
@@ -162,7 +231,7 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
         }
       }
     }
-    const target = matches.length === 1 ? matches[0] : undefined;
+    const target = bestTarget(matches);
     if (target !== undefined) {
       groups.set(row.key, "mcp");
       names.set(row.key, target.name);
