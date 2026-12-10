@@ -3,11 +3,12 @@ import { Show, createSignal } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 
 import type { Module } from "../../../shared/module";
+import { FleetPanel } from "./panel";
 
 /** The session.panel name this module owns. */
 const FLEET_PANEL = "fleet";
 
-export type FleetTuiContext = Pick<Plugin.Context, "data" | "keymap" | "ui"> & {
+export type FleetTuiContext = Pick<Plugin.Context, "client" | "data" | "keymap" | "ui"> & {
   readonly log: (message: string, cause: unknown) => void;
 };
 
@@ -26,7 +27,13 @@ export const agentFleetTui: Module<FleetTuiContext> = {
       append: "session.panel",
       render: (input) => (
         <Show when={input.name === FLEET_PANEL}>
-          <text>Bastion: Agent Fleet</text>
+          <FleetPanel
+            data={ctx.data}
+            diff={(range) => ctx.client.session.diff(range)}
+            sessionID={input.sessionID}
+            width={input.width}
+            log={ctx.log}
+          />
         </Show>
       ),
     });

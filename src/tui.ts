@@ -18,6 +18,7 @@ export default Plugin.define({
   setup(ctx) {
     const [settings, setSettings] = createSignal<Settings | undefined>(undefined);
     const moduleContext: FleetTuiContext = {
+      client: ctx.client,
       data: ctx.data,
       keymap: ctx.keymap,
       ui: ctx.ui,

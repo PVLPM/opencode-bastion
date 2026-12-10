@@ -15,8 +15,8 @@ import type {
   FleetData,
   FleetHost,
   FleetSession,
-  SessionDiffRange,
 } from "../../../../src/modules/agent-fleet/data/fleet-source";
+import type { SessionDiffRange } from "../../../../src/modules/agent-fleet/data/fleet-view";
 import type { PriceTable } from "../../../../src/modules/agent-fleet/model/pricing";
 
 interface FakeSession {
@@ -229,7 +229,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       family: (sessionID) => family(sessionID),
       status: (sessionID) => statuses()[sessionID] ?? "idle",
       cost: (sessionID) => familyCost(sessionID),
-      sync: (sessionID, syncOptions) => {
+      sync: (sessionID, syncOptions?: { children?: boolean }) => {
         sessionSyncs.push({ id: sessionID, children: syncOptions?.children === true });
         if (failSessionSyncs.delete(sessionID)) {
           return Promise.reject(new Error(`Failed to sync ${sessionID}`));
@@ -402,6 +402,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
   return {
     host,
     data,
+    client,
     setRouted: (sessionID: string | undefined) => setRoutedID(sessionID),
     setConnected: (value: boolean) => setConnectedSignal(value),
     setVisible: (value: boolean) => setVisibleSignal(value),

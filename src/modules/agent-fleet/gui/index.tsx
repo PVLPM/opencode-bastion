@@ -1,4 +1,3 @@
-import type { JsonValue } from "@opencode/client/promise";
 import {
   Command,
   ComposerPill,
@@ -13,7 +12,7 @@ import { createEffect, createRoot, createSignal, onCleanup } from "solid-js";
 
 import type { Cleanup, Module } from "../../../shared/module";
 import { createFleetSource } from "../data/fleet-source";
-import { parsePriceTable, type PriceTable } from "../model/pricing";
+import { fetchPrices } from "../data/prices";
 import { FleetPanel } from "./fleet-panel";
 import { pillView } from "./pill";
 import radar from "./radar.css?inline";
@@ -21,16 +20,6 @@ import styles from "./styles.css?inline";
 
 const PANEL_ID = "fleet";
 const FLEET_TAB = { id: PANEL_ID, title: "Agent Fleet" } as const;
-
-async function fetchPrices(): Promise<PriceTable> {
-  const response = await fetch("https://models.dev/api.json");
-  if (!response.ok) throw new Error(`models.dev ${response.status}`);
-  // The body is external JSON: decode its shape before use.
-  const payload: JsonValue = await response.json();
-  const table = parsePriceTable(payload);
-  if (table === undefined) throw new Error("models.dev returned an unexpected body");
-  return table;
-}
 
 function revealFleet(ctx: FleetGuiContext, session: SessionRef | undefined): void {
   if (session === undefined) return;
