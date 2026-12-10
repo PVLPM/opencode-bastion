@@ -23,6 +23,10 @@ export default Plugin.define({
     store = createSettingsStore(ctx.storage, (settings) =>
       registration.events.emit("settings.changed", settings),
     );
+    // A client's first read can race registration on a cold start; announce the
+    // stored values so that client still mounts.
+    const settings = await store.get();
+    await registration.events.emit("settings.changed", settings);
     return () => registration.dispose();
   },
 });
