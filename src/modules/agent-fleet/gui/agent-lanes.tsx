@@ -43,6 +43,8 @@ const KEY_STEP = 24;
 const RESERVED = 160;
 /** Width used before the scroller has been measured. */
 const FALLBACK_VIEWPORT = 240;
+/** Absorbs fractional scrollLeft rounding: a view this close to the end counts as pinned. */
+const EDGE_SLACK = 4;
 
 const SCALE_OPTIONS: readonly { value: LaneScale; label: string; hint: string }[] = [
   { value: "fit", label: "Fit", hint: "Whole session; older time is compressed" },
@@ -353,6 +355,12 @@ export function AgentLanes(props: AgentLanesProps) {
   const resize = (next: number) =>
     setHeight(Math.round(Math.min(maxHeight(), Math.max(MIN_LANES_HEIGHT, next))));
 
+  const followNewest = () => {
+    if (scroller !== undefined && pinned && scale() === "detail") {
+      scroller.scrollLeft = scroller.scrollWidth;
+    }
+  };
+
   const measure = () => {
     const host = region?.parentElement?.clientHeight ?? 0;
     if (host > 0) {
@@ -363,17 +371,12 @@ export function AgentLanes(props: AgentLanesProps) {
     if (scroller === undefined) return;
     const width = scroller.clientWidth - (labels?.offsetWidth ?? 0);
     setViewport(width > 0 ? width : FALLBACK_VIEWPORT);
-  };
-
-  const followNewest = () => {
-    if (scroller !== undefined && pinned && scale() === "detail") {
-      scroller.scrollLeft = scroller.scrollWidth;
-    }
+    followNewest();
   };
 
   const onScroll = () => {
     if (scroller === undefined) return;
-    pinned = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 4;
+    pinned = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - EDGE_SLACK;
   };
 
   const canvasWidth = createMemo(() => geometry()?.width);
@@ -387,7 +390,6 @@ export function AgentLanes(props: AgentLanesProps) {
     if (region?.parentElement !== null && region?.parentElement !== undefined)
       observer.observe(region.parentElement);
     measure();
-    followNewest();
     onCleanup(() => observer.disconnect());
   });
 

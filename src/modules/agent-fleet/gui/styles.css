@@ -1348,6 +1348,11 @@
   transition: width 1000ms linear;
 }
 
+/* Detail holds now still, so a width transition would trail the now line every tick. */
+.bn-lanes__scroll[data-scale="detail"] .bn-block[data-live="true"] {
+  transition: none;
+}
+
 .bn-block__end {
   position: absolute;
   inset: 0 0 0 auto;

@@ -381,4 +381,67 @@ describe("AgentLanes", () => {
       for (const dispose of disposers.splice(0)) dispose();
     }
   });
+
+  it("re-pins the right edge on new work and on a resize, until the user scrolls back", () => {
+    const long = lanesView([lane("ses_root", "Orchestrator", [[0, undefined]], true)]);
+    const callbacks: (() => void)[] = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+    Object.defineProperty(window, "ResizeObserver", {
+      configurable: true,
+      value: FakeResizeObserver,
+    });
+    try {
+      const { host, setNow } = mountLanes(long, 600);
+      const element = scroller(host);
+      let clientWidth = 400;
+      let left = 0;
+      Object.defineProperty(element, "scrollWidth", {
+        configurable: true,
+        get: () =>
+          Number.parseFloat(
+            host.querySelector<HTMLElement>(".bn-lanes__track")?.style.width ?? "0",
+          ),
+      });
+      Object.defineProperty(element, "clientWidth", {
+        configurable: true,
+        get: () => clientWidth,
+      });
+      Object.defineProperty(element, "scrollLeft", {
+        configurable: true,
+        get: () => left,
+        set: (value: number) => {
+          left = Math.min(value, Math.max(0, element.scrollWidth - clientWidth));
+        },
+      });
+      const resize = () => {
+        for (const callback of callbacks) callback();
+      };
+      resize();
+      expect(element.scrollLeft).toBe(element.scrollWidth - clientWidth);
+      setNow(700);
+      expect(element.scrollLeft).toBe(element.scrollWidth - clientWidth);
+
+      element.scrollLeft = 0;
+      element.dispatchEvent(new Event("scroll"));
+      setNow(800);
+      clientWidth = 200;
+      resize();
+      expect(element.scrollLeft).toBe(0);
+
+      element.scrollLeft = element.scrollWidth;
+      element.dispatchEvent(new Event("scroll"));
+      setNow(900);
+      expect(element.scrollLeft).toBe(element.scrollWidth - clientWidth);
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(window, "ResizeObserver");
+      else Object.defineProperty(window, "ResizeObserver", original);
+    }
+  });
 });
