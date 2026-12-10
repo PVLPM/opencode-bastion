@@ -15,6 +15,9 @@ Ask for, or run:
   preview stubs them.
 - For data changes: the store state that produces the value, and what happens
   when it is absent, zero or stale.
+- For settings or module changes: what happens before the first settings answer,
+  when the server part is unavailable, and when stored settings are corrupt or
+  partial.
 
 Do not accept "should work" as verification. If a check was not run, say which
 one and why.
@@ -22,18 +25,29 @@ one and why.
 ## Scope and architecture
 
 - [ ] Read-only: no mutating host API, no approval/answer path, no new control.
+      The plugin's own settings storage is the only write.
 - [ ] One session family: the routed root and direct subagents. No global view.
-- [ ] The host store is still the only state source. No second cache, event
-      subscription, polling loop or watcher.
+- [ ] Agent Fleet reads the host store as its only state source: no second
+      cache, event subscription, polling loop or watcher.
+- [ ] Modules never import each other; per-part files keep TUI and server code
+      out of the GUI bundle; `model/` stays pure.
+- [ ] Host imports per part: GUI = `@opencode/plugin/gui`,
+      `@opencode/plugin/rpc`, `@opencode/client/*`, `solid-js`; server =
+      `@opencode/plugin`, `@opencode/plugin/rpc`, Node/Bun built-ins; TUI =
+      `@opencode/plugin/tui`, `@opencode/plugin/rpc`, `solid-js`. New packages
+      are bundled or rejected.
+- [ ] Resource Monitor: every PID is in exactly one group; totals come from that
+      partition and no process is counted twice.
+- [ ] No defaults-on-failure: modules mount only after the first successful
+      settings answer; a failure logs once and retries with a new client.
 - [ ] Local state is presentation only.
 - [ ] `src/modules/agent-fleet/model/` stays framework-free; derivation has a
       unit test; `src/modules/agent-fleet/gui/` renders view models and does not
       derive product data.
-- [ ] Host imports are limited to `@opencode/plugin/gui`, `@opencode/client/*`
-      (types and `solid`) and `solid-js`; new packages are bundled or rejected.
-- [ ] Timing is demand-driven: the one-second clock runs only while a member is
-      live, and diffs refresh from a completed turn unless it reports no changed
-      files. No speculative timers.
+- [ ] Timing is demand-driven: Agent Fleet's one-second clock runs only while a
+      member is live, and diffs refresh from a completed turn unless it reports
+      no changed files. Resource Monitor samples only in its collector while
+      enabled and subscribed. No speculative timers.
 - [ ] A bug fix names the root cause and adds a regression test. No blanket
       catches or watchdogs.
 

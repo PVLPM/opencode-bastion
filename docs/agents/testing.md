@@ -27,6 +27,9 @@ pnpm exec vitest run test/modules/agent-fleet/ui/fleet-panel.test.tsx
 `passWithNoTests` is on, so a project with no matching files does not fail the
 run.
 
+Module tests live under `test/modules/<module>/`; tests for the module host,
+settings and toggle commands live under `test/shared/`.
+
 ## Fixtures
 
 - `test/modules/agent-fleet/fixtures.ts` builds SDK-shaped objects: sessions,
@@ -188,5 +191,12 @@ These behaviors have already been wrong once and must not regress:
   of a neighboring test.
 - A new UI behavior gets one DOM test for its contract (click target, disabled
   state, disclosure behavior, label) and, when visual, a preview scene.
+- A module change proves toggle behavior: enabling mounts once, disabling
+  withdraws every contribution (pill, panel, command, menu item, style, timers)
+  and enabling again mounts exactly one copy.
+- Settings-dependent code proves D20: nothing mounts before the first successful
+  `settings.get`, and a failure logs once and retries when the host provides a
+  new client. Corrupt or partial stored settings fall back field by field; an
+  unavailable server does not.
 - Do not duplicate the same scenario across model, data and DOM layers unless
   each layer proves a distinct boundary. The full gate is `pnpm verify`.

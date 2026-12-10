@@ -47,12 +47,16 @@ Run `pnpm verify` before a commit. During work, targeted runs are fine:
 
 | Path | Role |
 | --- | --- |
-| `src/gui.tsx` | Plugin entry: `Style`, `ComposerPill`, `Panel`, `Command`, `MenuItem` |
+| `src/server.ts` | Server entry: settings RPC over plugin storage, module registry |
+| `src/gui.tsx` | Desktop GUI entry: `SettingsPage` and enabled modules' GUI contributions |
+| `src/tui.ts` | TUI entry: toggle commands and enabled modules' TUI contributions |
+| `src/rpc.ts` | RPC contracts: `settings.get`, `settings.set`, `settings.changed` |
+| `src/shared/` | Module contract and host, settings store and client, TUI toggle commands |
 | `src/modules/agent-fleet/data/fleet-source.ts` | Narrow host adapter; reads the synced store and derives the views |
 | `src/modules/agent-fleet/model/` | Pure derivation over SDK types; no Solid, no DOM |
 | `src/modules/agent-fleet/gui/` | Solid rendering of view models, panel styles, lanes geometry |
 | `preview/` | Standalone visual harness with synthetic fixtures |
-| `test/` | Unit and DOM tests, fixtures, fake host |
+| `test/modules/`, `test/shared/` | Unit and DOM tests, fixtures, fake host |
 | `tools/oxlint/anti-slop/` | Vendored Oxlint plugin; treated as third-party |
 | `docs/agents/` | These playbooks |
 
@@ -106,8 +110,9 @@ pnpm build
 This writes the Desktop bundle `dist/gui-experimental.cjs`, exposed as
 `./gui-experimental`, and the ESM parts `dist/server.js`, `dist/rpc.js` and
 `dist/tui.js` (plus the `dist/settings.js` chunk they share), exposed as `.`,
-`./rpc` and `./tui`. The parts come from `vite.parts.config.ts`. Solid and the
-OpenCode SDK stay external because Desktop and the TUI provide them.
+`./rpc` and `./tui`. The parts come from `vite.parts.config.ts`. Solid (and its
+subpaths), the OpenCode SDK and `node:*` built-ins stay external because the
+host provides them.
 
 Add the absolute path of this folder to `plugins` in your OpenCode config
 (`~/.config/opencode/opencode.json`), then restart OpenCode Desktop:
@@ -129,14 +134,15 @@ Notes:
 
 1. Confirm the data exists in `@opencode/client` types or the GUI host API. If it
    does not, it is not a feature yet.
-2. Expose the smallest slice in
-   `src/modules/agent-fleet/data/fleet-source.ts`; keep `FleetData` a narrow pick
-   of what you actually read.
-3. Derive the view model in `src/modules/agent-fleet/model/` with a unit test.
-   Keep `undefined` for "not known" and never invent a default.
-4. Render it in `src/modules/agent-fleet/gui/` with a fixture and, if it is
+2. Expose the smallest slice in the owning module's `data/` adapter
+   (`src/modules/agent-fleet/data/fleet-source.ts` for Agent Fleet); keep
+   `FleetData` a narrow pick of what you actually read.
+3. Derive the view model in that module's `model/` with a unit test. Keep
+   `undefined` for "not known" and never invent a default.
+4. Render it in the module's `gui/` or `tui/` with a fixture and, if it is
    visual, a preview scene.
 5. Run `pnpm verify`.
 
 Do not add a second subscription, cache or polling loop to answer a question the
-host store already answers.
+host store already answers. A capability only the server part needs goes in that
+module's `server/` or `collect/`, never in `gui/`.
