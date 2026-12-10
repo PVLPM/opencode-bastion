@@ -8,8 +8,8 @@ for project rules.
 - Node `>=22.18.0`.
 - pnpm `10.33.0`, the version in `packageManager`. If pnpm is missing, install
   that version with Corepack or your package manager.
-- OpenCode Desktop 2.4.x to load the plugin; `peerDependencies` accepts
-  `@opencode/plugin >=2.4.0 <2.5.0`.
+- OpenCode Desktop 2.4.x or 2.5.x and the matching `opencode` TUI to load the
+  plugin; `peerDependencies` accepts `@opencode/plugin >=2.4.0 <2.6.0`.
 
 ```sh
 pnpm install
@@ -27,7 +27,7 @@ them globally or substitute newer `npx` copies.
 
 | Command | What it does |
 | --- | --- |
-| `pnpm build` | Vite production bundle to `dist/gui-experimental.cjs` |
+| `pnpm build` | Vite bundles: the Desktop GUI bundle plus the server, RPC and TUI parts |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm test` | Vitest: model (node) and DOM (happy-dom) projects |
 | `pnpm test:watch` | Vitest in watch mode |
@@ -103,9 +103,11 @@ Preview limitations, so you do not chase ghosts:
 pnpm build
 ```
 
-This writes one CommonJS bundle, `dist/gui-experimental.cjs`, exposed by the
-package as `./gui-experimental`. Solid and the OpenCode SDK stay external because
-Desktop provides them.
+This writes the Desktop bundle `dist/gui-experimental.cjs`, exposed as
+`./gui-experimental`, and the ESM parts `dist/server.js`, `dist/rpc.js` and
+`dist/tui.js` (plus the `dist/settings.js` chunk they share), exposed as `.`,
+`./rpc` and `./tui`. The parts come from `vite.parts.config.ts`. Solid and the
+OpenCode SDK stay external because Desktop and the TUI provide them.
 
 Add the absolute path of this folder to `plugins` in your OpenCode config
 (`~/.config/opencode/opencode.json`), then restart OpenCode Desktop:

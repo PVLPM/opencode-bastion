@@ -2,6 +2,19 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## Unreleased
+
+Supports OpenCode 2.4 and 2.5.
+
+### Added
+
+- **Server and TUI parts.** The package now exposes a server entry (`.`) that stores the module toggles in plugin storage and serves them over plugin RPC, the RPC contract (`./rpc`), and a TUI entry (`./tui`) with palette commands for every toggle, beside the Desktop bundle (`./gui-experimental`).
+- **Module toggles.** Each module can be turned off and on from the Desktop settings page or the TUI palette, live and without a restart. The choice is global per user and survives an OpenCode restart.
+
+### Compatibility
+
+- OpenCode Desktop 2.4.x and 2.5.x, and the matching `opencode` TUI; `@opencode/plugin` peer range `>=2.4.0 <2.6.0`.
+
 ## 0.1.0
 
 The first release. OpenCode Bastion is a read-only GUI plugin for OpenCode Desktop 2.4.x: an Agent Status composer pill and an Agent Fleet side panel for the routed session's orchestrator and direct subagents.
