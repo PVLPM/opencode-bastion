@@ -141,8 +141,7 @@ export function createWindowsCollector(
       const time = Date.now();
       const bytes = querySpi();
       const rows = parseSpi(bytes, ptr(bytes), time);
-      const live = new Set<string>();
-      for (const row of rows) live.add(row.key);
+      const live = new Set(rows.map((row) => row.key));
       for (const key of commands.keys()) {
         if (!live.has(key)) commands.delete(key);
       }

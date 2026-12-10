@@ -180,8 +180,7 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
           startTime: task.startTime,
         });
       }
-      const live = new Set<string>();
-      for (const row of rows) live.add(row.key);
+      const live = new Set(rows.map((row) => row.key));
       for (const key of commands.keys()) {
         if (!live.has(key)) commands.delete(key);
       }
