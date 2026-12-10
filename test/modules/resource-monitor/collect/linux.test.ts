@@ -2,7 +2,10 @@ import { cpus } from "node:os";
 
 import { describe, expect, it } from "vitest";
 
-import { createLinuxCollector } from "../../../../src/modules/resource-monitor/collect/linux";
+import {
+  createLinuxCollector,
+  processName,
+} from "../../../../src/modules/resource-monitor/collect/linux";
 import { parseCmdline } from "../../../../src/modules/resource-monitor/collect/linux/cmdline";
 import { parseSmapsRollup } from "../../../../src/modules/resource-monitor/collect/linux/smaps";
 import {
@@ -68,6 +71,21 @@ describe("parseCmdline", () => {
   it("joins NUL separated argv and drops the trailing terminator", () => {
     expect(parseCmdline(Buffer.from("uvx\0hindsight\0serve\0"))).toBe("uvx hindsight serve");
     expect(parseCmdline(Buffer.alloc(0))).toBe("");
+  });
+});
+
+describe("processName", () => {
+  it("restores a 15-byte comm from the argv[0] base name", () => {
+    expect(processName("claude-agent-sd", "/usr/local/bin/claude-agent-sdk --serve")).toBe(
+      "claude-agent-sdk",
+    );
+    expect(processName("playwright-mcp", "/usr/bin/node /opt/playwright/mcp.js")).toBe(
+      "playwright-mcp",
+    );
+  });
+
+  it("keeps the comm when the command line is unavailable", () => {
+    expect(processName("claude-agent-sd", undefined)).toBe("claude-agent-sd");
   });
 });
 

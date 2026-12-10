@@ -8,6 +8,16 @@ import { clientPidOf, enrichTracked } from "./tracked";
 import type { Collector } from "./types";
 
 const MS_PER_TICK = 1000 / USER_HZ;
+/** `comm` in /proc/<pid>/stat holds 15 bytes, then the kernel cuts the name. */
+const COMM_LENGTH = 15;
+
+/** Linux cuts `comm` to 15 bytes; a tracked row restores the argv[0] base name. */
+export function processName(comm: string, command: string | undefined): string {
+  if (comm.length !== COMM_LENGTH || command === undefined) return comm;
+  // shortcut: an argv[0] containing a space is cut at it in the joined command line.
+  const name = command.split(" ")[0]?.split("/").pop();
+  return name === undefined || name === "" ? comm : name;
+}
 
 function read(path: string): Buffer | undefined {
   try {
@@ -66,7 +76,10 @@ export function createLinuxCollector(cores: number, clientPid = clientPidOf()): 
           cpuTime: row.cpuTime,
           memory: memoryOf(row.pid),
         }),
-      );
+      ).map((row) => {
+        const name = processName(row.name, row.command);
+        return name === row.name ? row : { ...row, name };
+      });
       return {
         time,
         processes,
