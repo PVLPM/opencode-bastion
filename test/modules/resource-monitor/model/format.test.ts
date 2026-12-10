@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  chartSegments,
   formatCpu,
   formatDetails,
   formatMemory,
   formatSystem,
+  linkLine,
   sparkline,
+  windowSeries,
 } from "../../../../src/modules/resource-monitor/model/format";
 import type { ResourceSample } from "../../../../src/modules/resource-monitor/model/types";
 
@@ -74,5 +77,48 @@ describe("formatDetails", () => {
     expect(text).toContain("Unattributed");
     expect(text).toContain("System 42%");
     expect(text).toContain("hindsight: local");
+  });
+});
+
+describe("linkLine", () => {
+  it("says a remote endpoint carries no local CPU or RAM", () => {
+    expect(linkLine({ name: "docs", source: "mcp", state: "remote" })).toBe(
+      "docs: no local CPU/RAM",
+    );
+    expect(linkLine({ name: "hindsight", source: "plugin", state: "local" })).toBe(
+      "hindsight: local",
+    );
+    expect(linkLine({ name: "hindsight", source: "plugin", state: "unresolved" })).toBe(
+      "hindsight: unresolved",
+    );
+  });
+});
+
+describe("windowSeries", () => {
+  it("projects history onto total CPU and keeps unknown points as gaps", () => {
+    const unknown: ResourceSample = {
+      time: 1,
+      groups: [{ id: "opencode", memory: 1024, processes: 1 }],
+      system: { usedMemory: 1, totalMemory: 2 },
+    };
+    const known: ResourceSample = {
+      time: 2,
+      groups: [{ id: "opencode", cpuPct: 50, memory: 1024, processes: 1 }],
+      system: { usedMemory: 1, totalMemory: 2 },
+    };
+    expect(windowSeries([unknown, known])).toEqual([undefined, 50]);
+  });
+});
+
+describe("chartSegments", () => {
+  it("maps 0..100 onto the full height and splits at unknown values", () => {
+    expect(chartSegments([0, 100, undefined, 50, 90], 100, 40)).toEqual([
+      "M 0 40 L 25 0",
+      "M 75 20 L 100 4",
+    ]);
+  });
+
+  it("returns nothing for an empty window", () => {
+    expect(chartSegments([], 100, 40)).toEqual([]);
   });
 });

@@ -26,7 +26,7 @@ function gigabytes(bytes: number): string {
 }
 
 /** Absent when no group has two consecutive samples yet. */
-function totalCpu(sample: ResourceSample): number | undefined {
+export function totalCpu(sample: ResourceSample): number | undefined {
   let sum: number | undefined;
   for (const group of sample.groups) {
     if (group.cpuPct === undefined) continue;
@@ -35,10 +35,16 @@ function totalCpu(sample: ResourceSample): number | undefined {
   return sum;
 }
 
-function totalMemory(sample: ResourceSample): number {
+export function totalMemory(sample: ResourceSample): number {
   let sum = 0;
   for (const group of sample.groups) sum += group.memory;
   return sum;
+}
+
+/** A configured endpoint as one line; a remote one cannot carry local CPU or RAM. */
+export function linkLine(link: ServerLink): string {
+  if (link.state === "remote") return `${link.name}: no local CPU/RAM`;
+  return `${link.name}: ${link.state}`;
 }
 
 export function formatSystem(sample: ResourceSample): string {
@@ -46,6 +52,36 @@ export function formatSystem(sample: ResourceSample): string {
   const used = gigabytes(sample.system.usedMemory);
   const total = gigabytes(sample.system.totalMemory);
   return `System ${cpu}${used}/${total} GB`;
+}
+
+/** The history window as one total-CPU series; unknown samples stay gaps. */
+export function windowSeries(history: readonly ResourceSample[]): readonly (number | undefined)[] {
+  const series: (number | undefined)[] = [];
+  for (const sample of history) series.push(totalCpu(sample));
+  return series;
+}
+
+/** One SVG path per run of known values; an unknown sample breaks the line. */
+export function chartSegments(
+  values: readonly (number | undefined)[],
+  width: number,
+  height: number,
+): readonly string[] {
+  const segments: string[] = [];
+  let current: string[] = [];
+  const step = values.length <= 1 ? 0 : width / (values.length - 1);
+  values.forEach((value, index) => {
+    if (value === undefined) {
+      if (current.length > 0) segments.push(current.join(" "));
+      current = [];
+      return;
+    }
+    const x = Math.round(index * step);
+    const y = Math.round(height - (Math.min(100, Math.max(0, value)) / 100) * height);
+    current.push(current.length === 0 ? `M ${x} ${y}` : `L ${x} ${y}`);
+  });
+  if (current.length > 0) segments.push(current.join(" "));
+  return segments;
 }
 
 export function sparkline(values: readonly (number | undefined)[]): string {
@@ -78,8 +114,7 @@ export function formatDetails(sample: ResourceSample, links: readonly ServerLink
     lines.push(`${label.padEnd(40)} ${cpu}  ${formatMemory(group.memory)}`);
   }
   if (links.length > 0) {
-    const text = links.map((link) => `${link.name}: ${link.state}`).join(", ");
-    lines.push("", `Linked: ${text}`);
+    lines.push("", `Linked: ${links.map(linkLine).join(", ")}`);
   }
   return lines.join("\n");
 }

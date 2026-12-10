@@ -1,0 +1,145 @@
+/*
+ * Resource Monitor header widget. Every color is an OpenCode v2 theme token
+ * with a dark literal fallback, so the widget follows light and dark schemes by
+ * construction. Classes are namespaced `bn-rm-`; nothing reaches host
+ * components outside `.bn-rm`.
+ */
+.bn-rm,
+.bn-rm *,
+.bn-rm *::before,
+.bn-rm *::after {
+  box-sizing: border-box;
+}
+
+.bn-rm {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: var(--v2-text-text-muted, #aeaeae);
+  font-family: var(
+    --v2-font-family-sans,
+    var(--font-family-sans, ui-sans-serif, system-ui, sans-serif)
+  );
+  font-size: 11.5px;
+  font-weight: 440;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-rm__button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: default;
+}
+
+.bn-rm__button:hover,
+.bn-rm__button[aria-expanded="true"] {
+  background: var(--v2-overlay-simple-overlay-hover, #ffffff0f);
+}
+
+.bn-rm__button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus, #7698fd);
+  outline-offset: -2px;
+}
+
+.bn-rm__cpu {
+  color: var(--v2-text-text-base, #fafafa);
+}
+
+.bn-rm__popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  width: 240px;
+  padding: 10px;
+  border: 1px solid var(--v2-border-border-base, #ffffff1a);
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01, #242424);
+  color: var(--v2-text-text-muted, #aeaeae);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.bn-rm__chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  color: var(--v2-icon-icon-accent, #a2bcff);
+}
+
+.bn-rm__chart path {
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.bn-rm__groups {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bn-rm__group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 58px;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.bn-rm__group-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v2-text-text-base, #fafafa);
+}
+
+.bn-rm__tag {
+  padding: 0 4px;
+  border: 1px solid var(--v2-border-border-muted, #ffffff14);
+  border-radius: 3px;
+  color: var(--v2-text-text-faint, #808080);
+  font-size: 9.5px;
+  line-height: 13px;
+  text-transform: lowercase;
+}
+
+.bn-rm__group-cpu,
+.bn-rm__group-memory {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-rm__group-memory {
+  color: var(--v2-text-text-faint, #808080);
+}
+
+.bn-rm__system {
+  margin: 8px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--v2-border-border-muted, #ffffff14);
+  color: var(--v2-text-text-faint, #808080);
+}
+
+.bn-rm__links {
+  display: grid;
+  gap: 1px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--v2-text-text-faint, #808080);
+}

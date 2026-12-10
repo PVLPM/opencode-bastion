@@ -2,6 +2,7 @@ import { Plugin, SettingsPage } from "@opencode/plugin/gui";
 import { createSignal } from "solid-js";
 
 import { agentFleetGui } from "./modules/agent-fleet/gui";
+import { resourceMonitorGui } from "./modules/resource-monitor/gui";
 import { BastionRpc } from "./rpc";
 import { createModuleHost, type ModuleId } from "./shared/module";
 import type { Settings } from "./shared/settings";
@@ -15,7 +16,8 @@ function log(message: string, cause: unknown): void {
 export default Plugin.define({
   setup(ctx) {
     const [settings, setSettings] = createSignal<Settings | undefined>(undefined);
-    const host = createModuleHost([agentFleetGui], ctx, log);
+    // Both module contexts are Picks of the host context; the entry's context has all of it.
+    const host = createModuleHost<typeof ctx>([agentFleetGui, resourceMonitorGui], ctx, log);
     const stopSettings = watchSettings(
       () => ctx.client.rpc(BastionRpc),
       (next) => {
