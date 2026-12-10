@@ -50,12 +50,22 @@ describe("decodeTaskInfo", () => {
 });
 
 describe("decodeRusage", () => {
-  it("reads phys_footprint and user+system nanoseconds", () => {
-    const buffer = Buffer.alloc(96);
+  it("reads phys_footprint and user+system nanoseconds on the Intel timebase", () => {
+    const buffer = Buffer.alloc(296);
     buffer.writeBigUInt64LE(2_000_000_000n, 16); // ri_user_time
     buffer.writeBigUInt64LE(1_000_000_000n, 24); // ri_system_time
     buffer.writeBigUInt64LE(35n * 1024n * 1024n, 72); // ri_phys_footprint
-    expect(decodeRusage(buffer)).toEqual({ cpuSeconds: 3, memory: 35 * 1024 * 1024 });
+    expect(decodeRusage(buffer, { numer: 1, denom: 1 })).toEqual({
+      cpuSeconds: 3,
+      memory: 35 * 1024 * 1024,
+    });
+  });
+
+  it("scales arm64 mach absolute ticks by the timebase", () => {
+    const buffer = Buffer.alloc(296);
+    buffer.writeBigUInt64LE(12_000_000n, 16); // ri_user_time
+    buffer.writeBigUInt64LE(12_000_000n, 24); // ri_system_time
+    expect(decodeRusage(buffer, { numer: 125, denom: 3 }).cpuSeconds).toBe(1);
   });
 });
 

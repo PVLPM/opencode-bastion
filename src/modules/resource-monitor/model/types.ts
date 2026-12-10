@@ -24,7 +24,7 @@ export interface ProcessRow {
   readonly name: string;
   /** Image path or argv; absent when the OS denies it (protected processes). */
   readonly command?: string;
-  /** Cumulative CPU seconds (user + kernel). */
+  /** Cumulative CPU seconds (user + kernel); NaN while the collector cannot measure it. */
   readonly cpuTime: number;
   /** Private bytes, never RSS. */
   readonly memory: number;

@@ -38,11 +38,17 @@ export interface Rusage {
   readonly memory: number;
 }
 
-export function decodeRusage(buffer: Buffer): Rusage {
-  const user = buffer.readBigUInt64LE(RI_USER_TIME);
-  const system = buffer.readBigUInt64LE(RI_SYSTEM_TIME);
+/** `mach_timebase_info`: ticks → nanoseconds is numer / denom; Intel reports 1/1. */
+export interface MachTimebase {
+  readonly numer: number;
+  readonly denom: number;
+}
+
+export function decodeRusage(buffer: Buffer, timebase: MachTimebase): Rusage {
+  const ticks =
+    Number(buffer.readBigUInt64LE(RI_USER_TIME)) + Number(buffer.readBigUInt64LE(RI_SYSTEM_TIME));
   return {
-    cpuSeconds: Number(user + system) / NANOSECONDS_PER_SECOND,
+    cpuSeconds: (ticks * timebase.numer) / timebase.denom / NANOSECONDS_PER_SECOND,
     memory: Number(buffer.readBigUInt64LE(RI_PHYS_FOOTPRINT)),
   };
 }

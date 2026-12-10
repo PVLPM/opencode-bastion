@@ -20,8 +20,8 @@ interface Member {
 /**
  * The one place CPU becomes a percentage. Processes are matched to their
  * previous row by `key`, so a reused PID starts unknown instead of showing the
- * dead process's time. A member new in this tick contributes no CPU until the
- * next tick; memory is known immediately.
+ * dead process's time. A member measured for the first time in this tick
+ * contributes no CPU until a later tick; memory is known immediately.
  */
 export function deriveSample(
   previous: RawSnapshot | undefined,
@@ -41,8 +41,9 @@ export function deriveSample(
     if (id === undefined) continue;
     const entry = members.get(id) ?? { cpu: undefined, memory: 0, count: 0 };
     const start = before.get(row.key);
-    if (start !== undefined && seconds > 0) {
-      const cpu = percent((row.cpuTime - start) / seconds, cores);
+    const delta = start === undefined ? Number.NaN : row.cpuTime - start;
+    if (seconds > 0 && Number.isFinite(delta)) {
+      const cpu = percent(delta / seconds, cores);
       entry.cpu = (entry.cpu ?? 0) + cpu;
     }
     entry.memory += row.memory;

@@ -40,6 +40,18 @@ describe("deriveSample", () => {
     expect(next.groups.find((group) => group.id === "mcp")?.cpuPct).toBeUndefined();
   });
 
+  it("keeps an unknown previous CPU out of the tick a process becomes tracked", () => {
+    const before = rawSnapshot([processRow({ pid: 10, cpuTime: Number.NaN })]);
+    const after = rawSnapshot([processRow({ pid: 10, cpuTime: 120, memory: 100 })], {}, 1_000);
+    const sample = deriveSample(before, after, 1_000, 8, groupOf([[10, "mcp"]]));
+    const mcp = sample.groups.find((group) => group.id === "mcp");
+    expect(mcp).toMatchObject({ memory: 100, processes: 1 });
+    expect(mcp?.cpuPct).toBeUndefined();
+    const next = rawSnapshot([processRow({ pid: 10, cpuTime: 121, memory: 100 })], {}, 2_000);
+    const settled = deriveSample(after, next, 1_000, 8, groupOf([[10, "mcp"]]));
+    expect(settled.groups.find((group) => group.id === "mcp")?.cpuPct).toBeCloseTo(12.5);
+  });
+
   it("sums groups from a partition where every measured pid is in exactly one group", () => {
     const before = rawSnapshot([
       processRow({ pid: 1, cpuTime: 10, memory: 10 }),

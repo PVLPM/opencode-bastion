@@ -13,7 +13,8 @@ const HOST_VM_INFO64 = 4;
 const TICKS_PER_SECOND = 100;
 const PID_BYTES = 4;
 const TASK_INFO_BYTES = 136;
-const RUSAGE_BYTES = 96;
+/** `struct rusage_info_v4` in <sys/resource.h>: a 16-byte uuid, then 35 u64 fields. */
+const RUSAGE_BYTES = 16 + 35 * 8;
 const PATH_BYTES = 4096;
 const CPU_LOAD_INTS = 4;
 const VM_INFO_INTS = 64;
@@ -42,6 +43,7 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
     proc_pid_rusage: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
     proc_pidpath: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
     mach_host_self: { args: [], returns: FFIType.u32 },
+    mach_timebase_info: { args: [FFIType.ptr], returns: FFIType.i32 },
     host_statistics64: {
       args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.ptr],
       returns: FFIType.i32,
@@ -64,6 +66,15 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
   const sysctlProcargs = lib.symbols.sysctl;
   const host = lib.symbols.mach_host_self();
 
+  const timebaseBytes = Buffer.alloc(8);
+  if (lib.symbols.mach_timebase_info(timebaseBytes) !== 0) {
+    throw new Error("mach_timebase_info failed");
+  }
+  const timebase = {
+    numer: timebaseBytes.readUInt32LE(0),
+    denom: timebaseBytes.readUInt32LE(4),
+  };
+
   function sysctl(name: string, size: number): Buffer {
     const value = Buffer.alloc(size);
     const length = new BigUint64Array([BigInt(size)]);
@@ -78,9 +89,9 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
 
   const commands = new Map<string, string | null>();
 
-  let lastCpu = { user: 0, system: 0, idle: 0 };
+  let lastCpu = { user: 0, system: 0, idle: 0, nice: 0 };
   let seenCpu = false;
-  const total = { user: 0, system: 0, idle: 0 };
+  const total = { user: 0, system: 0, idle: 0, nice: 0 };
 
   function cpuTimes(): Pick<SystemRow, "busyTime" | "totalTime"> {
     const load = Buffer.alloc(CPU_LOAD_INTS * 4);
@@ -93,21 +104,24 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
       user: view.getUint32(0, true),
       system: view.getUint32(4, true),
       idle: view.getUint32(8, true),
+      nice: view.getUint32(12, true), // CPU_STATE_NICE
     };
     if (!seenCpu) {
       total.user = current.user;
       total.system = current.system;
       total.idle = current.idle;
+      total.nice = current.nice;
       seenCpu = true;
     } else {
       total.user += wrapDelta(current.user, lastCpu.user);
       total.system += wrapDelta(current.system, lastCpu.system);
       total.idle += wrapDelta(current.idle, lastCpu.idle);
+      total.nice += wrapDelta(current.nice, lastCpu.nice);
     }
     lastCpu = current;
     return {
-      busyTime: (total.user + total.system) / TICKS_PER_SECOND,
-      totalTime: (total.user + total.system + total.idle) / TICKS_PER_SECOND,
+      busyTime: (total.user + total.system + total.nice) / TICKS_PER_SECOND,
+      totalTime: (total.user + total.system + total.nice + total.idle) / TICKS_PER_SECOND,
     };
   }
 
@@ -149,8 +163,10 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
 
   function usageOf(pid: number): Pick<ProcessRow, "cpuTime" | "memory"> {
     const buffer = Buffer.alloc(RUSAGE_BYTES);
-    if (procPidRusage(pid, RUSAGE_INFO_V4, buffer) !== 0) return { cpuTime: 0, memory: 0 };
-    const usage = decodeRusage(buffer);
+    if (procPidRusage(pid, RUSAGE_INFO_V4, buffer) !== 0) {
+      return { cpuTime: Number.NaN, memory: 0 };
+    }
+    const usage = decodeRusage(buffer, timebase);
     return { cpuTime: usage.cpuSeconds, memory: usage.memory };
   }
 
