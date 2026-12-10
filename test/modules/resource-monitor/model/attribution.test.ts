@@ -200,12 +200,32 @@ describe("attribute", () => {
       snapshot,
       context({
         endpoints: [{ name: "hindsight", port: 9077 }],
-        listeners: new Map([[9077, 400]]),
+        listeners: new Map([[9077, "400:1700000000000"]]),
       }),
     );
     expect(result.groups.get(`${400}:1700000000000`)).toBe("shared");
     expect(result.groups.get(`${401}:1700000000000`)).toBe("shared");
     expect(result.links).toContainEqual({ name: "hindsight", source: "plugin", state: "local" });
+  });
+
+  it("does not attribute a reused pid to an endpoint", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({ pid: 400, ppid: 1, startTime: 1_800_000_000_000, name: "other.exe" }),
+    ]);
+    const result = attribute(
+      snapshot,
+      context({
+        endpoints: [{ name: "hindsight", port: 9077 }],
+        listeners: new Map([[9077, "400:1700000000000"]]),
+      }),
+    );
+    expect(result.groups.get("400:1800000000000")).toBeUndefined();
+    expect(result.links).toContainEqual({
+      name: "hindsight",
+      source: "plugin",
+      state: "unresolved",
+    });
   });
 
   it("reports a remote MCP server without numbers and an unresolved endpoint", () => {
@@ -301,7 +321,7 @@ describe("attribute", () => {
       context({
         mcp: [{ name: "localdocs", url: "http://127.0.0.1:9077/sse" }],
         endpoints: [{ name: "localdocs", port: 9077 }],
-        listeners: new Map([[9077, 400]]),
+        listeners: new Map([[9077, "400:1700000000000"]]),
       }),
     );
     expect(result.links.filter((link) => link.name === "localdocs")).toEqual([

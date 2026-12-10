@@ -26,8 +26,8 @@ export interface AttributionContext {
   readonly clientPid: number | undefined;
   readonly mcp: readonly McpTarget[];
   readonly endpoints: readonly Endpoint[];
-  /** port → listening pid, resolved when the environment was read. */
-  readonly listeners: ReadonlyMap<number, number>;
+  /** port → listening process key, resolved when the environment was read. */
+  readonly listeners: ReadonlyMap<number, string>;
 }
 
 export interface Attribution {
@@ -88,6 +88,9 @@ function inheritGroup(parent: GroupId | undefined): GroupId {
 
 export function attribute(snapshot: RawSnapshot, context: AttributionContext): Attribution {
   const byPid = indexByPid(snapshot.processes);
+  // Listeners are matched by key so a reused pid is never taken for the service read earlier.
+  const byKey = new Map<string, ProcessRow>();
+  for (const row of snapshot.processes) byKey.set(row.key, row);
   const groups = new Map<string, GroupId>();
   const server = byPid.get(context.serverPid);
   if (server !== undefined) groups.set(server.key, "opencode");
@@ -126,12 +129,11 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
   }
 
   for (const endpoint of context.endpoints) {
-    const pid = context.listeners.get(endpoint.port);
-    if (pid === undefined) continue;
-    const row = byPid.get(pid);
+    const key = context.listeners.get(endpoint.port);
+    const row = key === undefined ? undefined : byKey.get(key);
     if (row === undefined || groups.has(row.key)) continue;
     groups.set(row.key, "shared");
-    for (const child of descendantsOf(byPid, snapshot.processes, pid)) {
+    for (const child of descendantsOf(byPid, snapshot.processes, row.pid)) {
       if (!groups.has(child.key)) groups.set(child.key, "shared");
     }
   }
@@ -144,8 +146,8 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
     links.push({ name: target.name, source: "mcp", state });
   }
   for (const endpoint of context.endpoints) {
-    const pid = context.listeners.get(endpoint.port);
-    const row = pid === undefined ? undefined : byPid.get(pid);
+    const listener = context.listeners.get(endpoint.port);
+    const row = listener === undefined ? undefined : byKey.get(listener);
     const state: LinkState = row !== undefined && groups.has(row.key) ? "local" : "unresolved";
     const existing = links.findIndex(
       (link) => link.name === endpoint.name && link.source === "mcp",

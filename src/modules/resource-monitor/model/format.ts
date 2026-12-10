@@ -26,7 +26,7 @@ function gigabytes(bytes: number): string {
 }
 
 /** Absent when no group has two consecutive samples yet. */
-export function totalCpu(sample: ResourceSample): number | undefined {
+function totalCpu(sample: ResourceSample): number | undefined {
   let sum: number | undefined;
   for (const group of sample.groups) {
     if (group.cpuPct === undefined) continue;
@@ -35,7 +35,7 @@ export function totalCpu(sample: ResourceSample): number | undefined {
   return sum;
 }
 
-export function totalMemory(sample: ResourceSample): number {
+function totalMemory(sample: ResourceSample): number {
   let sum = 0;
   for (const group of sample.groups) sum += group.memory;
   return sum;

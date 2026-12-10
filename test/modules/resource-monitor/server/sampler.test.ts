@@ -1,0 +1,116 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  createSampler,
+  LEASE_MS,
+  SAMPLE_INTERVAL_MS,
+} from "../../../../src/modules/resource-monitor/server/sampler";
+import type { GroupId, ResourceSample } from "../../../../src/modules/resource-monitor/model/types";
+import { processRow, rawSnapshot } from "../fixtures";
+
+function harness() {
+  let now = 1_000_000;
+  let run: (() => void) | undefined;
+  let scheduled = 0;
+  const emit = vi.fn<(sample: ResourceSample) => void>();
+  const sampler = createSampler({
+    collect: () => rawSnapshot([processRow({ pid: 1 })], {}, now),
+    attribute: () => ({
+      groups: new Map<string, GroupId>([["1:1700000000000", "opencode"]]),
+      links: [],
+    }),
+    cores: () => 8,
+    now: () => now,
+    schedule: (tick) => {
+      run = tick;
+      scheduled += 1;
+      return () => {
+        run = undefined;
+      };
+    },
+    emit,
+  });
+  return {
+    sampler,
+    emit,
+    scheduled: () => scheduled,
+    tick: () => run?.(),
+    advance: (ms: number) => {
+      now += ms;
+    },
+  };
+}
+
+describe("sampler", () => {
+  it("starts on the first subscribe and only then", () => {
+    const h = harness();
+    expect(h.scheduled()).toBe(0);
+    h.sampler.subscribe("gui");
+    expect(h.scheduled()).toBe(1);
+    h.sampler.subscribe("tui");
+    expect(h.scheduled()).toBe(1);
+    expect(h.sampler.clients()).toBe(2);
+  });
+
+  it("emits one sample per tick and clears the window on the last unsubscribe", () => {
+    const h = harness();
+    h.sampler.subscribe("gui");
+    h.advance(SAMPLE_INTERVAL_MS);
+    h.tick();
+    expect(h.emit).toHaveBeenCalledTimes(1);
+    expect(h.sampler.current()).toHaveLength(1);
+    h.sampler.unsubscribe("gui");
+    expect(h.sampler.current()).toEqual([]);
+    expect(h.sampler.links()).toEqual([]);
+  });
+
+  it("drops a silent client after the lease and stops at zero", () => {
+    const h = harness();
+    h.sampler.subscribe("gui");
+    h.advance(LEASE_MS + 1);
+    h.tick();
+    expect(h.sampler.clients()).toBe(0);
+    expect(h.emit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a client that acks each sample", () => {
+    const h = harness();
+    h.sampler.subscribe("gui");
+    for (let index = 0; index < 5; index += 1) {
+      h.advance(SAMPLE_INTERVAL_MS);
+      h.tick();
+      h.sampler.ack("gui");
+    }
+    expect(h.sampler.clients()).toBe(1);
+    expect(h.emit).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps one minute of samples at the one-second cadence", () => {
+    const h = harness();
+    h.sampler.subscribe("gui");
+    for (let index = 0; index < 61; index += 1) {
+      h.advance(SAMPLE_INTERVAL_MS);
+      h.tick();
+      h.sampler.ack("gui");
+    }
+    const history = h.sampler.current();
+    expect(history).toHaveLength(60);
+    expect(history[0]?.time).toBe(1_002_000);
+    expect(history[59]?.time).toBe(1_061_000);
+  });
+
+  it("starts no timer while disabled and restarts on a subscribe after enabling", () => {
+    const h = harness();
+    h.sampler.setEnabled(false);
+    h.sampler.subscribe("gui");
+    expect(h.scheduled()).toBe(0);
+    h.sampler.setEnabled(true);
+    h.sampler.subscribe("gui");
+    expect(h.scheduled()).toBe(1);
+    h.sampler.setEnabled(false);
+    expect(h.sampler.clients()).toBe(0);
+    h.advance(SAMPLE_INTERVAL_MS);
+    h.tick();
+    expect(h.emit).not.toHaveBeenCalled();
+  });
+});

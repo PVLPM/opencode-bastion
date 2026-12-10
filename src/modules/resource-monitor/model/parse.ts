@@ -1,4 +1,6 @@
 import type { StoredValue } from "../../../shared/settings";
+import type { Endpoint, McpTarget } from "./attribution";
+import type { ParsedConfig } from "./config";
 import {
   GROUP_ORDER,
   type GroupId,
@@ -115,4 +117,67 @@ export function parseSubscribeResult(value: StoredValue | undefined): SubscribeR
   if (value.sample === undefined) return { history, servers };
   const sample = parseSample(value.sample);
   return sample === undefined ? undefined : { history, servers, sample };
+}
+
+const EMPTY_CONFIG: ParsedConfig = { mcp: [], endpoints: [] };
+
+function parseCommand(value: StoredValue | undefined): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const command: string[] = [];
+  for (const entry of value) {
+    const text = textValue(entry);
+    if (text === undefined) return undefined;
+    command.push(text);
+  }
+  return command;
+}
+
+function parseTarget(value: StoredValue | undefined): McpTarget | undefined {
+  if (!isRecord(value)) return undefined;
+  const name = textValue(value.name);
+  if (name === undefined || name === "") return undefined;
+  const url = textValue(value.url);
+  const command = parseCommand(value.command);
+  if (value.url !== undefined && url === undefined) return undefined;
+  if (value.command !== undefined && command === undefined) return undefined;
+  if (command !== undefined) return url === undefined ? { name, command } : { name, command, url };
+  return url === undefined ? undefined : { name, url };
+}
+
+function parseEndpoint(value: StoredValue | undefined): Endpoint | undefined {
+  if (!isRecord(value)) return undefined;
+  const name = textValue(value.name);
+  const port = finite(value.port);
+  if (name === undefined || name === "" || port === undefined) return undefined;
+  if (!Number.isInteger(port) || port <= 0 || port > 65_535) return undefined;
+  return { name, port };
+}
+
+/** The attribution subset a client sends with its subscribe; it carries no config secrets. */
+export function parseAttributionConfig(value: StoredValue | undefined): ParsedConfig | undefined {
+  if (!isRecord(value)) return undefined;
+  const mcp = parseList(value.mcp, parseTarget);
+  const endpoints = parseList(value.endpoints, parseEndpoint);
+  if (mcp === undefined || endpoints === undefined) return undefined;
+  return { mcp, endpoints };
+}
+
+export function parseResourceClient(value: StoredValue | undefined): string | undefined {
+  if (!isRecord(value)) return undefined;
+  const client = textValue(value.client);
+  return client === undefined || client === "" ? undefined : client;
+}
+
+export interface ResourceSubscribe {
+  readonly client: string;
+  readonly config: ParsedConfig;
+}
+
+export function parseResourceSubscribe(
+  value: StoredValue | undefined,
+): ResourceSubscribe | undefined {
+  if (!isRecord(value)) return undefined;
+  const client = parseResourceClient(value);
+  if (client === undefined) return undefined;
+  return { client, config: parseAttributionConfig(value.config) ?? EMPTY_CONFIG };
 }

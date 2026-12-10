@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  parseAttributionConfig,
+  parseResourceClient,
+  parseResourceSubscribe,
   parseSample,
   parseSubscribeResult,
 } from "../../../../src/modules/resource-monitor/model/parse";
@@ -58,5 +61,57 @@ describe("parseSubscribeResult", () => {
     ["missing servers", { history: [] }],
   ] as const)("rejects %s", (_name, value) => {
     expect(parseSubscribeResult(value)).toBeUndefined();
+  });
+});
+
+const attributionConfig = {
+  mcp: [
+    { name: "codegraph", command: ["codegraph", "--stdio"] },
+    { name: "docs", url: "https://mcp.example.com/sse" },
+  ],
+  endpoints: [{ name: "hindsight", port: 9078 }],
+};
+
+describe("parseAttributionConfig", () => {
+  it("keeps a local command and a remote url", () => {
+    expect(parseAttributionConfig(attributionConfig)).toEqual(attributionConfig);
+  });
+
+  it.each([
+    ["a target without a name", { mcp: [{ command: ["x"] }], endpoints: [] }],
+    ["a command with a non-string", { mcp: [{ name: "x", command: [1] }], endpoints: [] }],
+    ["a target with neither command nor url", { mcp: [{ name: "x" }], endpoints: [] }],
+    ["a port out of range", { mcp: [], endpoints: [{ name: "x", port: 70_000 }] }],
+    ["missing endpoints", { mcp: [] }],
+    ["a string", "x"],
+  ] as const)("rejects %s", (_name, value) => {
+    expect(parseAttributionConfig(value)).toBeUndefined();
+  });
+});
+
+describe("parseResourceClient", () => {
+  it.each([
+    ["a client id", { client: "gui" }, "gui"],
+    ["a non-object", "gui", undefined],
+    ["a missing client", { config: {} }, undefined],
+    ["an empty client", { client: "" }, undefined],
+    ["a numeric client", { client: 4 }, undefined],
+  ] as const)("parses %s", (_name, value, expected) => {
+    expect(parseResourceClient(value)).toBe(expected);
+  });
+});
+
+describe("parseResourceSubscribe", () => {
+  it("defaults a missing or invalid config to empty", () => {
+    const empty = { mcp: [], endpoints: [] };
+    expect(parseResourceSubscribe({ client: "gui" })).toEqual({ client: "gui", config: empty });
+    expect(parseResourceSubscribe({ client: "gui", config: { mcp: "x" } })).toEqual({
+      client: "gui",
+      config: empty,
+    });
+  });
+
+  it("rejects a request without a client", () => {
+    expect(parseResourceSubscribe({ config: attributionConfig })).toBeUndefined();
   });
 });
