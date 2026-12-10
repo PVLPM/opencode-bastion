@@ -21,6 +21,7 @@ export interface SamplerOptions {
   readonly emit: (sample: ResourceSample) => void;
   readonly now: () => number;
   readonly schedule: (tick: () => void, everyMs: number) => () => void;
+  readonly log: (message: string, cause: unknown) => void;
 }
 
 export interface Sampler {
@@ -53,23 +54,30 @@ export function createSampler(options: SamplerOptions): Sampler {
   };
 
   const tick = (): void => {
-    const at = options.now();
-    for (const [client, seen] of clients) {
-      if (at - seen > LEASE_MS) clients.delete(client);
-    }
-    if (clients.size === 0) {
+    try {
+      const at = options.now();
+      for (const [client, seen] of clients) {
+        if (at - seen > LEASE_MS) clients.delete(client);
+      }
+      if (clients.size === 0) {
+        stop();
+        return;
+      }
+      const snapshot = options.collect();
+      const attribution = options.attribute(snapshot);
+      const elapsed = previous === undefined ? SAMPLE_INTERVAL_MS : at - previousAt;
+      const sample = deriveSample(previous, snapshot, elapsed, options.cores(), attribution.groups);
+      previous = snapshot;
+      previousAt = at;
+      history = appendSample(history, sample);
+      links = attribution.links;
+      options.emit(sample);
+    } catch (cause) {
+      // A failed OS read must stop this module only, never the host's event loop.
+      options.log("sampling stopped", cause);
+      clients.clear();
       stop();
-      return;
     }
-    const snapshot = options.collect();
-    const attribution = options.attribute(snapshot);
-    const elapsed = previous === undefined ? SAMPLE_INTERVAL_MS : at - previousAt;
-    const sample = deriveSample(previous, snapshot, elapsed, options.cores(), attribution.groups);
-    previous = snapshot;
-    previousAt = at;
-    history = appendSample(history, sample);
-    links = attribution.links;
-    options.emit(sample);
   };
 
   return {

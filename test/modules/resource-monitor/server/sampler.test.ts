@@ -29,6 +29,7 @@ function harness() {
       };
     },
     emit,
+    log: vi.fn(),
   });
   return {
     sampler,
@@ -71,6 +72,40 @@ describe("sampler", () => {
     h.tick();
     expect(h.sampler.clients()).toBe(0);
     expect(h.emit).not.toHaveBeenCalled();
+  });
+
+  it("stops sampling and logs once when a tick throws", () => {
+    let now = 1_000_000;
+    let run: (() => void) | undefined;
+    let collected = 0;
+    const emit = vi.fn<(sample: ResourceSample) => void>();
+    const log = vi.fn();
+    const sampler = createSampler({
+      collect: () => {
+        collected += 1;
+        if (collected > 1) throw new Error("os down");
+        return rawSnapshot([processRow({ pid: 1 })], {}, now);
+      },
+      attribute: () => ({ groups: new Map(), links: [] }),
+      cores: () => 8,
+      emit,
+      now: () => now,
+      schedule: (tick) => {
+        run = tick;
+        return () => {
+          run = undefined;
+        };
+      },
+      log,
+    });
+    sampler.subscribe("gui");
+    now += SAMPLE_INTERVAL_MS;
+    expect(() => run?.()).not.toThrow();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0]?.[0]).toBe("sampling stopped");
+    expect(run).toBeUndefined();
+    expect(sampler.clients()).toBe(0);
+    expect(emit).not.toHaveBeenCalled();
   });
 
   it("keeps a client that acks each sample", () => {

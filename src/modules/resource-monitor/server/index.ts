@@ -52,6 +52,7 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
     emit: options.emit,
     now: options.now ?? Date.now,
     schedule: options.schedule ?? everySecond,
+    log: options.log,
   });
 
   const answer = (): SubscribeResult => {

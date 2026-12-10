@@ -68,7 +68,11 @@ export default Plugin.define({
         mcp: () => ctx.mcp.list(),
         identity: { pid: process.pid, ppid: process.ppid, client: process.env.OPENCODE_CLIENT },
         // The event contract takes a plain JSON object; the copy gives it an index signature.
-        emit: (sample) => registration.events.emit("resources.sample", { ...sample }),
+        emit: (sample) => {
+          void registration.events
+            .emit("resources.sample", { ...sample })
+            .catch((cause) => log("resource monitor: sample emit failed", cause));
+        },
         log: (message, cause) => log(`resource monitor: ${message}`, cause),
       },
       log,
