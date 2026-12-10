@@ -456,12 +456,16 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   the popover.
 - The TUI form is the footer line plus a details dialog: the same two series as
   labelled sparklines with their peak, and the same fixed-column groups. The
-  dialog opens with keys: `↑`/`↓` moves between group rows, `space` toggles the
-  selected group and `a` opens or closes every group, all named in the dialog's
-  key hints. A TUI group starts collapsed too, expanded state lives for the
-  module's lifetime, and an empty group shows `—`. The list keeps a fixed
-  fourteen-line window that follows the selected group, with `…` where it is
-  cut, so a group with dozens of rows never pushes the dialog off the screen.
+  dialog opens with keys: `↑`/`↓` walks the groups and the rows of an open one,
+  `space` toggles the selected group (a no-op on a row) and `a` opens or closes
+  every group, all named in the dialog's key hints. A TUI group starts
+  collapsed too, and its open state lives in the host's durable store, so it
+  survives a restart; an empty group shows `—`. The label column is sized from
+  the dialog, which follows the terminal's columns, and a cut keeps the
+  ` · pid N`. The list keeps a fourteen-line window that follows the selected
+  row, with `…` where it is cut, so a group with dozens of rows never pushes the
+  dialog off the screen; the selection is one `›`, in the chevron's place for a
+  group and in the mark column for a row.
 - Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
   fallbacks, and no rule reaches outside the widget.
 
