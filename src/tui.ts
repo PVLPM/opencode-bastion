@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { createSignal } from "solid-js";
 
+import { resourceMonitorTui } from "./modules/resource-monitor/tui";
 import { BastionRpc } from "./rpc";
 import { createModuleHost } from "./shared/module";
 import type { Settings } from "./shared/settings";
@@ -16,7 +17,8 @@ export default Plugin.define({
   id: "opencode-bastion",
   setup(ctx) {
     const [settings, setSettings] = createSignal<Settings | undefined>(undefined);
-    const host = createModuleHost([], ctx, log);
+    // The module context is a Pick of the host context; the entry's context has all of it.
+    const host = createModuleHost<typeof ctx>([resourceMonitorTui], ctx, log);
     const stopSettings = watchSettings(
       () => ctx.client.rpc(BastionRpc),
       (next) => {

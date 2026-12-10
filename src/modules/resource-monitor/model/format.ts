@@ -100,6 +100,12 @@ export function sparkline(values: readonly (number | undefined)[]): string {
   return text;
 }
 
+/** The TUI footer's one line; absent until the first sample. */
+export function footerLine(sample: ResourceSample | undefined): string | undefined {
+  if (sample === undefined) return undefined;
+  return `CPU ${formatCpu(totalCpu(sample))} · RAM ${formatMemory(totalMemory(sample))}`;
+}
+
 export function formatDetails(sample: ResourceSample, links: readonly ServerLink[]): string {
   const lines = [
     `CPU ${formatCpu(totalCpu(sample))} · RAM ${formatMemory(totalMemory(sample))}`,
