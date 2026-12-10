@@ -2,7 +2,7 @@ import type { Attribution } from "../model/attribution";
 import { deriveSample } from "../model/derive";
 import { appendSample } from "../model/history";
 import { LEASE_MS, SAMPLE_INTERVAL_MS } from "../model/lease";
-import type { RawSnapshot, ResourceSample, ServerLink } from "../model/types";
+import type { RawSnapshot, ResourceSample } from "../model/types";
 
 export interface SamplerOptions {
   readonly collect: () => RawSnapshot;
@@ -22,13 +22,14 @@ export interface Sampler {
   readonly dispose: () => void;
   readonly clients: () => number;
   readonly current: () => readonly ResourceSample[];
-  readonly links: () => readonly ServerLink[];
+  /** The last emitted sample, with its per-process rows; absent before the first tick. */
+  readonly latest: () => ResourceSample | undefined;
 }
 
 export function createSampler(options: SamplerOptions): Sampler {
   const clients = new Map<string, number>();
   let history: readonly ResourceSample[] = [];
-  let links: readonly ServerLink[] = [];
+  let latest: ResourceSample | undefined;
   let previous: RawSnapshot | undefined;
   let stopTimer: (() => void) | undefined;
   let disposed = false;
@@ -38,7 +39,7 @@ export function createSampler(options: SamplerOptions): Sampler {
     stopTimer = undefined;
     previous = undefined;
     history = [];
-    links = [];
+    latest = undefined;
   };
 
   const tick = (): void => {
@@ -54,10 +55,10 @@ export function createSampler(options: SamplerOptions): Sampler {
       const snapshot = options.collect();
       const attribution = options.attribute(snapshot);
       const elapsed = previous === undefined ? SAMPLE_INTERVAL_MS : snapshot.time - previous.time;
-      const sample = deriveSample(previous, snapshot, elapsed, options.cores(), attribution.groups);
+      const sample = deriveSample(previous, snapshot, elapsed, options.cores(), attribution);
       previous = snapshot;
       history = appendSample(history, sample);
-      links = attribution.links;
+      latest = sample;
       options.emit(sample);
     } catch (cause) {
       // A failed OS read must stop this module only, never the host's event loop.
@@ -89,6 +90,6 @@ export function createSampler(options: SamplerOptions): Sampler {
     },
     clients: () => clients.size,
     current: () => history,
-    links: () => links,
+    latest: () => latest,
   };
 }

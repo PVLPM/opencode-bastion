@@ -41,15 +41,14 @@ function mount(
 }
 
 describe("createResourceClient", () => {
-  it("subscribes on mount and backfills history and links", async () => {
+  it("subscribes on mount and backfills the history and the latest sample", async () => {
     const fake = fakeRpc();
-    fake.answer([emptySample(1)], [{ name: "hindsight", source: "plugin", state: "local" }]);
+    fake.answer([emptySample(1)]);
     const mounted = mount(fake);
     try {
       await vi.waitFor(() => expect(fake.calls.subscribe).toBe(1));
       await vi.waitFor(() => expect(mounted.client.history()).toHaveLength(1));
       expect(mounted.client.sample()?.time).toBe(1);
-      expect(mounted.client.links()[0]?.name).toBe("hindsight");
       expect(mounted.client.connected()).toBe(true);
     } finally {
       mounted.dispose();
@@ -71,7 +70,7 @@ describe("createResourceClient", () => {
       await vi.waitFor(() => expect(fake.calls.subscribe).toBe(1));
       expect(fake.inputs[0]).toEqual({
         client: "gui",
-        config: { mcp: [], endpoints: [{ name: "hindsight", port: 9078 }] },
+        config: { mcp: [], endpoints: [{ name: "hindsight", port: 9078 }], plugins: ["hindsight"] },
       });
     } finally {
       mounted.dispose();
@@ -101,6 +100,7 @@ describe("createResourceClient", () => {
         config: {
           mcp: [{ name: "docs", url: "https://mcp.example.com" }],
           endpoints: [{ name: "hindsight", port: 9078 }],
+          plugins: ["hindsight"],
         },
       });
     } finally {

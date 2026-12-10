@@ -17,6 +17,7 @@ function context(overrides: Partial<AttributionContext> = {}): AttributionContex
     mcp: [],
     endpoints: [],
     listeners: new Map(),
+    plugins: [],
     ...overrides,
   };
 }
@@ -46,7 +47,7 @@ describe("attribute", () => {
     const snapshot = rawSnapshot([server, processRow({ pid: 101, ppid: SERVER }), client, shell]);
     const result = attribute(snapshot, context());
     expect(result.groups.get(server.key)).toBe("opencode");
-    expect(result.groups.get(`${101}:1700000000000`)).toBe("unattributed");
+    expect(result.groups.get(`${101}:1700000000000`)).toBe("opencode");
     expect(result.groups.get(client.key)).toBe("opencode");
     expect(result.groups.has(shell.key)).toBe(false);
   });
@@ -163,8 +164,9 @@ describe("attribute", () => {
     );
     expect(result.groups.get(`${210}:1700000000000`)).toBe("mcp");
     expect(result.groups.get(`${211}:1700000000000`)).toBe("mcp");
-    expect(result.groups.get(`${212}:1700000000000`)).toBe("unattributed");
-    expect(result.links).toContainEqual({ name: "hindsight", source: "mcp", state: "local" });
+    expect(result.groups.get(`${212}:1700000000000`)).toBe("opencode");
+    expect(result.names.get(`${210}:1700000000000`)).toBe("hindsight");
+    expect(result.names.get(`${211}:1700000000000`)).toBeUndefined();
   });
 
   it("matches an npx MCP launcher by its argv tail and gives its children the group", () => {
@@ -189,7 +191,7 @@ describe("attribute", () => {
     );
     expect(result.groups.get(`${260}:1700000000000`)).toBe("mcp");
     expect(result.groups.get(`${261}:1700000000000`)).toBe("mcp");
-    expect(result.links).toContainEqual({ name: "playwright", source: "mcp", state: "local" });
+    expect(result.names.get(`${260}:1700000000000`)).toBe("playwright");
   });
 
   it("never matches an MCP argv tail below the server's direct children", () => {
@@ -208,7 +210,7 @@ describe("attribute", () => {
       context({ mcp: [{ name: "playwright", command: ["npx", "@playwright/mcp"] }] }),
     );
     expect(result.groups.get(`${271}:1700000000000`)).toBe("harness");
-    expect(result.links).toContainEqual({ name: "playwright", source: "mcp", state: "unresolved" });
+    expect(result.names.get(`${271}:1700000000000`)).toBeUndefined();
   });
 
   it("classifies an agent CLI run from a known npm package directory", () => {
@@ -244,7 +246,7 @@ describe("attribute", () => {
     expect(result.groups.get(`${280}:1700000000000`)).toBe("harness");
     expect(result.groups.get(`${281}:1700000000000`)).toBe("harness");
     expect(result.groups.get(`${282}:1700000000000`)).toBe("harness");
-    expect(result.groups.get(`${283}:1700000000000`)).toBe("unattributed");
+    expect(result.groups.get(`${283}:1700000000000`)).toBe("opencode");
   });
 
   it("leaves an ambiguous MCP command line unattributed", () => {
@@ -266,8 +268,9 @@ describe("attribute", () => {
         ],
       }),
     );
-    expect(result.groups.get(`${220}:1700000000000`)).toBe("unattributed");
-    expect(result.links.every((link) => link.state === "unresolved")).toBe(true);
+    expect(result.groups.get(`${220}:1700000000000`)).toBe("opencode");
+    // Two targets match the same command, so the process is not named by either.
+    expect(result.names.get(`${220}:1700000000000`)).toBeUndefined();
   });
 
   it("links a localhost endpoint to the listening process and its children as shared", () => {
@@ -285,7 +288,7 @@ describe("attribute", () => {
     );
     expect(result.groups.get(`${400}:1700000000000`)).toBe("shared");
     expect(result.groups.get(`${401}:1700000000000`)).toBe("shared");
-    expect(result.links).toContainEqual({ name: "hindsight", source: "plugin", state: "local" });
+    expect(result.names.get(`${400}:1700000000000`)).toBe("hindsight");
   });
 
   it("does not attribute a reused pid to an endpoint", () => {
@@ -301,11 +304,7 @@ describe("attribute", () => {
       }),
     );
     expect(result.groups.get("400:1800000000000")).toBeUndefined();
-    expect(result.links).toContainEqual({
-      name: "hindsight",
-      source: "plugin",
-      state: "unresolved",
-    });
+    expect(result.names.get("400:1800000000000")).toBeUndefined();
   });
 
   it("reports a remote MCP server without numbers and an unresolved endpoint", () => {
@@ -316,12 +315,9 @@ describe("attribute", () => {
         endpoints: [{ name: "hindsight", port: 9077 }],
       }),
     );
-    expect(result.links).toContainEqual({ name: "docs", source: "mcp", state: "remote" });
-    expect(result.links).toContainEqual({
-      name: "hindsight",
-      source: "plugin",
-      state: "unresolved",
-    });
+    expect(result.remote).toEqual(["docs"]);
+    // A configured local endpoint without a listener has no row to name.
+    expect(result.names.size).toBe(0);
   });
 
   it("reads the executable from the image name, never a path split at whitespace", () => {
@@ -404,9 +400,7 @@ describe("attribute", () => {
         listeners: new Map([[9077, "400:1700000000000"]]),
       }),
     );
-    expect(result.links.filter((link) => link.name === "localdocs")).toEqual([
-      { name: "localdocs", source: "mcp", state: "local" },
-    ]);
+    expect(result.names.get("400:1700000000000")).toBe("localdocs");
   });
 
   it("keeps one unresolved link for a localhost MCP server with no listener", () => {
@@ -417,9 +411,8 @@ describe("attribute", () => {
         endpoints: [{ name: "localdocs", port: 9077 }],
       }),
     );
-    expect(result.links.filter((link) => link.name === "localdocs")).toEqual([
-      { name: "localdocs", source: "mcp", state: "unresolved" },
-    ]);
+    expect(result.remote).toEqual([]);
+    expect(result.names.size).toBe(0);
   });
 
   it("gives every measured pid exactly one group", () => {
@@ -432,5 +425,52 @@ describe("attribute", () => {
     const keys = [...result.groups.keys()];
     expect(new Set(keys).size).toBe(keys.length);
     expect([...result.groups.values()]).toHaveLength(3);
+  });
+
+  it("reports the runtime, its plugin names and the Desktop main process", () => {
+    const result = attribute(
+      rawSnapshot([server, client]),
+      context({ plugins: ["opencode-bastion", "superpowers"] }),
+    );
+    expect(result.runtime).toEqual({
+      key: server.key,
+      plugins: ["opencode-bastion", "superpowers"],
+    });
+    expect(result.desktop).toBe(client.key);
+  });
+
+  it("names a harness by the token it matched", () => {
+    const result = attribute(
+      rawSnapshot([
+        server,
+        processRow({
+          pid: 200,
+          ppid: SERVER,
+          name: "claude.exe",
+          command: "C:\\tools\\claude.exe",
+        }),
+        processRow({
+          pid: 201,
+          ppid: SERVER,
+          name: "node",
+          command: "/usr/local/bin/node /opt/app/node_modules/@openai/codex/bin/run.js",
+        }),
+      ]),
+      context(),
+    );
+    expect(result.names.get("200:1700000000000")).toBe("claude");
+    expect(result.names.get("201:1700000000000")).toBe("codex");
+  });
+
+  it("names a plugin-launched endpoint listener without moving it out of opencode", () => {
+    const result = attribute(
+      rawSnapshot([server, processRow({ pid: 410, ppid: SERVER, name: "hindsight-api.exe" })]),
+      context({
+        endpoints: [{ name: "hindsight", port: 9077 }],
+        listeners: new Map([[9077, "410:1700000000000"]]),
+      }),
+    );
+    expect(result.groups.get("410:1700000000000")).toBe("opencode");
+    expect(result.names.get("410:1700000000000")).toBe("hindsight");
   });
 });

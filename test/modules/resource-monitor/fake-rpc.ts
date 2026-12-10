@@ -1,6 +1,5 @@
 import type {
   ResourceSample,
-  ServerLink,
   SubscribeResult,
 } from "../../../src/modules/resource-monitor/model/types";
 import type { StoredValue } from "../../../src/shared/settings";
@@ -11,7 +10,7 @@ export interface FakeRpc {
   readonly calls: { subscribe: number; ack: number; unsubscribe: number };
   readonly inputs: readonly StoredValue[];
   emit(sample: ResourceSample): void;
-  answer(history: readonly ResourceSample[], servers: readonly ServerLink[]): void;
+  answer(history: readonly ResourceSample[]): void;
   failSubscribe(): void;
 }
 
@@ -19,7 +18,7 @@ export function fakeRpc(): FakeRpc {
   const listeners = new Set<(event: { data: unknown }) => void>();
   const calls = { subscribe: 0, ack: 0, unsubscribe: 0 };
   const inputs: StoredValue[] = [];
-  let reply: SubscribeResult = { history: [], servers: [] };
+  let reply: SubscribeResult = { history: [] };
   let failure: Error | undefined;
   const rpc = {
     "resources.subscribe": (input: StoredValue) => {
@@ -52,9 +51,9 @@ export function fakeRpc(): FakeRpc {
     emit(sample) {
       for (const listener of listeners) listener({ data: sample });
     },
-    answer(history, servers) {
+    answer(history) {
       const last = history[history.length - 1];
-      reply = last === undefined ? { history, servers } : { history, servers, sample: last };
+      reply = last === undefined ? { history } : { history, sample: last };
     },
     failSubscribe() {
       failure = new Error("down");

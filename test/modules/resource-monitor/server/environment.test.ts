@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { attribute } from "../../../../src/modules/resource-monitor/model/attribution";
-import type { ServerLink } from "../../../../src/modules/resource-monitor/model/types";
 import {
   readEnvironment,
   type EnvironmentSource,
@@ -13,7 +12,7 @@ const identity: ServerIdentity = { pid: 100, ppid: 50, client: undefined };
 
 const empty: EnvironmentSource = {
   mcp: async () => ({ data: [] }),
-  config: async () => ({ mcp: [], endpoints: [] }),
+  config: async () => ({ mcp: [], endpoints: [], plugins: [] }),
 };
 
 function sourceOf(overrides: Partial<EnvironmentSource> = {}): EnvironmentSource {
@@ -24,7 +23,11 @@ describe("readEnvironment", () => {
   it("resolves a listener pid to its process key, not the pid", async () => {
     const environment = await readEnvironment(
       sourceOf({
-        config: async () => ({ mcp: [], endpoints: [{ name: "hindsight", port: 9077 }] }),
+        config: async () => ({
+          mcp: [],
+          endpoints: [{ name: "hindsight", port: 9077 }],
+          plugins: [],
+        }),
       }),
       identity,
       [processRow({ pid: 400, ppid: 1, name: "hindsight.exe" })],
@@ -37,13 +40,17 @@ describe("readEnvironment", () => {
       environment,
     );
     expect(result.groups.get("400:1700000000000")).toBe("shared");
-    expect(result.links).toContainEqual({ name: "hindsight", source: "plugin", state: "local" });
+    expect(result.names.get("400:1700000000000")).toBe("hindsight");
   });
 
   it("leaves a listener unresolved when its pid has no row", async () => {
     const environment = await readEnvironment(
       sourceOf({
-        config: async () => ({ mcp: [], endpoints: [{ name: "hindsight", port: 9077 }] }),
+        config: async () => ({
+          mcp: [],
+          endpoints: [{ name: "hindsight", port: 9077 }],
+          plugins: [],
+        }),
       }),
       identity,
       [],
@@ -52,11 +59,9 @@ describe("readEnvironment", () => {
     expect(environment.listeners.size).toBe(0);
     expect(environment.listenerPids).toEqual([]);
     const result = attribute(rawSnapshot([]), environment);
-    expect(result.links).toContainEqual({
-      name: "hindsight",
-      source: "plugin",
-      state: "unresolved",
-    } satisfies ServerLink);
+    // No row means no listener to name; a localhost endpoint is never "remote".
+    expect(result.names.size).toBe(0);
+    expect(result.remote).toEqual([]);
   });
 
   it("keeps a configured local MCP server and drops an inactive remote one", async () => {
@@ -69,6 +74,7 @@ describe("readEnvironment", () => {
             { name: "docs", url: "https://mcp.example.com/sse" },
           ],
           endpoints: [],
+          plugins: ["opencode-bastion"],
         }),
       }),
       identity,
@@ -76,6 +82,7 @@ describe("readEnvironment", () => {
       () => new Map(),
     );
     expect(environment.mcp.map((target) => target.name)).toEqual(["codegraph"]);
+    expect(environment.plugins).toEqual(["opencode-bastion"]);
   });
 
   it("takes the client pid only from the host's desktop signal", async () => {

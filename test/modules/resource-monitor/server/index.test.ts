@@ -35,8 +35,8 @@ describe("resource monitor server", () => {
       schedule,
     });
     try {
-      const answer = await monitor.subscribe("gui", { mcp: [], endpoints: [] });
-      expect(answer).toEqual({ history: [], servers: [] });
+      const answer = await monitor.subscribe("gui", { mcp: [], endpoints: [], plugins: [] });
+      expect(answer).toEqual({ history: [] });
       expect(log).toHaveBeenCalledTimes(1);
       expect(schedule).toHaveBeenCalledTimes(1);
     } finally {
@@ -65,7 +65,9 @@ describe("resource monitor server", () => {
       schedule: () => () => {},
     });
     try {
-      await expect(monitor.subscribe("gui", { mcp: [], endpoints: [] })).rejects.toThrow("os down");
+      await expect(
+        monitor.subscribe("gui", { mcp: [], endpoints: [], plugins: [] }),
+      ).rejects.toThrow("os down");
       expect(calls).toBe(1);
       expect(log).not.toHaveBeenCalled();
     } finally {

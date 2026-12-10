@@ -6,9 +6,11 @@ const LOCALHOST_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})(
 export interface ParsedConfig {
   readonly mcp: readonly McpTarget[];
   readonly endpoints: readonly Endpoint[];
+  /** Package names of the loaded plugins; only names cross the RPC. */
+  readonly plugins: readonly string[];
 }
 
-const EMPTY: ParsedConfig = { mcp: [], endpoints: [] };
+const EMPTY: ParsedConfig = { mcp: [], endpoints: [], plugins: [] };
 
 function isRecord(
   value: StoredValue | undefined,
@@ -67,6 +69,7 @@ export function parseConfig(value: StoredValue | undefined): ParsedConfig {
   if (!Array.isArray(value)) return EMPTY;
   const mcp = new Map<string, McpTarget>();
   const endpoints = new Map<number, Endpoint>();
+  const plugins = new Set<string>();
   for (const document of value) {
     if (!isRecord(document)) continue;
     const info = document.info;
@@ -91,13 +94,16 @@ export function parseConfig(value: StoredValue | undefined): ParsedConfig {
       }
     }
 
-    const plugins = info.plugins;
-    if (Array.isArray(plugins)) {
-      for (const plugin of plugins) {
+    const infoPlugins = info.plugins;
+    if (Array.isArray(infoPlugins)) {
+      for (const plugin of infoPlugins) {
+        const name =
+          textValue(plugin) ?? (isRecord(plugin) ? textValue(plugin.package) : undefined);
+        if (name === undefined || name === "") continue;
+        plugins.add(name);
         if (!isRecord(plugin)) continue;
-        const name = textValue(plugin.package);
         const options = plugin.options;
-        if (name === undefined || !isRecord(options)) continue;
+        if (!isRecord(options)) continue;
         for (const text of optionStrings(options)) {
           const port = localPort(text);
           if (port !== undefined && !endpoints.has(port)) endpoints.set(port, { name, port });
@@ -108,5 +114,6 @@ export function parseConfig(value: StoredValue | undefined): ParsedConfig {
   return {
     mcp: [...mcp.values()].sort(byName),
     endpoints: [...endpoints.values()].sort((left, right) => left.port - right.port),
+    plugins: [...plugins].sort(),
   };
 }

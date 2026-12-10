@@ -1,5 +1,5 @@
 import { descendantsOf, indexByPid, parentOf } from "./tree";
-import type { GroupId, LinkState, ProcessRow, RawSnapshot, ServerLink } from "./types";
+import type { GroupId, ProcessRow, RawSnapshot } from "./types";
 
 /** In-tree executables that are an agent harness; never matched outside the tree. */
 export const HARNESS_NAMES: readonly string[] = ["claude", "codex", "gemini", "qwen", "vibe"];
@@ -28,12 +28,21 @@ export interface AttributionContext {
   readonly endpoints: readonly Endpoint[];
   /** port → listening process key, resolved when the environment was read. */
   readonly listeners: ReadonlyMap<number, string>;
+  /** Names of the plugins loaded into the server's runtime, for its one row. */
+  readonly plugins: readonly string[];
 }
 
 export interface Attribution {
   /** Every measured process key → its one group. */
   readonly groups: ReadonlyMap<string, GroupId>;
-  readonly links: readonly ServerLink[];
+  /** The configured name of a matched process, by key. */
+  readonly names: ReadonlyMap<string, string>;
+  /** The server process, which hosts the shared JS runtime, and its plugin names. */
+  readonly runtime?: { readonly key: string; readonly plugins: readonly string[] };
+  /** The Desktop main process, when the host reports launching the server. */
+  readonly desktop?: string;
+  /** Configured remote MCP servers: reachable, but with no local process to measure. */
+  readonly remote: readonly string[];
 }
 
 const LOCALHOST_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/iu;
@@ -54,6 +63,12 @@ function executableName(row: ProcessRow): string {
   return baseName(row.name);
 }
 
+/** The file name as reported, for a label that keeps its extension. */
+export function fileName(row: ProcessRow): string {
+  const parts = row.name.split(/[\\/]/u);
+  return (parts[parts.length - 1] ?? row.name).replace(/^["']|["']$/gu, "");
+}
+
 /**
  * The launcher a stdio server spawns is identified by the configured argv tail,
  * which survives npx, uvx and bunx wrappers; a command with no tail falls back
@@ -68,23 +83,30 @@ function matchesTarget(row: ProcessRow, command: readonly string[]): boolean {
 }
 
 /** Agent CLIs shipped as an npm package run a `cli` entry under a runtime. */
-const HARNESS_PACKAGE_DIRS: readonly string[] = [
-  "/claude-code/",
-  "/claude-agent-sdk/",
-  "/@openai/codex/",
+const HARNESS_PACKAGE_DIRS: readonly (readonly [string, string])[] = [
+  ["/claude-code/", "claude"],
+  ["/claude-agent-sdk/", "claude"],
+  ["/@openai/codex/", "codex"],
 ];
 
-function isHarness(row: ProcessRow): boolean {
+/** The harness a process is, or undefined; never matched outside the tree. */
+function harnessName(row: ProcessRow): string | undefined {
   const name = executableName(row);
-  if (HARNESS_NAMES.includes(name)) return true;
-  if (!INTERPRETER_NAMES.includes(name) || row.command === undefined) return false;
+  if (HARNESS_NAMES.includes(name)) return name;
+  if (!INTERPRETER_NAMES.includes(name) || row.command === undefined) return undefined;
   // shortcut: a script path with a space is ambiguous in the joined argv, so it stays unattributed.
   const script = row.command.split(/\s+/u).slice(1);
-  if (script.some((token) => HARNESS_NAMES.includes(baseName(token)))) return true;
-  return script.some((token) => {
+  for (const token of script) {
+    const base = baseName(token);
+    if (HARNESS_NAMES.includes(base)) return base;
+  }
+  for (const token of script) {
     const normalized = token.replace(/\\/gu, "/");
-    return HARNESS_PACKAGE_DIRS.some((dir) => normalized.includes(dir));
-  });
+    for (const [dir, harness] of HARNESS_PACKAGE_DIRS) {
+      if (normalized.includes(dir)) return harness;
+    }
+  }
+  return undefined;
 }
 
 /** A terminal or shell parent is never the client, even when it inherits the host's environment. */
@@ -96,10 +118,12 @@ export function isShellOrTerminal(name: string): boolean {
   return SHELL_OR_TERMINAL.test((parts[parts.length - 1] ?? name).replace(/\.exe$/iu, ""));
 }
 
-/** A plain child of the runtime is not the runtime; only a named part's subtree inherits. */
+/**
+ * Everything the server starts is OpenCode's footprint, so its children inherit
+ * the server's group unless a named part starts its own subtree.
+ */
 function inheritGroup(parent: GroupId | undefined): GroupId {
-  if (parent === "mcp" || parent === "harness" || parent === "shared") return parent;
-  return "unattributed";
+  return parent === undefined ? "unattributed" : parent;
 }
 
 export function attribute(snapshot: RawSnapshot, context: AttributionContext): Attribution {
@@ -108,6 +132,7 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
   const byKey = new Map<string, ProcessRow>();
   for (const row of snapshot.processes) byKey.set(row.key, row);
   const groups = new Map<string, GroupId>();
+  const names = new Map<string, string>();
   const server = byPid.get(context.serverPid);
   if (server !== undefined) groups.set(server.key, "opencode");
   const tree = descendantsOf(byPid, snapshot.processes, context.serverPid);
@@ -117,67 +142,66 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
   // The client is the server's own parent when the host reports launching it; its
   // subtree is the Desktop app, minus the server tree, which keeps its own groups.
   const parent = server === undefined ? undefined : parentOf(byPid, server);
+  let desktop: string | undefined;
   if (parent !== undefined && parent.pid === context.clientPid && !isShellOrTerminal(parent.name)) {
     groups.set(parent.key, "opencode");
+    desktop = parent.key;
     for (const child of descendantsOf(byPid, snapshot.processes, parent.pid)) {
       if (!inTree.has(child.key)) groups.set(child.key, "opencode");
     }
   }
 
-  const matched = new Set<string>();
   for (const row of tree) {
-    const parent = parentOf(byPid, row);
-    const directChild = parent !== undefined && parent.pid === context.serverPid;
+    const parentRow = parentOf(byPid, row);
+    const directChild = parentRow !== undefined && parentRow.pid === context.serverPid;
     const matches: McpTarget[] = [];
     if (directChild) {
       for (const target of context.mcp) {
-        if (target.command !== undefined && matchesTarget(row, target.command))
+        if (target.command !== undefined && matchesTarget(row, target.command)) {
           matches.push(target);
+        }
       }
     }
     const target = matches.length === 1 ? matches[0] : undefined;
     if (target !== undefined) {
       groups.set(row.key, "mcp");
-      matched.add(target.name);
+      names.set(row.key, target.name);
       continue;
     }
-    if (isHarness(row)) {
+    const harness = harnessName(row);
+    if (harness !== undefined) {
       groups.set(row.key, "harness");
+      names.set(row.key, harness);
       continue;
     }
-    groups.set(row.key, inheritGroup(parent === undefined ? undefined : groups.get(parent.key)));
+    groups.set(
+      row.key,
+      inheritGroup(parentRow === undefined ? undefined : groups.get(parentRow.key)),
+    );
   }
 
   for (const endpoint of context.endpoints) {
     const key = context.listeners.get(endpoint.port);
     const row = key === undefined ? undefined : byKey.get(key);
-    if (row === undefined || groups.has(row.key)) continue;
-    groups.set(row.key, "shared");
-    for (const child of descendantsOf(byPid, snapshot.processes, row.pid)) {
-      if (!groups.has(child.key)) groups.set(child.key, "shared");
+    if (row === undefined) continue;
+    // A listener outside the OpenCode tree is a shared service; its own children follow it.
+    if (!groups.has(row.key)) {
+      groups.set(row.key, "shared");
+      for (const child of descendantsOf(byPid, snapshot.processes, row.pid)) {
+        if (!groups.has(child.key)) groups.set(child.key, "shared");
+      }
     }
+    if (!names.has(row.key)) names.set(row.key, endpoint.name);
   }
 
-  const links: ServerLink[] = [];
+  const remote: string[] = [];
   for (const target of context.mcp) {
-    let state: LinkState = "unresolved";
-    if (matched.has(target.name)) state = "local";
-    else if (target.url !== undefined && !LOCALHOST_URL.test(target.url)) state = "remote";
-    links.push({ name: target.name, source: "mcp", state });
+    if (target.url !== undefined && !LOCALHOST_URL.test(target.url)) remote.push(target.name);
   }
-  for (const endpoint of context.endpoints) {
-    const listener = context.listeners.get(endpoint.port);
-    const row = listener === undefined ? undefined : byKey.get(listener);
-    const state: LinkState = row !== undefined && groups.has(row.key) ? "local" : "unresolved";
-    const existing = links.findIndex(
-      (link) => link.name === endpoint.name && link.source === "mcp",
-    );
-    const link = links[existing];
-    if (existing === -1 || link === undefined) {
-      links.push({ name: endpoint.name, source: "plugin", state });
-    } else if (state === "local") {
-      links[existing] = { name: link.name, source: link.source, state };
-    }
-  }
-  return { groups, links };
+
+  const runtime = server === undefined ? undefined : { key: server.key, plugins: context.plugins };
+  let result: Attribution = { groups, names, remote };
+  if (runtime !== undefined) result = { ...result, runtime };
+  if (desktop !== undefined) result = { ...result, desktop };
+  return result;
 }

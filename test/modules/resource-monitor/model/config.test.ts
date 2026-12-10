@@ -32,12 +32,13 @@ describe("parseConfig", () => {
         { name: "localdocs", port: 9077 },
         { name: "opencode-bastion", port: 9078 },
       ],
+      plugins: ["opencode-bastion", "opencode-other"],
     });
   });
 
   it("ignores malformed documents", () => {
-    expect(parseConfig(null)).toEqual({ mcp: [], endpoints: [] });
-    expect(parseConfig([{ type: "document" }])).toEqual({ mcp: [], endpoints: [] });
+    expect(parseConfig(null)).toEqual({ mcp: [], endpoints: [], plugins: [] });
+    expect(parseConfig([{ type: "document" }])).toEqual({ mcp: [], endpoints: [], plugins: [] });
   });
 
   it("keeps the later document's server of the same name", () => {
@@ -52,5 +53,15 @@ describe("parseConfig", () => {
       },
     ];
     expect(parseConfig(config).mcp).toEqual([{ name: "docs", url: "https://two.example.com" }]);
+  });
+
+  it("collects plugin names from both record and string entries, once each", () => {
+    const config = [
+      {
+        type: "document",
+        info: { plugins: ["b", { package: "a", options: {} }, "b"] },
+      },
+    ];
+    expect(parseConfig(config).plugins).toEqual(["a", "b"]);
   });
 });

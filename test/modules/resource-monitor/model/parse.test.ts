@@ -20,11 +20,34 @@ const sample = {
   system: { usedMemory: 2048, totalMemory: 4096 },
 } satisfies ResourceSample;
 
+const withRows = {
+  ...sample,
+  rows: [
+    {
+      key: "10:1",
+      group: "opencode",
+      label: "Server + JS plugins (shared runtime)",
+      detail: "opencode-bastion, superpowers",
+      depth: 0,
+      memory: 386,
+      cpuPct: 2.1,
+    },
+    { key: "remote:docs", group: "mcp", label: "docs (remote MCP): no local CPU/RAM", depth: 0 },
+  ],
+} satisfies ResourceSample;
+
 describe("parseSample", () => {
   it("round-trips a sample and keeps an absent cpuPct absent", () => {
     const parsed = parseSample(sample);
     expect(parsed).toEqual(sample);
     expect(parsed?.groups[1]?.cpuPct).toBeUndefined();
+  });
+
+  it("keeps per-process rows, and an absent memory stays absent", () => {
+    const parsed = parseSample(withRows);
+    expect(parsed).toEqual(withRows);
+    expect(parsed?.rows?.[1]?.memory).toBeUndefined();
+    expect(parsed?.rows?.[1]?.cpuPct).toBeUndefined();
   });
 
   const rejected: readonly (readonly [string, unknown])[] = [
@@ -36,6 +59,19 @@ describe("parseSample", () => {
     ["a string memory", { ...sample, groups: [{ id: "mcp", memory: "1", processes: 1 }] }],
     ["a negative memory", { ...sample, groups: [{ id: "mcp", memory: -1, processes: 1 }] }],
     ["a system without totals", { ...sample, system: { cpuPct: 1 } }],
+    ["a row without a label", { ...sample, rows: [{ key: "a", group: "mcp", depth: 0 }] }],
+    [
+      "a row with a negative depth",
+      { ...withRows, rows: [{ key: "a", group: "mcp", label: "x", depth: -1 }] },
+    ],
+    [
+      "a row with a fractional depth",
+      { ...withRows, rows: [{ key: "a", group: "mcp", label: "x", depth: 0.5 }] },
+    ],
+    [
+      "a row with an empty key",
+      { ...withRows, rows: [{ key: "", group: "mcp", label: "x", depth: 0 }] },
+    ],
   ];
 
   it.each(rejected)("rejects %s", (_name, value) => {
@@ -45,20 +81,22 @@ describe("parseSample", () => {
 });
 
 describe("parseSubscribeResult", () => {
-  it("keeps an absent sample absent and validates history and servers", () => {
-    const parsed = parseSubscribeResult({
-      history: [sample],
-      servers: [{ name: "hindsight", source: "plugin", state: "local" }],
-    });
+  it("keeps an absent sample absent and validates the history", () => {
+    const parsed = parseSubscribeResult({ history: [sample] });
     expect(parsed?.history).toEqual([sample]);
     expect(parsed?.sample).toBeUndefined();
-    expect(parsed?.servers[0]).toEqual({ name: "hindsight", source: "plugin", state: "local" });
+  });
+
+  it("parses the latest sample with its rows", () => {
+    const parsed = parseSubscribeResult({ history: [sample], sample: withRows });
+    expect(parsed?.sample?.rows).toHaveLength(2);
+    expect(parsed?.history[0]?.rows).toBeUndefined();
   });
 
   it.each([
-    ["a bad history entry", { history: [{ time: "x" }], servers: [] }],
-    ["an unknown state", { history: [], servers: [{ name: "a", source: "mcp", state: "gone" }] }],
-    ["missing servers", { history: [] }],
+    ["a bad history entry", { history: [{ time: "x" }] }],
+    ["a bad sample", { history: [], sample: { time: "x" } }],
+    ["missing history", { sample }],
   ] as const)("rejects %s", (_name, value) => {
     expect(parseSubscribeResult(value)).toBeUndefined();
   });
@@ -70,11 +108,20 @@ const attributionConfig = {
     { name: "docs", url: "https://mcp.example.com/sse" },
   ],
   endpoints: [{ name: "hindsight", port: 9078 }],
+  plugins: ["opencode-bastion", "superpowers"],
 };
 
 describe("parseAttributionConfig", () => {
-  it("keeps a local command and a remote url", () => {
+  it("keeps a local command, a remote url and the plugin names", () => {
     expect(parseAttributionConfig(attributionConfig)).toEqual(attributionConfig);
+  });
+
+  it("defaults the plugin list when an older client sends none", () => {
+    expect(parseAttributionConfig({ mcp: [], endpoints: [] })).toEqual({
+      mcp: [],
+      endpoints: [],
+      plugins: [],
+    });
   });
 
   it.each([
@@ -83,6 +130,7 @@ describe("parseAttributionConfig", () => {
     ["a target with neither command nor url", { mcp: [{ name: "x" }], endpoints: [] }],
     ["a port out of range", { mcp: [], endpoints: [{ name: "x", port: 70_000 }] }],
     ["missing endpoints", { mcp: [] }],
+    ["a plugin name that is not a string", { mcp: [], endpoints: [], plugins: [1] }],
     ["a string", "x"],
   ] as const)("rejects %s", (_name, value) => {
     expect(parseAttributionConfig(value)).toBeUndefined();
@@ -103,7 +151,7 @@ describe("parseResourceClient", () => {
 
 describe("parseResourceSubscribe", () => {
   it("defaults a missing or invalid config to empty", () => {
-    const empty = { mcp: [], endpoints: [] };
+    const empty = { mcp: [], endpoints: [], plugins: [] };
     expect(parseResourceSubscribe({ client: "gui" })).toEqual({ client: "gui", config: empty });
     expect(parseResourceSubscribe({ client: "gui", config: { mcp: "x" } })).toEqual({
       client: "gui",

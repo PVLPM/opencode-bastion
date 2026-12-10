@@ -3,17 +3,13 @@ import type { Endpoint, McpTarget } from "./attribution";
 import type { ParsedConfig } from "./config";
 import {
   GROUP_ORDER,
+  type ComponentRow,
   type GroupId,
   type GroupSample,
-  type LinkState,
   type ResourceSample,
-  type ServerLink,
   type SubscribeResult,
   type SystemSample,
 } from "./types";
-
-const LINK_STATES: readonly LinkState[] = ["local", "remote", "unresolved"];
-const LINK_SOURCES: readonly ServerLink["source"][] = ["mcp", "plugin"];
 
 function isRecord(
   value: StoredValue | undefined,
@@ -30,6 +26,11 @@ function finite(value: StoredValue | undefined): number | undefined {
 function textValue(value: StoredValue | undefined): string | undefined {
   const text = String(value);
   return text === value ? text : undefined;
+}
+
+function nameValue(value: StoredValue | undefined): string | undefined {
+  const text = textValue(value);
+  return text === undefined || text === "" ? undefined : text;
 }
 
 function nonNegative(value: StoredValue | undefined): number | undefined {
@@ -66,6 +67,26 @@ function parseSystem(value: StoredValue | undefined): SystemSample | undefined {
   return cpuPct === undefined ? { usedMemory, totalMemory } : { usedMemory, totalMemory, cpuPct };
 }
 
+function parseRow(value: StoredValue | undefined): ComponentRow | undefined {
+  if (!isRecord(value)) return undefined;
+  const key = nameValue(value.key);
+  const id = groupIdOf(value.group);
+  const label = nameValue(value.label);
+  const depth = finite(value.depth);
+  if (key === undefined || id === undefined || label === undefined) return undefined;
+  if (depth === undefined || !Number.isInteger(depth) || depth < 0) return undefined;
+  const detail = value.detail === undefined ? undefined : nameValue(value.detail);
+  if (value.detail !== undefined && detail === undefined) return undefined;
+  const memory = value.memory === undefined ? undefined : nonNegative(value.memory);
+  if (value.memory !== undefined && memory === undefined) return undefined;
+  const cpuPct = optionalPct(value);
+  let out: ComponentRow = { key, group: id, label, depth };
+  if (detail !== undefined) out = { ...out, detail };
+  if (memory !== undefined) out = { ...out, memory };
+  if (cpuPct !== undefined) out = { ...out, cpuPct };
+  return out;
+}
+
 export function parseSample(value: StoredValue | undefined): ResourceSample | undefined {
   if (!isRecord(value)) return undefined;
   const time = finite(value.time);
@@ -79,20 +100,9 @@ export function parseSample(value: StoredValue | undefined): ResourceSample | un
   }
   const system = parseSystem(value.system);
   if (system === undefined) return undefined;
-  return { time, groups: parsed, system };
-}
-
-function parseLink(value: StoredValue | undefined): ServerLink | undefined {
-  if (!isRecord(value)) return undefined;
-  const name = textValue(value.name);
-  const sourceText = textValue(value.source);
-  const stateText = textValue(value.state);
-  const source = LINK_SOURCES.find((entry) => entry === sourceText);
-  const state = LINK_STATES.find((entry) => entry === stateText);
-  if (name === undefined || name === "" || source === undefined || state === undefined) {
-    return undefined;
-  }
-  return { name, source, state };
+  if (value.rows === undefined) return { time, groups: parsed, system };
+  const rows = parseList(value.rows, parseRow);
+  return rows === undefined ? undefined : { time, groups: parsed, system, rows };
 }
 
 function parseList<T>(
@@ -112,14 +122,13 @@ function parseList<T>(
 export function parseSubscribeResult(value: StoredValue | undefined): SubscribeResult | undefined {
   if (!isRecord(value)) return undefined;
   const history = parseList(value.history, parseSample);
-  const servers = parseList(value.servers, parseLink);
-  if (history === undefined || servers === undefined) return undefined;
-  if (value.sample === undefined) return { history, servers };
+  if (history === undefined) return undefined;
+  if (value.sample === undefined) return { history };
   const sample = parseSample(value.sample);
-  return sample === undefined ? undefined : { history, servers, sample };
+  return sample === undefined ? undefined : { history, sample };
 }
 
-const EMPTY_CONFIG: ParsedConfig = { mcp: [], endpoints: [] };
+const EMPTY_CONFIG: ParsedConfig = { mcp: [], endpoints: [], plugins: [] };
 
 function parseCommand(value: StoredValue | undefined): readonly string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -158,8 +167,9 @@ export function parseAttributionConfig(value: StoredValue | undefined): ParsedCo
   if (!isRecord(value)) return undefined;
   const mcp = parseList(value.mcp, parseTarget);
   const endpoints = parseList(value.endpoints, parseEndpoint);
-  if (mcp === undefined || endpoints === undefined) return undefined;
-  return { mcp, endpoints };
+  const plugins = value.plugins === undefined ? [] : parseList(value.plugins, nameValue);
+  if (mcp === undefined || endpoints === undefined || plugins === undefined) return undefined;
+  return { mcp, endpoints, plugins };
 }
 
 export function parseResourceClient(value: StoredValue | undefined): string | undefined {

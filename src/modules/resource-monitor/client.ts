@@ -7,12 +7,11 @@ import { parseConfig, type ParsedConfig } from "./model/config";
 import { appendSample } from "./model/history";
 import { LEASE_MS } from "./model/lease";
 import { parseSample, parseSubscribeResult } from "./model/parse";
-import type { ResourceSample, ServerLink } from "./model/types";
+import type { ResourceSample } from "./model/types";
 
 export interface ResourceSource {
   readonly sample: Accessor<ResourceSample | undefined>;
   readonly history: Accessor<readonly ResourceSample[]>;
-  readonly links: Accessor<readonly ServerLink[]>;
   readonly connected: Accessor<boolean>;
 }
 
@@ -44,7 +43,7 @@ function originOf(target: McpTarget): McpTarget {
 }
 
 function publicConfig(config: ParsedConfig): ParsedConfig {
-  return { mcp: config.mcp.map(originOf), endpoints: config.endpoints };
+  return { mcp: config.mcp.map(originOf), endpoints: config.endpoints, plugins: config.plugins };
 }
 
 /**
@@ -56,7 +55,6 @@ function publicConfig(config: ParsedConfig): ParsedConfig {
 export function createResourceClient(options: ResourceClientOptions): ResourceClient {
   const [sample, setSample] = createSignal<ResourceSample | undefined>(undefined);
   const [history, setHistory] = createSignal<readonly ResourceSample[]>([]);
-  const [links, setLinks] = createSignal<readonly ServerLink[]>([]);
   const [connected, setConnected] = createSignal(false);
   const scheduleOnce = options.scheduleOnce ?? afterDelay;
 
@@ -85,7 +83,6 @@ export function createResourceClient(options: ResourceClientOptions): ResourceCl
           );
           if (!current || answer === undefined) return;
           setHistory(answer.history);
-          setLinks(answer.servers);
           if (answer.sample !== undefined) setSample(answer.sample);
           setConnected(true);
           // Arm now as well: a stream that never delivers a first sample must still recover.
@@ -132,5 +129,5 @@ export function createResourceClient(options: ResourceClientOptions): ResourceCl
     return dispose;
   });
 
-  return { sample, history, links, connected, dispose: stop };
+  return { sample, history, connected, dispose: stop };
 }

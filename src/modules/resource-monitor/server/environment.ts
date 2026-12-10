@@ -53,5 +53,6 @@ export async function readEnvironment(
     endpoints: config.endpoints,
     listeners: keys,
     listenerPids: [...new Set(pids)],
+    plugins: config.plugins,
   };
 }

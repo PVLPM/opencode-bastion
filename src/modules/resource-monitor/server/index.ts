@@ -44,6 +44,7 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
     mcp: [],
     endpoints: [],
     listeners: new Map(),
+    plugins: [],
   };
   const sampler = createSampler({
     collect: () => platform().snapshot(environment?.listenerPids ?? []),
@@ -57,10 +58,8 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
 
   const answer = (): SubscribeResult => {
     const history = sampler.current();
-    const last = history[history.length - 1];
-    return last === undefined
-      ? { history, servers: sampler.links() }
-      : { history, servers: sampler.links(), sample: last };
+    const sample = sampler.latest();
+    return sample === undefined ? { history } : { history, sample };
   };
 
   return {

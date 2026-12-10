@@ -61,25 +61,36 @@ export interface SystemSample {
   readonly cpuPct?: number;
 }
 
+/**
+ * One row of the breakdown for the latest sample: a measured process, or a
+ * configured instance with no local process. `memory` is absent when there is
+ * nothing to measure, so the UI shows a dash instead of a fabricated zero.
+ */
+export interface ComponentRow {
+  /** Stable identity from the collector; a configured-only row uses its name. */
+  readonly key: string;
+  readonly group: GroupId;
+  /** The configured name when one matched, else the executable name and pid. */
+  readonly label: string;
+  /** The loaded plugin names of the shared runtime, or the row's one-line note. */
+  readonly detail?: string;
+  /** 0 for a group root, 1 for a direct child, and so on. */
+  readonly depth: number;
+  readonly memory?: number;
+  readonly cpuPct?: number;
+}
+
 export interface ResourceSample {
   readonly time: number;
   /** Always all five groups, in GROUP_ORDER. */
   readonly groups: readonly GroupSample[];
   readonly system: SystemSample;
-}
-
-export type LinkState = "local" | "remote" | "unresolved";
-
-/** A configured endpoint the sample could or could not link to a process. */
-export interface ServerLink {
-  readonly name: string;
-  readonly source: "mcp" | "plugin";
-  readonly state: LinkState;
+  /** Present on the latest sample only; the 60 s history keeps group totals. */
+  readonly rows?: readonly ComponentRow[];
 }
 
 /** Wire shape of a subscribe answer. */
 export interface SubscribeResult {
   readonly sample?: ResourceSample;
   readonly history: readonly ResourceSample[];
-  readonly servers: readonly ServerLink[];
 }

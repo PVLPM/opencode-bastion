@@ -14,7 +14,8 @@ function harness() {
     collect: () => rawSnapshot([processRow({ pid: 1 })], {}, now),
     attribute: () => ({
       groups: new Map<string, GroupId>([["1:1700000000000", "opencode"]]),
-      links: [],
+      names: new Map(),
+      remote: [],
     }),
     cores: () => 8,
     now: () => now,
@@ -59,7 +60,7 @@ describe("sampler", () => {
     expect(h.sampler.current()).toHaveLength(1);
     h.sampler.unsubscribe("gui");
     expect(h.sampler.current()).toEqual([]);
-    expect(h.sampler.links()).toEqual([]);
+    expect(h.sampler.latest()).toBeUndefined();
   });
 
   it("drops a silent client after the lease and stops at zero", () => {
@@ -83,7 +84,7 @@ describe("sampler", () => {
         if (collected > 1) throw new Error("os down");
         return rawSnapshot([processRow({ pid: 1 })], {}, now);
       },
-      attribute: () => ({ groups: new Map(), links: [] }),
+      attribute: () => ({ groups: new Map(), names: new Map(), remote: [] }),
       cores: () => 8,
       emit,
       now: () => now,
@@ -117,7 +118,8 @@ describe("sampler", () => {
       },
       attribute: () => ({
         groups: new Map<string, GroupId>([["1:1700000000000", "opencode"]]),
-        links: [],
+        names: new Map(),
+        remote: [],
       }),
       cores: () => 8,
       emit,
@@ -163,6 +165,15 @@ describe("sampler", () => {
     expect(history).toHaveLength(60);
     expect(history[0]?.time).toBe(1_002_000);
     expect(history[59]?.time).toBe(1_061_000);
+  });
+
+  it("keeps per-process rows on the latest sample, never in the 60 s window", () => {
+    const h = harness();
+    h.sampler.subscribe("gui");
+    h.advance(SAMPLE_INTERVAL_MS);
+    h.tick();
+    expect(h.sampler.latest()?.rows).toHaveLength(1);
+    expect(h.sampler.current()[0]?.rows).toBeUndefined();
   });
 
   it("stops on dispose and ignores a subscribe that arrives later", () => {
