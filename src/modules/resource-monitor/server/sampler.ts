@@ -40,7 +40,6 @@ export function createSampler(options: SamplerOptions): Sampler {
   let history: readonly ResourceSample[] = [];
   let links: readonly ServerLink[] = [];
   let previous: RawSnapshot | undefined;
-  let previousAt = 0;
   let stopTimer: (() => void) | undefined;
   let enabled = true;
 
@@ -48,7 +47,6 @@ export function createSampler(options: SamplerOptions): Sampler {
     stopTimer?.();
     stopTimer = undefined;
     previous = undefined;
-    previousAt = 0;
     history = [];
     links = [];
   };
@@ -65,10 +63,9 @@ export function createSampler(options: SamplerOptions): Sampler {
       }
       const snapshot = options.collect();
       const attribution = options.attribute(snapshot);
-      const elapsed = previous === undefined ? SAMPLE_INTERVAL_MS : at - previousAt;
+      const elapsed = previous === undefined ? SAMPLE_INTERVAL_MS : snapshot.time - previous.time;
       const sample = deriveSample(previous, snapshot, elapsed, options.cores(), attribution.groups);
       previous = snapshot;
-      previousAt = at;
       history = appendSample(history, sample);
       links = attribution.links;
       options.emit(sample);
@@ -85,7 +82,6 @@ export function createSampler(options: SamplerOptions): Sampler {
       clients.set(client, options.now());
       if (!enabled || stopTimer !== undefined) return;
       previous = baseline ?? options.collect();
-      previousAt = options.now();
       stopTimer = options.schedule(tick, SAMPLE_INTERVAL_MS);
     },
     ack(client) {

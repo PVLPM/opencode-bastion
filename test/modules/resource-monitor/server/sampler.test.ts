@@ -108,6 +108,40 @@ describe("sampler", () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it("measures the first tick over the snapshot interval, not the arm time", () => {
+    let now = 1_000_000;
+    let run: (() => void) | undefined;
+    let cpu = 0;
+    const emit = vi.fn<(sample: ResourceSample) => void>();
+    const sampler = createSampler({
+      collect: () => {
+        cpu += 2;
+        return rawSnapshot([processRow({ pid: 1, cpuTime: cpu })], {}, now);
+      },
+      attribute: () => ({
+        groups: new Map<string, GroupId>([["1:1700000000000", "opencode"]]),
+        links: [],
+      }),
+      cores: () => 8,
+      emit,
+      now: () => now,
+      schedule: (tick) => {
+        run = tick;
+        return () => {
+          run = undefined;
+        };
+      },
+      log: vi.fn(),
+    });
+    const baseline = rawSnapshot([processRow({ pid: 1, cpuTime: 0 })], {}, 1_000_000);
+    now = 1_000_500;
+    sampler.subscribe("gui", baseline);
+    now = 1_001_500;
+    run?.();
+    const opencode = emit.mock.calls[0]?.[0].groups.find((group) => group.id === "opencode");
+    expect(opencode?.cpuPct).toBeCloseTo((2 / 1.5 / 8) * 100, 4);
+  });
+
   it("keeps a client that acks each sample", () => {
     const h = harness();
     h.sampler.subscribe("gui");
