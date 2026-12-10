@@ -1,5 +1,6 @@
 import { cpus } from "node:os";
 
+import { createLinuxCollector } from "./linux";
 import type { Collector } from "./types";
 import { createWindowsCollector } from "./windows";
 
@@ -10,6 +11,6 @@ export function createCollector(): Collector {
     case "win32":
       return createWindowsCollector(cores);
     default:
-      throw new Error(`No process collector for ${process.platform}`);
+      return createLinuxCollector(cores);
   }
 }
