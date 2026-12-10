@@ -405,8 +405,14 @@ keeps the module quiet — no icon, no resting surface, no motion.
   padding, 8px radius, `--v2-background-bg-layer-01` with a base border. It
   appears with the data; it does not animate in, because the values changed, not
   the surface.
-- The chart is the 60 s CPU window as one accent stroke 1.5px wide. A run of
-  unknown samples leaves a gap; it is never filled down to a baseline.
+- The chart is the 60 s CPU window as one accent stroke 1.5px wide, scaled to
+  that window's own peak so a steady low load still reads as a shape. The
+  popover labels the scale above the chart as `peak 6.3%`, in the same
+  formatting as every other CPU value; a window with no value above zero draws
+  the flat baseline and says `peak 0%`. The numbers around the chart stay
+  machine-normalized (100% = every core); only this y-axis is local. The TUI
+  sparkline follows the same rule. A run of unknown samples leaves a gap; the
+  line is never drawn through it.
 - All five groups are always listed, in the fixed order, with CPU and private
   memory right-aligned. Shared services are included in the total and carry a
   `shared` tag titled `Also used by other apps`. CPU is normalized to the whole

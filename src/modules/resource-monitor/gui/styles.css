@@ -70,6 +70,14 @@
   line-height: 16px;
 }
 
+.bn-rm__peak {
+  margin: 0 0 3px;
+  color: var(--v2-text-text-faint, #808080);
+  font-size: 10.5px;
+  line-height: 14px;
+  letter-spacing: 0;
+}
+
 .bn-rm__chart {
   display: block;
   width: 100%;

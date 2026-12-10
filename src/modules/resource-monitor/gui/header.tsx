@@ -6,6 +6,7 @@ import {
   formatMemory,
   formatSystem,
   linkLine,
+  peakLabel,
   totalCpu,
   totalMemory,
   windowSeries,
@@ -42,6 +43,7 @@ export function ResourceHeader(props: ResourceHeaderProps) {
     const sample = props.source.sample();
     return sample === undefined || !fresh() ? "—" : formatMemory(totalMemory(sample));
   };
+  const series = (): readonly (number | undefined)[] => windowSeries(props.source.history());
   const label = (): string => {
     const head = `Resource Monitor: CPU ${cpu()}`;
     return props.compact ? head : `${head}, RAM ${memory()}`;
@@ -74,7 +76,8 @@ export function ResourceHeader(props: ResourceHeaderProps) {
 
           <Show when={open()}>
             <div class="bn-rm__popover" role="dialog" aria-label="Resource Monitor">
-              <Chart values={windowSeries(props.source.history())} />
+              <p class="bn-rm__peak">{peakLabel(series())}</p>
+              <Chart values={series()} />
               <ul class="bn-rm__groups">
                 <For each={sample().groups}>
                   {(group) => (

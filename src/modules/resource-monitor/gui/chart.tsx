@@ -1,6 +1,6 @@
 import { For } from "solid-js";
 
-import { chartSegments } from "../model/format";
+import { chartSegments, peakLabel } from "../model/format";
 
 const WIDTH = 220;
 const HEIGHT = 48;
@@ -14,7 +14,7 @@ export function Chart(props: { values: readonly (number | undefined)[] }) {
       width={WIDTH}
       height={HEIGHT}
       role="img"
-      aria-label="CPU over the last 60 seconds"
+      aria-label={`CPU over the last 60 seconds, ${peakLabel(props.values)}`}
     >
       <For each={chartSegments(props.values, WIDTH, HEIGHT)}>
         {(segment) => (

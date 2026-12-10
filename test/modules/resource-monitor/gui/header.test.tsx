@@ -77,9 +77,28 @@ describe("ResourceHeader", () => {
     await Promise.resolve();
     expect(button?.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector(".bn-rm__popover")).not.toBeNull();
+    expect(host.querySelector(".bn-rm__peak")?.textContent).toBe("peak 6.3%");
+    expect(host.querySelector(".bn-rm__chart")?.getAttribute("aria-label")).toBe(
+      "CPU over the last 60 seconds, peak 6.3%",
+    );
     button?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await Promise.resolve();
     expect(button?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("draws the flat baseline and labels a zero peak", async () => {
+    const noCpu: ResourceSample = {
+      time: 0,
+      groups: [{ id: "opencode", memory: 1024, processes: 1 }],
+      system: { usedMemory: 1, totalMemory: 2 },
+    };
+    const host = mount({ value: noCpu }, false);
+    open(host);
+    await Promise.resolve();
+    expect(host.querySelector(".bn-rm__peak")?.textContent).toBe("peak 0%");
+    const paths = [...host.querySelectorAll(".bn-rm__chart path")];
+    expect(paths).toHaveLength(1);
+    expect(paths[0]?.getAttribute("d")).toBe("M 0 48 L 220 48");
   });
 
   it("marks the shared group and says a remote endpoint has no local CPU or RAM", async () => {

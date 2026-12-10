@@ -7,6 +7,8 @@ import {
   formatMemory,
   formatSystem,
   linkLine,
+  peakLabel,
+  seriesPeak,
   sparkline,
   windowSeries,
 } from "../../../../src/modules/resource-monitor/model/format";
@@ -61,9 +63,14 @@ describe("formatSystem", () => {
 });
 
 describe("sparkline", () => {
-  it("maps values to eight levels and leaves unknown gaps blank", () => {
+  it("maps values onto eight levels of the window's own peak and leaves gaps", () => {
     expect(sparkline([0, 100, undefined, 50])).toBe("▁█ ▅");
+    expect(sparkline([1, 3, 2])).toBe("▃█▆");
     expect(sparkline([])).toBe("");
+  });
+
+  it("draws a flat baseline when the peak is zero", () => {
+    expect(sparkline([0, 0])).toBe("▁▁");
   });
 });
 
@@ -110,15 +117,32 @@ describe("windowSeries", () => {
   });
 });
 
+describe("seriesPeak", () => {
+  it("takes the highest known value and ignores unknown samples", () => {
+    expect(seriesPeak([undefined, 3, 1])).toBe(3);
+    expect(seriesPeak([])).toBe(0);
+  });
+});
+
+describe("peakLabel", () => {
+  it("labels the peak in the same formatting as every other CPU value", () => {
+    expect(peakLabel([2, 6.25, undefined])).toBe("peak 6.3%");
+    expect(peakLabel([])).toBe("peak 0%");
+  });
+});
+
 describe("chartSegments", () => {
-  it("maps 0..100 onto the full height and splits at unknown values", () => {
+  it("scales the window's own peak to the full height and splits at unknown values", () => {
     expect(chartSegments([0, 100, undefined, 50, 90], 100, 40)).toEqual([
       "M 0 40 L 25 0",
       "M 75 20 L 100 4",
     ]);
+    expect(chartSegments([2, 6, 3], 100, 40)).toEqual(["M 0 27 L 50 0 L 100 20"]);
   });
 
-  it("returns nothing for an empty window", () => {
-    expect(chartSegments([], 100, 40)).toEqual([]);
+  it("draws the flat baseline when the peak is zero or the window is empty", () => {
+    expect(chartSegments([], 100, 40)).toEqual(["M 0 40 L 100 40"]);
+    expect(chartSegments([0, 0], 100, 40)).toEqual(["M 0 40 L 100 40"]);
+    expect(chartSegments([undefined, undefined], 100, 40)).toEqual(["M 0 40 L 100 40"]);
   });
 });

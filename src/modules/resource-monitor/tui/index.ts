@@ -5,7 +5,7 @@ import { BastionRpc } from "../../../rpc";
 import type { Module } from "../../../shared/module";
 import type { StoredValue } from "../../../shared/settings";
 import { createResourceClient } from "../client";
-import { formatDetails, sparkline, windowSeries } from "../model/format";
+import { formatDetails, peakLabel, sparkline, windowSeries } from "../model/format";
 import { resourceFooter } from "./status";
 
 const log = (message: string, cause: unknown): void => {
@@ -48,8 +48,10 @@ export const resourceMonitorTui: Module<ResourceMonitorTuiContext> = {
               run: () => {
                 const sample = client.sample();
                 if (sample === undefined) return;
+                const series = windowSeries(client.history());
                 const message = [
-                  sparkline(windowSeries(client.history())),
+                  peakLabel(series),
+                  sparkline(series),
                   "",
                   formatDetails(sample, client.links()),
                 ].join("\n");

@@ -61,12 +61,31 @@ export function windowSeries(history: readonly ResourceSample[]): readonly (numb
   return series;
 }
 
+/**
+ * The chart and the sparkline scale to their window's own peak so a small,
+ * steady load still has a readable shape; the numbers stay machine-normalized
+ * (D17) and the peak is labelled, so the axis is never implied.
+ */
+export function seriesPeak(values: readonly (number | undefined)[]): number {
+  let peak = 0;
+  for (const value of values) if (value !== undefined && value > peak) peak = value;
+  return peak;
+}
+
+/** The scale caption both UIs show; a zero peak says so instead of inventing a range. */
+export function peakLabel(values: readonly (number | undefined)[]): string {
+  return `peak ${formatCpu(seriesPeak(values))}`;
+}
+
 /** One SVG path per run of known values; an unknown sample breaks the line. */
 export function chartSegments(
   values: readonly (number | undefined)[],
   width: number,
   height: number,
 ): readonly string[] {
+  const peak = seriesPeak(values);
+  // A window with no known value above zero draws its floor, labelled "peak 0%".
+  if (peak === 0) return [`M 0 ${height} L ${width} ${height}`];
   const segments: string[] = [];
   let current: string[] = [];
   const step = values.length <= 1 ? 0 : width / (values.length - 1);
@@ -77,7 +96,7 @@ export function chartSegments(
       return;
     }
     const x = Math.round(index * step);
-    const y = Math.round(height - (Math.min(100, Math.max(0, value)) / 100) * height);
+    const y = Math.round(height - (Math.min(peak, Math.max(0, value)) / peak) * height);
     current.push(current.length === 0 ? `M ${x} ${y}` : `L ${x} ${y}`);
   });
   if (current.length > 0) segments.push(current.join(" "));
@@ -85,16 +104,23 @@ export function chartSegments(
 }
 
 export function sparkline(values: readonly (number | undefined)[]): string {
+  const peak = seriesPeak(values);
   let text = "";
   for (const value of values) {
     if (value === undefined) {
       text += " ";
       continue;
     }
-    const level = Math.min(
-      SPARK.length - 1,
-      Math.max(0, Math.round((value / 100) * (SPARK.length - 1))),
-    );
+    const level =
+      peak === 0
+        ? 0
+        : Math.min(
+            SPARK.length - 1,
+            Math.max(
+              0,
+              Math.round((Math.min(peak, Math.max(0, value)) / peak) * (SPARK.length - 1)),
+            ),
+          );
     text += SPARK.charAt(level);
   }
   return text;
