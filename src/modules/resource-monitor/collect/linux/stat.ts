@@ -30,15 +30,19 @@ export interface SystemStat {
   readonly bootTimeMs: number;
 }
 
+/** user nice system idle iowait irq softirq steal; guest and guest_nice are already in user/nice. */
+const CPU_FIELDS = 8;
+
 export function parseSystemStat(text: string): SystemStat | undefined {
   const lines = text.split("\n");
   const cpu = lines.find((line) => line.startsWith("cpu "));
   const btime = lines.find((line) => line.startsWith("btime "));
   if (cpu === undefined || btime === undefined) return undefined;
   const ticks = cpu.trim().split(/\s+/u).slice(1).map(Number);
-  if (ticks.length < 5 || ticks.some((tick) => !Number.isFinite(tick))) return undefined;
-  const idle = (ticks[3] ?? 0) + (ticks[4] ?? 0); // idle + iowait
-  const total = ticks.reduce((sum, tick) => sum + tick, 0);
+  if (ticks.length < CPU_FIELDS || ticks.some((tick) => !Number.isFinite(tick))) return undefined;
+  const counted = ticks.slice(0, CPU_FIELDS);
+  const idle = (counted[3] ?? 0) + (counted[4] ?? 0); // idle + iowait
+  const total = counted.reduce((sum, tick) => sum + tick, 0);
   return {
     busySeconds: (total - idle) / USER_HZ,
     totalSeconds: total / USER_HZ,

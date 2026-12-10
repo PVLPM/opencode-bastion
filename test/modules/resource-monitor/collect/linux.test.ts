@@ -34,6 +34,15 @@ describe("parseSystemStat", () => {
       bootTimeMs: 1_700_000_000_000,
     });
   });
+
+  it("excludes guest time that is already counted in user and nice", () => {
+    const text = "cpu  100 0 50 800 50 0 0 0 40 30\nbtime 1700000000\n";
+    expect(parseSystemStat(text)).toEqual({
+      busySeconds: 1.5,
+      totalSeconds: 10,
+      bootTimeMs: 1_700_000_000_000,
+    });
+  });
 });
 
 describe("parseMeminfo", () => {
