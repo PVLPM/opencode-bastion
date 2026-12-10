@@ -45,13 +45,19 @@ export interface FleetData {
   };
 }
 
+export interface SessionDiffRange {
+  readonly sessionID: string;
+  readonly from?: string;
+  readonly to?: string;
+}
+
 interface FleetServer {
   readonly id: string;
   readonly connected: boolean;
   readonly data: FleetData;
   readonly client: {
     readonly session: {
-      diff(input: { sessionID: string }): Promise<FileDiffInfo[]>;
+      diff(input: SessionDiffRange): Promise<FileDiffInfo[]>;
     };
   };
 }
@@ -169,25 +175,35 @@ function agentNameFor(data: FleetData, info: SessionInfo): string {
   return capitalize(agent?.name ?? info.agent ?? "unknown");
 }
 
-interface LineRefresh {
+interface LineRange {
+  readonly from: string;
+  readonly to: string;
   readonly at: number;
-  /** False when the completed message explicitly reports no changed files. */
-  readonly request: boolean;
 }
 
-function latestLineRefresh(messages: readonly SessionMessageInfo[]): LineRefresh | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.type !== "assistant") continue;
+/**
+ * The first and newest user messages of the session's completed turns. The host
+ * diffs a range only between user messages, so a prompt whose turn has not
+ * completed is not the range's end yet.
+ */
+function latestLineRange(messages: readonly SessionMessageInfo[]): LineRange | undefined {
+  let from: string | undefined;
+  let to: string | undefined;
+  let at: number | undefined;
+  let prompt: string | undefined;
+  for (const message of messages) {
+    if (message.type === "user") {
+      from ??= message.id;
+      prompt = message.id;
+    }
+    if (message.type !== "assistant") continue;
     const completed = message.time.completed;
-    if (completed === undefined) continue;
-    if (!Number.isFinite(completed)) return undefined;
-    return {
-      at: completed,
-      request: message.snapshot?.files?.length !== 0,
-    };
+    if (completed === undefined || !Number.isFinite(completed)) continue;
+    at = completed;
+    if (prompt !== undefined) to = prompt;
   }
-  return undefined;
+  if (from === undefined || to === undefined || at === undefined) return undefined;
+  return { from, to, at };
 }
 
 function sumLines(files: readonly FileDiffInfo[]): LineStats {
@@ -238,7 +254,7 @@ export function createFleetSource(host: FleetHost): FleetSource {
   const requestTokens = new Map<string, object>();
   const messageSynced = new Set<string>();
   const historyFailures = new Set<string>();
-  const lineKeys = new Map<string, number>();
+  const lineKeys = new Map<string, string>();
   const lineRequests = new Map<string, number>();
   let lineRequestSequence = 0;
   let syncScope: string | undefined;
@@ -638,35 +654,38 @@ export function createFleetSource(host: FleetHost): FleetSource {
     const scope = scopeKey(current);
     for (const info of [current.root, ...current.children]) {
       const key = `${scope}\n${info.id}`;
-      const refresh = latestLineRefresh(current.data.session.message.list(info.id));
-      if (refresh === undefined) {
+      const messages = current.data.session.message.list(info.id);
+      const range = latestLineRange(messages);
+      if (range === undefined) {
         const hadKey = lineKeys.delete(key);
         lineRequests.delete(key);
         if (hadKey) setLine(key, undefined);
         continue;
       }
-      // An explicit empty file list describes this turn, not the session's
-      // cumulative diff. Once stats are known, keep them. Before they are known,
-      // the cumulative diff is the only source for earlier changes, so ask once.
-      if (!refresh.request && lines().get(key) !== undefined) continue;
-      if (lineKeys.get(key) === refresh.at) continue;
-      lineKeys.set(key, refresh.at);
+      // The first loaded user message is only the session's first once the older
+      // pages have loaded; ask for nothing until they have.
+      if (current.data.session.message.more(info.id)) continue;
+      const rangeKey = `${range.at}\n${range.from}\n${range.to}`;
+      if (lineKeys.get(key) === rangeKey) continue;
+      lineKeys.set(key, rangeKey);
       lineRequestSequence += 1;
       const request = lineRequestSequence;
       lineRequests.set(key, request);
       const startedAt = activation;
-      void current.session.server.client.session.diff({ sessionID: info.id }).then(
-        (files) => {
-          if (activation !== startedAt || lineRequests.get(key) !== request) return;
-          lineRequests.delete(key);
-          setLine(key, sumLines(files));
-        },
-        () => {
-          if (activation !== startedAt || lineRequests.get(key) !== request) return;
-          lineRequests.delete(key);
-          setLine(key, undefined);
-        },
-      );
+      void current.session.server.client.session
+        .diff({ sessionID: info.id, from: range.from, to: range.to })
+        .then(
+          (files) => {
+            if (activation !== startedAt || lineRequests.get(key) !== request) return;
+            lineRequests.delete(key);
+            setLine(key, sumLines(files));
+          },
+          () => {
+            if (activation !== startedAt || lineRequests.get(key) !== request) return;
+            lineRequests.delete(key);
+            setLine(key, undefined);
+          },
+        );
     }
   });
 
