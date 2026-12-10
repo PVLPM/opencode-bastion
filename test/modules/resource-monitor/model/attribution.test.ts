@@ -293,6 +293,102 @@ describe("attribute", () => {
     expect(result.names.get(`${290}:1700000000000`)).toBe(expected);
   });
 
+  it.each([
+    {
+      name: "the uvx blender launcher is not browse's mcp tail",
+      commandRow: "C:/Users/User/.local/bin/uvx.EXE mcp-for-blender",
+      targets: [
+        { name: "blender", command: ["C:/Users/User/.local/bin/uvx.EXE", "mcp-for-blender"] },
+        { name: "browse", command: ["C:/Users/User/.local/bin/browse.exe", "mcp"] },
+      ],
+      expected: "blender",
+    },
+    {
+      name: "the codegraph cmd wrapper keeps its own name",
+      commandRow:
+        'C:/WINDOWS/system32/cmd.exe /d /e:on /v:off /s /c ""C:/Users/User/AppData/Roaming/npm/codegraph.CMD" "serve" "--mcp""',
+      targets: [
+        { name: "codegraph", command: ["codegraph", "serve", "--mcp"] },
+        { name: "browse", command: ["C:/Users/User/.local/bin/browse.exe", "mcp"] },
+      ],
+      expected: "codegraph",
+    },
+    {
+      name: "the shadcn cmd wrapper keeps its own name",
+      commandRow:
+        'C:/WINDOWS/system32/cmd.exe /d /e:on /v:off /s /c ""C:/Program Files/nodejs/npx.CMD" "shadcn@latest" "mcp""',
+      targets: [
+        { name: "shadcn", command: ["npx", "shadcn@latest", "mcp"] },
+        { name: "browse", command: ["C:/Users/User/.local/bin/browse.exe", "mcp"] },
+      ],
+      expected: "shadcn",
+    },
+    {
+      name: "the playwright npx launcher keeps its own name across a quoted path",
+      commandRow:
+        '"C:/Program Files/nodejs/node.exe" "C:/Program Files/nodejs/node_modules/npm/bin/npx-cli.js" "-y" "@playwright/mcp@latest" "--config" "C:/Users/User/dyad-apps/HGS Hesapla/playwright-mcp.config.json"',
+      targets: [
+        {
+          name: "playwright",
+          command: [
+            "npx",
+            "-y",
+            "@playwright/mcp@latest",
+            "--config",
+            "C:/Users/User/dyad-apps/HGS Hesapla/playwright-mcp.config.json",
+          ],
+        },
+        { name: "browse", command: ["C:/Users/User/.local/bin/browse.exe", "mcp"] },
+      ],
+      expected: "playwright",
+    },
+    {
+      name: "the one real browse launcher is browse",
+      commandRow: "C:/Users/User/.local/bin/browse.exe mcp",
+      targets: [
+        { name: "codegraph", command: ["codegraph", "serve", "--mcp"] },
+        { name: "shadcn", command: ["npx", "shadcn@latest", "mcp"] },
+        { name: "browse", command: ["C:/Users/User/.local/bin/browse.exe", "mcp"] },
+      ],
+      expected: "browse",
+    },
+  ])("matches this machine's local MCP roots: $name", ({ commandRow, targets, expected }) => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({ pid: 294, ppid: SERVER, command: commandRow }),
+    ]);
+    const result = attribute(snapshot, context({ mcp: targets }));
+    expect(result.groups.get(`${294}:1700000000000`)).toBe("mcp");
+    expect(result.names.get(`${294}:1700000000000`)).toBe(expected);
+  });
+
+  it.each([
+    {
+      name: "an upper-case claude.EXE with an mcp config path",
+      image: "claude.EXE",
+      commandRow:
+        'C:/Users/User/AppData/Local/Programs/claude/claude.EXE --output-format stream-json --input-format stream-json --mcp-config "C:/Users/User/.claude/mcp.json"',
+    },
+    {
+      name: "a bare claude image name",
+      image: "claude",
+      commandRow: "claude --output-format stream-json --permission-mode acceptEdits",
+    },
+  ])("classifies a Claude Code harness by its image name: $name", ({ image, commandRow }) => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({ pid: 295, ppid: SERVER, name: image, command: commandRow }),
+    ]);
+    const result = attribute(
+      snapshot,
+      context({
+        mcp: [{ name: "browse", command: ["C:/Users/User/.local/bin/browse.exe", "mcp"] }],
+      }),
+    );
+    expect(result.groups.get(`${295}:1700000000000`)).toBe("harness");
+    expect(result.names.get(`${295}:1700000000000`)).toBe("claude");
+  });
+
   it("does not match a one-token tail inside a longer token", () => {
     const snapshot = rawSnapshot([
       server,

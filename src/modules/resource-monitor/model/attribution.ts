@@ -121,6 +121,18 @@ function containsRun(tokens: readonly string[], tail: readonly string[]): boolea
 }
 
 /**
+ * `cmd /c ""launcher" "arg""` wraps one more quote pair around the real argv,
+ * so a plain quote pass would merge the launcher into its first argument.
+ */
+function cmdPayload(command: string): string {
+  const payload = /(?:^|\s)\/c\s+([\s\S]+)$/iu.exec(command)?.[1]?.trim();
+  if (payload === undefined || !payload.startsWith('""') || !payload.endsWith('""')) {
+    return command;
+  }
+  return payload.slice(1, -1);
+}
+
+/**
  * The launcher a stdio server spawns is identified by the configured argv tail,
  * which survives npx, uvx and bunx wrappers. The tail must be a contiguous run
  * of whole tokens, so `browse`'s `mcp` never claims `mcp-for-blender`; a command
@@ -128,7 +140,7 @@ function containsRun(tokens: readonly string[], tail: readonly string[]): boolea
  */
 function matchesTarget(row: ProcessRow, command: readonly string[]): boolean {
   if (row.command === undefined) return false;
-  const tokens = commandTokens(row.command);
+  const tokens = commandTokens(cmdPayload(row.command));
   const tail = command.slice(1);
   if (tail.length > 0) return containsRun(tokens, tail);
   const first = command[0];
