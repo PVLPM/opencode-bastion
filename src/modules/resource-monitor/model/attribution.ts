@@ -5,6 +5,9 @@ import type { GroupId, LinkState, ProcessRow, RawSnapshot, ServerLink } from "./
 /** In-tree executables that are an agent harness; never matched outside the tree. */
 export const HARNESS_NAMES: readonly string[] = ["claude", "codex", "gemini", "qwen", "vibe"];
 
+/** Runtimes whose first argument is the script that identifies the harness. */
+const INTERPRETER_NAMES: readonly string[] = ["node", "bun", "deno"];
+
 export interface McpTarget {
   readonly name: string;
   /** argv of a local stdio server. */
@@ -36,26 +39,36 @@ export interface Attribution {
 
 const LOCALHOST_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/iu;
 
-/** The executable's base name, from an image path or a space-joined argv. */
-function baseName(command: string): string {
-  const executable = command.split(/\s+/u)[0] ?? command;
-  const parts = executable.split(/[\\/]/u);
-  const name = parts[parts.length - 1] ?? executable;
-  return name.toLowerCase().replace(/\.exe$/u, "");
+/** One path segment's base name; a single path, never split at whitespace. */
+function baseName(path: string): string {
+  const parts = path.split(/[\\/]/u);
+  const name = parts[parts.length - 1] ?? path;
+  return name
+    .toLowerCase()
+    .replace(/\.[cm]?js$/u, "")
+    .replace(/\.exe$/u, "");
+}
+
+/** The image name the collector reports, which survives a path with spaces. */
+function executableName(row: ProcessRow): string {
+  return baseName(row.name);
 }
 
 function matchesTarget(row: ProcessRow, command: readonly string[]): boolean {
   const first = command[0];
   if (first === undefined || row.command === undefined) return false;
-  if (baseName(row.command) !== baseName(first)) return false;
+  if (executableName(row) !== baseName(first)) return false;
   const second = command[1];
   return second === undefined || row.command.toLowerCase().includes(second.toLowerCase());
 }
 
 function isHarness(row: ProcessRow): boolean {
-  return HARNESS_NAMES.includes(
-    row.command === undefined ? baseName(row.name) : baseName(row.command),
-  );
+  const name = executableName(row);
+  if (HARNESS_NAMES.includes(name)) return true;
+  if (!INTERPRETER_NAMES.includes(name) || row.command === undefined) return false;
+  // shortcut: a script path with a space is ambiguous in the joined argv, so it stays unattributed.
+  const script = row.command.split(/\s+/u).slice(1);
+  return script.some((token) => HARNESS_NAMES.includes(baseName(token)));
 }
 
 function underRoot(row: ProcessRow, context: AttributionContext): boolean {
@@ -132,7 +145,15 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
     const pid = context.listeners.get(endpoint.port);
     const row = pid === undefined ? undefined : byPid.get(pid);
     const state: LinkState = row !== undefined && groups.has(row.key) ? "local" : "unresolved";
-    links.push({ name: endpoint.name, source: "plugin", state });
+    const existing = links.findIndex(
+      (link) => link.name === endpoint.name && link.source === "mcp",
+    );
+    const link = links[existing];
+    if (existing === -1 || link === undefined) {
+      links.push({ name: endpoint.name, source: "plugin", state });
+    } else if (state === "local") {
+      links[existing] = { name: link.name, source: link.source, state };
+    }
   }
   return { groups, links };
 }

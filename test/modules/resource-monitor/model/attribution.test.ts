@@ -195,6 +195,91 @@ describe("attribute", () => {
     });
   });
 
+  it("reads the executable from the image name, never a path split at whitespace", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({
+        pid: 230,
+        ppid: SERVER,
+        name: "claude.exe",
+        command: "C:\\Program Files\\Claude\\claude.exe",
+      }),
+      processRow({
+        pid: 231,
+        ppid: SERVER,
+        name: "uvx.exe",
+        command: "C:\\Program Files\\uvx\\uvx.exe hindsight serve",
+      }),
+    ]);
+    const result = attribute(
+      snapshot,
+      context({
+        mcp: [{ name: "hindsight", command: ["C:\\Program Files\\uvx\\uvx.exe", "hindsight"] }],
+      }),
+    );
+    expect(result.groups.get(`${230}:1700000000000`)).toBe("harness");
+    expect(result.groups.get(`${231}:1700000000000`)).toBe("mcp");
+  });
+
+  it("classifies an in-tree JS harness by the script its interpreter runs", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({
+        pid: 240,
+        ppid: SERVER,
+        name: "node",
+        command: "/usr/local/bin/node /opt/harness/claude --serve",
+      }),
+      processRow({
+        pid: 241,
+        ppid: SERVER,
+        name: "bun",
+        command: "/usr/local/bin/bun /opt/harness/codex.js",
+      }),
+      processRow({
+        pid: 242,
+        ppid: 1,
+        name: "node",
+        command: "/usr/local/bin/node /opt/harness/claude",
+      }),
+    ]);
+    const result = attribute(snapshot, context({ caseInsensitive: false }));
+    expect(result.groups.get(`${240}:1700000000000`)).toBe("harness");
+    expect(result.groups.get(`${241}:1700000000000`)).toBe("harness");
+    expect(result.groups.has(`${242}:1700000000000`)).toBe(false);
+  });
+
+  it("merges a localhost MCP server and its endpoint into one link", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({ pid: 400, ppid: 1, name: "hindsight.exe" }),
+    ]);
+    const result = attribute(
+      snapshot,
+      context({
+        mcp: [{ name: "localdocs", url: "http://127.0.0.1:9077/sse" }],
+        endpoints: [{ name: "localdocs", port: 9077 }],
+        listeners: new Map([[9077, 400]]),
+      }),
+    );
+    expect(result.links.filter((link) => link.name === "localdocs")).toEqual([
+      { name: "localdocs", source: "mcp", state: "local" },
+    ]);
+  });
+
+  it("keeps one unresolved link for a localhost MCP server with no listener", () => {
+    const result = attribute(
+      rawSnapshot([server]),
+      context({
+        mcp: [{ name: "localdocs", url: "http://127.0.0.1:9077/sse" }],
+        endpoints: [{ name: "localdocs", port: 9077 }],
+      }),
+    );
+    expect(result.links.filter((link) => link.name === "localdocs")).toEqual([
+      { name: "localdocs", source: "mcp", state: "unresolved" },
+    ]);
+  });
+
   it("gives every measured pid exactly one group", () => {
     const snapshot = rawSnapshot([
       server,
