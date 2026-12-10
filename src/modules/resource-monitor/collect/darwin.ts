@@ -1,7 +1,7 @@
 import { dlopen, FFIType } from "bun:ffi";
 
 import type { ProcessRow, RawSnapshot, SystemRow } from "../model/types";
-import { decodeRusage, decodeTaskInfo } from "./darwin/task";
+import { decodeProcArgs2, decodeRusage, decodeTaskInfo } from "./darwin/task";
 import { clientPidOf, enrichTracked } from "./tracked";
 import type { Collector } from "./types";
 
@@ -21,6 +21,8 @@ const VM_FREE = 0;
 const VM_INACTIVE = 8;
 const VM_SPECULATIVE = 92;
 const UINT32_RANGE = 2 ** 32;
+const KERN_PROCARGS2 = 49;
+const CTL_KERN = 1;
 
 function wrapDelta(current: number, previous: number): number {
   const delta = current - previous;
@@ -48,6 +50,10 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
       args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64],
       returns: FFIType.i32,
     },
+    sysctl: {
+      args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64],
+      returns: FFIType.i32,
+    },
   });
   const procListpids = lib.symbols.proc_listpids;
   const procPidinfo = lib.symbols.proc_pidinfo;
@@ -55,6 +61,7 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
   const procPidpath = lib.symbols.proc_pidpath;
   const hostStatistics64 = lib.symbols.host_statistics64;
   const sysctlbyname = lib.symbols.sysctlbyname;
+  const sysctlProcargs = lib.symbols.sysctl;
   const host = lib.symbols.mach_host_self();
 
   function sysctl(name: string, size: number): Buffer {
@@ -68,6 +75,8 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
 
   const pageSize = sysctl("hw.pagesize", 4).readUInt32LE(0);
   const totalMemory = Number(sysctl("hw.memsize", 8).readBigUInt64LE(0));
+
+  const commands = new Map<string, string | null>();
 
   let lastCpu = { user: 0, system: 0, idle: 0 };
   let seenCpu = false;
@@ -116,10 +125,26 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
     return { totalMemory, freeMemory: freePages * pageSize };
   }
 
+  function commandLineOf(pid: number): string | undefined {
+    const name = new Int32Array([CTL_KERN, KERN_PROCARGS2, pid]);
+    const size = new BigUint64Array([0n]);
+    if (sysctlProcargs(name, name.length, null, size, null, 0n) !== 0) return undefined;
+    const length = Number(size[0] ?? 0n);
+    if (length <= 0) return undefined;
+    const bytes = Buffer.alloc(length);
+    if (sysctlProcargs(name, name.length, bytes, size, null, 0n) !== 0) return undefined;
+    return decodeProcArgs2(bytes);
+  }
+
   function commandOf(row: ProcessRow): string | undefined {
+    const cached = commands.get(row.key);
+    if (cached !== undefined) return cached ?? undefined;
     const path = Buffer.alloc(PATH_BYTES);
     const length = procPidpath(row.pid, path, path.length);
-    return length > 0 ? path.toString("utf8", 0, length) : undefined;
+    const image = length > 0 ? path.toString("utf8", 0, length) : undefined;
+    const command = commandLineOf(row.pid) ?? image;
+    commands.set(row.key, command ?? null);
+    return command;
   }
 
   function usageOf(pid: number): Pick<ProcessRow, "cpuTime" | "memory"> {
@@ -154,6 +179,11 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
           memory: 0,
           startTime: task.startTime,
         });
+      }
+      const live = new Set<string>();
+      for (const row of rows) live.add(row.key);
+      for (const key of commands.keys()) {
+        if (!live.has(key)) commands.delete(key);
       }
       const processes = enrichTracked(rows, process.pid, clientPid, extraPids, commandOf, (row) =>
         usageOf(row.pid),

@@ -46,3 +46,25 @@ export function decodeRusage(buffer: Buffer): Rusage {
     memory: Number(buffer.readBigUInt64LE(RI_PHYS_FOOTPRINT)),
   };
 }
+
+/**
+ * Decodes `KERN_PROCARGS2`: argc, the exec path, then argc NUL-separated argv
+ * strings, with NUL padding before each. The trailing environment is ignored.
+ */
+export function decodeProcArgs2(bytes: Buffer): string | undefined {
+  if (bytes.length < 4) return undefined;
+  const argc = bytes.readInt32LE(0);
+  if (argc <= 0) return undefined;
+  const execEnd = bytes.indexOf(0, 4);
+  if (execEnd === -1) return undefined;
+  let offset = execEnd + 1;
+  const args: string[] = [];
+  for (let index = 0; index < argc; index += 1) {
+    while (bytes[offset] === 0) offset += 1;
+    const end = bytes.indexOf(0, offset);
+    if (end === -1) break;
+    args.push(bytes.toString("utf8", offset, end));
+    offset = end + 1;
+  }
+  return args.length === 0 ? undefined : args.join(" ");
+}

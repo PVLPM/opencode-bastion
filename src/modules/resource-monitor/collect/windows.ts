@@ -3,13 +3,16 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import type { ProcessRow, RawSnapshot, SystemRow } from "../model/types";
 import { clientPidOf, enrichTracked } from "./tracked";
 import type { Collector } from "./types";
+import { decodeCommandLine } from "./windows/command-line";
 import { parseSpi } from "./windows/spi";
 
 const STATUS_INFO_LENGTH_MISMATCH = -1073741820;
 const SYSTEM_PROCESS_INFORMATION = 5;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const PROCESS_COMMAND_LINE_INFORMATION = 60;
 const INITIAL_BUFFER_BYTES = 2 * 1024 * 1024;
 const PATH_BUFFER_CHARS = 32_768;
+const COMMAND_LINE_BYTES = 2 * PATH_BUFFER_CHARS + 16;
 const HUNDRED_NS_PER_SECOND = 10_000_000;
 
 /** `rootPid` exists for the out-of-process number check; the server uses its own pid. */
@@ -21,6 +24,10 @@ export function createWindowsCollector(
   const ntdll = dlopen("ntdll.dll", {
     NtQuerySystemInformation: {
       args: [FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.ptr],
+      returns: FFIType.i32,
+    },
+    NtQueryInformationProcess: {
+      args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.ptr],
       returns: FFIType.i32,
     },
   });
@@ -41,6 +48,7 @@ export function createWindowsCollector(
     CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
   });
   const querySystemInformation = ntdll.symbols.NtQuerySystemInformation;
+  const queryInformationProcess = ntdll.symbols.NtQueryInformationProcess;
   const getSystemTimes = kernel32.symbols.GetSystemTimes;
   const globalMemoryStatusEx = kernel32.symbols.GlobalMemoryStatusEx;
   const openProcess = kernel32.symbols.OpenProcess;
@@ -50,6 +58,18 @@ export function createWindowsCollector(
   let buffer = Buffer.alloc(INITIAL_BUFFER_BYTES);
   const returned = new Uint32Array(1);
   const commands = new Map<string, string | null>();
+  const commandLine = Buffer.alloc(COMMAND_LINE_BYTES);
+
+  function commandLineOf(handle: number): string | null {
+    const status = queryInformationProcess(
+      handle,
+      PROCESS_COMMAND_LINE_INFORMATION,
+      commandLine,
+      commandLine.length,
+      null,
+    );
+    return status === 0 ? (decodeCommandLine(commandLine, ptr(commandLine)) ?? null) : null;
+  }
 
   function querySpi(): Buffer {
     for (;;) {
@@ -101,10 +121,13 @@ export function createWindowsCollector(
     const handle = openProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, row.pid);
     let command: string | null = null;
     if (handle !== 0) {
-      const path = Buffer.alloc(PATH_BUFFER_CHARS * 2);
-      const length = new Uint32Array([PATH_BUFFER_CHARS]);
-      if (queryFullProcessImageName(handle, 0, path, length) !== 0) {
-        command = path.toString("utf16le", 0, (length[0] ?? 0) * 2);
+      command = commandLineOf(handle);
+      if (command === null) {
+        const path = Buffer.alloc(PATH_BUFFER_CHARS * 2);
+        const length = new Uint32Array([PATH_BUFFER_CHARS]);
+        if (queryFullProcessImageName(handle, 0, path, length) !== 0) {
+          command = path.toString("utf16le", 0, (length[0] ?? 0) * 2);
+        }
       }
       closeHandle(handle);
     }

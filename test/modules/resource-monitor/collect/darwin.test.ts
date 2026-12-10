@@ -3,9 +3,31 @@ import { cpus } from "node:os";
 import { describe, expect, it } from "vitest";
 
 import {
+  decodeProcArgs2,
   decodeRusage,
   decodeTaskInfo,
 } from "../../../../src/modules/resource-monitor/collect/darwin/task";
+
+describe("decodeProcArgs2", () => {
+  it("reads argc argv after the exec path, skipping NUL padding", () => {
+    const parts = [
+      Buffer.alloc(4),
+      Buffer.from("/usr/local/bin/node\0"),
+      Buffer.from("/usr/local/bin/node\0"),
+      Buffer.from("/opt/harness/claude\0"),
+      Buffer.from("\0"),
+      Buffer.from("HOME=/Users/test\0"),
+    ];
+    parts[0]?.writeInt32LE(2, 0);
+    expect(decodeProcArgs2(Buffer.concat(parts))).toBe("/usr/local/bin/node /opt/harness/claude");
+  });
+
+  it("returns undefined when the buffer has no arguments", () => {
+    const bytes = Buffer.alloc(8);
+    bytes.writeInt32LE(0, 0);
+    expect(decodeProcArgs2(bytes)).toBeUndefined();
+  });
+});
 
 describe("decodeTaskInfo", () => {
   it("reads the process name, ppid and start time", () => {

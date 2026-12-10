@@ -278,6 +278,19 @@ describe("attribute", () => {
     expect(result.groups.has(`${242}:1700000000000`)).toBe(false);
   });
 
+  it("unquotes the script in a Windows interpreter command line", () => {
+    const snapshot = rawSnapshot([
+      server,
+      processRow({
+        pid: 250,
+        ppid: SERVER,
+        name: "node.exe",
+        command: '"C:\\Program Files\\nodejs\\node.exe" "C:\\tools\\claude.exe" --serve',
+      }),
+    ]);
+    expect(attribute(snapshot, context()).groups.get(`${250}:1700000000000`)).toBe("harness");
+  });
+
   it("merges a localhost MCP server and its endpoint into one link", () => {
     const snapshot = rawSnapshot([
       server,

@@ -43,6 +43,7 @@ function baseName(path: string): string {
   const parts = path.split(/[\\/]/u);
   const name = parts[parts.length - 1] ?? path;
   return name
+    .replace(/^["']|["']$/gu, "")
     .toLowerCase()
     .replace(/\.[cm]?js$/u, "")
     .replace(/\.exe$/u, "");
