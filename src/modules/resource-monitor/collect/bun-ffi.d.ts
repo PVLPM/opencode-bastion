@@ -18,9 +18,10 @@ declare module "bun:ffi" {
     readonly returns: number;
   }
 
+  /** Bun returns null for a pointer result that is NULL, never 0. */
   export type SymbolFunction = (
     ...args: readonly (number | bigint | ArrayBufferView | null)[]
-  ) => number;
+  ) => number | null;
 
   export interface Library<Symbols extends Readonly<Record<string, SymbolFunction>>> {
     readonly symbols: Symbols;

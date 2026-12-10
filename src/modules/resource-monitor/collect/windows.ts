@@ -73,12 +73,8 @@ export function createWindowsCollector(
 
   function querySpi(): Buffer {
     for (;;) {
-      const status = querySystemInformation(
-        SYSTEM_PROCESS_INFORMATION,
-        buffer,
-        buffer.length,
-        returned,
-      );
+      const status =
+        querySystemInformation(SYSTEM_PROCESS_INFORMATION, buffer, buffer.length, returned) ?? -1;
       if (status === STATUS_INFO_LENGTH_MISMATCH) {
         buffer = Buffer.alloc(Math.max(returned[0] ?? 0, buffer.length * 2));
         continue;
@@ -120,7 +116,7 @@ export function createWindowsCollector(
     if (cached !== undefined) return cached ?? undefined;
     const handle = openProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, row.pid);
     let command: string | null = null;
-    if (handle !== 0) {
+    if (handle !== null) {
       command = commandLineOf(handle);
       if (command === null) {
         const path = Buffer.alloc(PATH_BUFFER_CHARS * 2);

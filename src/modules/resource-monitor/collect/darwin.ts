@@ -154,7 +154,7 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
     const cached = commands.get(row.key);
     if (cached !== undefined) return cached ?? undefined;
     const path = Buffer.alloc(PATH_BYTES);
-    const length = procPidpath(row.pid, path, path.length);
+    const length = procPidpath(row.pid, path, path.length) ?? 0;
     const image = length > 0 ? path.toString("utf8", 0, length) : undefined;
     const command = commandLineOf(row.pid) ?? image;
     commands.set(row.key, command ?? null);
@@ -174,24 +174,25 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
     cores,
     snapshot(extraPids: readonly number[] = []): RawSnapshot {
       const time = Date.now();
-      const bytes = procListpids(PROC_ALL_PIDS, 0, null, 0);
+      const bytes = procListpids(PROC_ALL_PIDS, 0, null, 0) ?? 0;
       if (bytes <= 0) throw new Error("proc_listpids failed");
       const pids = Buffer.alloc(bytes);
-      const written = procListpids(PROC_ALL_PIDS, 0, pids, pids.length);
+      const written = procListpids(PROC_ALL_PIDS, 0, pids, pids.length) ?? -1;
       if (written < 0) throw new Error("proc_listpids failed");
       const rows: ProcessRow[] = [];
       for (let offset = 0; offset + PID_BYTES <= written; offset += PID_BYTES) {
         const pid = pids.readInt32LE(offset);
         if (pid <= 0) continue;
         const info = Buffer.alloc(TASK_INFO_BYTES);
-        if (procPidinfo(pid, PROC_PIDTBSDINFO, 0n, info, info.length) <= 0) continue;
+        const size = procPidinfo(pid, PROC_PIDTBSDINFO, 0n, info, info.length) ?? 0;
+        if (size <= 0) continue;
         const task = decodeTaskInfo(info);
         rows.push({
           key: `${pid}:${task.startTime}`,
           pid,
           ppid: task.ppid,
           name: task.name,
-          cpuTime: 0,
+          cpuTime: Number.NaN,
           memory: 0,
           startTime: task.startTime,
         });
