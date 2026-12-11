@@ -40,9 +40,9 @@ full family, and the live-activity scene with beams.
 
 Preview limitations:
 
-- The preview's host `Tooltip` stub is an inert passthrough; lane popovers do
-  render there. Check status, cost and context tooltip text and placement in
-  OpenCode Desktop, or at least verify the accessible name in the DOM.
+- The preview's host `Tooltip` stub paints a plain hover bubble instead of the
+  host's popper; lane popovers do render there. Check tooltip text and placement
+  in OpenCode Desktop, or at least verify the accessible name in the DOM.
 - The host tab strip is not part of the preview. The panel tab's 16px logo is
   sized against the host's own trigger CSS (32px strip, 6px trigger padding, 13px
   text); confirm it there in Desktop.

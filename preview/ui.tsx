@@ -65,6 +65,11 @@ export const ui: Pick<Ui, "Icon" | "Tooltip" | "Loader"> = {
       <path d={iconPath(props.name)} />
     </svg>
   ),
-  Tooltip: (props: UiTooltipProps) => <>{props.children}</>,
+  // A simple hover bubble: the host's real tooltip is a popper the gallery cannot load.
+  Tooltip: (props: UiTooltipProps) => (
+    <span class="pv-tip" data-tip={String(props.value)}>
+      {props.children}
+    </span>
+  ),
   Loader: (props: UiLoaderProps) => <span class={props.class} data-preview-loader="true" />,
 };
