@@ -130,6 +130,12 @@ Notes:
 - There is no release or publish automation in the repository. Maintainers handle
   integration and releases.
 
+For a manual Desktop check of a packed tarball instead of this folder, run
+`pwsh scripts/desktop-dev-install.ps1 -Tarball <path>`; it backs up
+`opencode.jsonc` before rewriting the plugin entry. `pwsh
+scripts/desktop-dev-restore.ps1` restores that backup and removes the extracted
+package; restart Desktop after either.
+
 ## Adding a host capability
 
 1. Confirm the data exists in `@opencode/client` types or the GUI host API. If it
