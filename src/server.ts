@@ -43,10 +43,7 @@ export default Plugin.define({
         const request = parseResourceSubscribe(input as StoredValue | undefined);
         if (request === undefined) throw new Error("resources.subscribe expects a client id");
         return (
-          currentResourceMonitor()?.subscribe(request.client, request.config) ?? {
-            history: [],
-            servers: [],
-          }
+          currentResourceMonitor()?.subscribe(request.client, request.config) ?? { history: [] }
         );
       },
       "resources.ack": async (input) => {
