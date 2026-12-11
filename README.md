@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/logo.png" width="104" height="104" alt="OpenCode Bastion logo">
+
 # OpenCode Bastion
 
 A read-only view of the agents and local resources behind your current OpenCode

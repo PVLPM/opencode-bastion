@@ -34,6 +34,20 @@ button {
   border-bottom: 1px solid var(--v2-border-border-muted);
 }
 
+.pv-bar__id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pv-bar__logo {
+  display: block;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+
 .pv-bar h1 {
   margin: 0;
   color: var(--v2-text-text-base);

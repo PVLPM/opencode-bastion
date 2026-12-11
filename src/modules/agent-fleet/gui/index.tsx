@@ -17,9 +17,15 @@ import { FleetPanel } from "./fleet-panel";
 import { pillView } from "./pill";
 import radar from "./radar.css?inline";
 import styles from "./styles.css?inline";
+import { TabLabel } from "./tab-label";
 
 const PANEL_ID = "fleet";
-const FLEET_TAB = { id: PANEL_ID, title: "Agent Fleet" } as const;
+const FLEET_NAME = "Agent Fleet";
+const FLEET_TAB = {
+  id: PANEL_ID,
+  title: FLEET_NAME,
+  label: () => <TabLabel name={FLEET_NAME} />,
+} as const;
 
 function revealFleet(ctx: FleetGuiContext, session: SessionRef | undefined): void {
   if (session === undefined) return;
