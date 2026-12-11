@@ -255,6 +255,14 @@ button {
   height: 100%;
 }
 
+/* The Resource Monitor demo: a header strip on a fresh session, sized to hold
+   the open popover and its tooltip inside the 640×560 frame. */
+.pv-demo__surface.pv-rm-demo {
+  width: 600px;
+  height: 520px;
+  padding: 12px;
+}
+
 /* The gallery's stand-in for the host Tooltip: text on hover, no timing. */
 .pv-tip {
   position: relative;
@@ -288,4 +296,11 @@ button {
 
 .pv-tip > .bn-rm__row-detail {
   display: block;
+}
+
+/* The expand-all button sits at the popover's right edge, so its bubble opens
+   leftwards instead of clipping on the frame. */
+.bn-rm__head .pv-tip::after {
+  right: 0;
+  left: auto;
 }

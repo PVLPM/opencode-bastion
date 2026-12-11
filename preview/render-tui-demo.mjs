@@ -10,10 +10,18 @@ import { chromium } from "playwright";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
-const screens = path.join(here, ".screens", "tui-demo");
+
+function arg(name, fallback) {
+  const at = process.argv.indexOf(`--${name}`);
+  return at === -1 ? fallback : (process.argv[at + 1] ?? fallback);
+}
+
+const screens = path.join(here, ".screens", arg("screens", "tui-demo"));
 const framesJson = path.join(screens, "frames.json");
 const framesDir = path.join(screens, "frames");
-const outPath = path.join(repo, "docs", "images", "agent-fleet-tui.webp");
+const outPath = path.resolve(repo, arg("out", "docs/images/agent-fleet-tui.webp"));
+const width = Number(arg("width", 1000));
+const quality = Number(arg("quality", 76));
 
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: "inherit" });
@@ -30,7 +38,7 @@ async function fileSize(file) {
 
 async function main() {
   const capture = JSON.parse(await readFile(framesJson, "utf8"));
-  const { frames, fps, cols, rows, fontPx, linePx, width, defaultFg, defaultBg } = capture;
+  const { frames, fps, cols, rows, fontPx, linePx, defaultFg, defaultBg } = capture;
   if (!Array.isArray(frames) || frames.length === 0) {
     throw new Error("No captured frames; run the TUI recorder first.");
   }
@@ -109,7 +117,7 @@ async function main() {
     "-c:v",
     "libwebp_anim",
     "-quality",
-    "76",
+    String(quality),
     "-compression_level",
     "6",
     "-loop",

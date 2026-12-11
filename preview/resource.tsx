@@ -118,29 +118,36 @@ const ROWS: readonly ComponentRow[] = [
   },
 ];
 
-function samples(): readonly ResourceSample[] {
+/**
+ * The gallery's 60 s window. Every tick carries the same rows so a replay can
+ * show the breakdown before the window reaches its end; only the live wire
+ * keeps rows on the latest sample.
+ */
+export function syntheticHistory(): readonly ResourceSample[] {
   const history: ResourceSample[] = [];
   for (let index = 0; index < SAMPLE_COUNT; index += 1) {
     const time = START + index * 1000;
+    const groupsAt = groups(wave(index), index * 0.4);
     // The first tick has no previous sample, so every CPU value is unknown then.
     if (index === 0) {
       history.push({
         time,
-        groups: groups(0, 0).map((group) => ({
+        groups: groupsAt.map((group) => ({
           id: group.id,
           memory: group.memory,
           processes: group.processes,
         })),
         system: { usedMemory: SYSTEM.usedMemory, totalMemory: SYSTEM.totalMemory },
+        rows: ROWS,
       });
       continue;
     }
-    const sample: ResourceSample = {
+    history.push({
       time,
-      groups: groups(wave(index), index * 0.4),
+      groups: groupsAt,
       system: { ...SYSTEM },
-    };
-    history.push(index === SAMPLE_COUNT - 1 ? { ...sample, rows: ROWS } : sample);
+      rows: ROWS,
+    });
   }
   return history;
 }
@@ -165,7 +172,7 @@ function previewSource(): ResourceSource {
       connected: () => true,
     };
   }
-  const history = samples();
+  const history = syntheticHistory();
   return {
     sample: () => history[history.length - 1],
     history: () => history,

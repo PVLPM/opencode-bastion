@@ -30,6 +30,7 @@ import {
   waitingFleet,
 } from "./fixtures";
 import { ResourceScene } from "./resource";
+import { ResourceDemoScene } from "./resource-demo";
 import { ui } from "./ui";
 
 interface FrameProps {
@@ -377,6 +378,10 @@ if (query.get("demo") === "1") {
   document.documentElement.dataset.colorScheme = "dark";
   delete document.documentElement.dataset.motion;
   render(() => <DemoScene />, host);
+} else if (query.get("demo") === "resource") {
+  document.documentElement.dataset.colorScheme = "dark";
+  delete document.documentElement.dataset.motion;
+  render(() => <ResourceDemoScene />, host);
 } else {
   render(
     () => (

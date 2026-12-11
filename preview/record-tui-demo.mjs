@@ -4,7 +4,7 @@
 // The frames come from the real TUI's screen, not from a mock layout.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,13 @@ if (typeof Bun === "undefined") {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
-const screens = path.join(here, ".screens", "tui-demo");
+const modeIndex = process.argv.indexOf("--mode");
+const MODE = modeIndex === -1 ? "fleet" : (process.argv[modeIndex + 1] ?? "fleet");
+if (MODE !== "fleet" && MODE !== "rm") {
+  console.error(`Unknown mode ${MODE}; use --mode rm or no flag.`);
+  process.exit(1);
+}
+const screens = path.join(here, ".screens", MODE === "rm" ? "rm-tui-demo" : "tui-demo");
 // A short temp root keeps Windows snapshot paths under the host's limit.
 const work = path.join(os.tmpdir(), "btui");
 const project = path.join(work, "pricing");
@@ -717,6 +723,55 @@ async function waitFor(check, timeoutMs, label) {
   return false;
 }
 
+/**
+ * The Resource Monitor story: the footer, the details dialog, one group open,
+ * two selection steps, expand-all twice, close. The keys are the dialog's own;
+ * the screen text proves each state before the next press.
+ */
+async function resourceStory(screen, terminal) {
+  const footer = await waitFor(() => /RAM [\d.]+/u.test(screen.text()), 20_000, "resource footer");
+  if (!footer) fail("The Resource Monitor footer never appeared.");
+  await wait(700);
+
+  terminal.write("\x10");
+  await wait(250);
+  terminal.write("Resource Monitor details");
+  await wait(400);
+  terminal.write("\r");
+
+  const opened = await waitFor(
+    () => screen.text().includes("space expand/collapse"),
+    15_000,
+    "Resource Monitor details",
+  );
+  if (!opened) fail("The Resource Monitor details dialog never appeared.");
+  await wait(1_200);
+
+  terminal.write(" ");
+  await wait(1_500);
+  const expanded = () => screen.text().includes("Server + JS plugins (shared runtime)");
+  if (!expanded()) fail("Space did not expand the OpenCode group.");
+
+  terminal.write("\x1b[B");
+  await wait(450);
+  terminal.write("\x1b[B");
+  await wait(450);
+  terminal.write("\x1b[A");
+  await wait(450);
+
+  terminal.write("a");
+  await wait(1_300);
+  if (expanded()) fail("`a` did not collapse the expanded group.");
+
+  terminal.write("a");
+  await wait(1_700);
+  if (!expanded()) fail("`a` did not expand the groups again.");
+
+  terminal.write("\x1b");
+  await wait(1_300);
+  await wait(2_000);
+}
+
 async function main() {
   if (!existsSync(path.join(repo, "dist", "tui.js"))) {
     fail("dist/tui.js is missing; run `pnpm build` first.");
@@ -784,9 +839,17 @@ async function main() {
     },
   });
 
+  // The RM detail line shows the plugin entry's last segment; a temp package
+  // named `opencode-bastion` keeps it a plugin name instead of a worktree name.
+  const pluginPath = MODE === "rm" ? path.join(work, "opencode-bastion") : repo;
+  if (MODE === "rm") {
+    await mkdir(pluginPath, { recursive: true });
+    await cp(path.join(repo, "package.json"), path.join(pluginPath, "package.json"));
+    await cp(path.join(repo, "dist"), path.join(pluginPath, "dist"), { recursive: true });
+  }
   const config = {
     $schema: "https://opencode.ai/config.json",
-    plugins: [repo.replaceAll("\\", "/")],
+    plugins: [pluginPath.replaceAll("\\", "/")],
     provider: {
       mock: {
         npm: "@ai-sdk/openai-compatible",
@@ -965,43 +1028,47 @@ async function main() {
         frames.push(screen.frame());
       }, FRAME_MS);
 
-      // The panel opens within the first two seconds, so the recording does not
-      // spend its opening on a bare session view.
-      await wait(200);
-      terminal.write("\x10"); // ctrl+p opens the palette
-      await wait(250);
-      terminal.write("open Agent");
-      await wait(350);
-      terminal.write("\r");
+      if (MODE === "rm") {
+        await resourceStory(screen, terminal);
+      } else {
+        // The panel opens within the first two seconds, so the recording does not
+        // spend its opening on a bare session view.
+        await wait(200);
+        terminal.write("\x10"); // ctrl+p opens the palette
+        await wait(250);
+        terminal.write("open Agent");
+        await wait(350);
+        terminal.write("\r");
 
-      const panelSeen = await waitFor(
-        () => {
-          const text = screen.text();
-          return text.includes("agents") && text.includes("Lanes") && text.includes("Explorer");
-        },
-        15_000,
-        "Agent Fleet panel",
-      );
-      if (!panelSeen) fail("The Agent Fleet panel never appeared.");
-      console.log("panel seen");
+        const panelSeen = await waitFor(
+          () => {
+            const text = screen.text();
+            return text.includes("agents") && text.includes("Lanes") && text.includes("Explorer");
+          },
+          15_000,
+          "Agent Fleet panel",
+        );
+        if (!panelSeen) fail("The Agent Fleet panel never appeared.");
+        console.log("panel seen");
 
-      await wait(400);
-      const revisions = [
-        [children[0], "Recheck the component survey.", 0, "explorer"],
-        [children[1], "Tighten the toggle spacing.", 150, "designer"],
-        [children[2], "Confirm the rounding fix.", 300, "fixer"],
-      ];
-      const pending = [];
-      for (const [child, text, delay, label] of revisions) {
-        await wait(delay);
-        const startedAt = Date.now();
-        await prompt(child.id, text);
-        console.log(`prompted ${label}`);
-        pending.push(waitIdle(child.id, startedAt, `${label} revision`));
+        await wait(400);
+        const revisions = [
+          [children[0], "Recheck the component survey.", 0, "explorer"],
+          [children[1], "Tighten the toggle spacing.", 150, "designer"],
+          [children[2], "Confirm the rounding fix.", 300, "fixer"],
+        ];
+        const pending = [];
+        for (const [child, text, delay, label] of revisions) {
+          await wait(delay);
+          const startedAt = Date.now();
+          await prompt(child.id, text);
+          console.log(`prompted ${label}`);
+          pending.push(waitIdle(child.id, startedAt, `${label} revision`));
+        }
+        await Promise.all(pending);
+        console.log("revisions finished; final hold");
+        await wait(FINAL_HOLD_MS);
       }
-      await Promise.all(pending);
-      console.log("revisions finished; final hold");
-      await wait(FINAL_HOLD_MS);
 
       if (frames.length < 20) fail(`Only ${frames.length} frames were captured.`);
       console.log(`captured ${frames.length} frames; rendering`);
@@ -1024,7 +1091,15 @@ async function main() {
         }),
       );
       // Playwright's CDP client stalls under Bun, so the image pass runs in Node.
-      run("node", [path.join(here, "render-tui-demo.mjs")]);
+      run("node", [
+        path.join(here, "render-tui-demo.mjs"),
+        "--screens",
+        path.basename(screens),
+        "--out",
+        MODE === "rm"
+          ? "docs/images/resource-monitor-tui.webp"
+          : "docs/images/agent-fleet-tui.webp",
+      ]);
       console.log(`mock requests: ${mockLog.length}; isolated state: ${work}`);
     } finally {
       clearInterval(captureTimer);

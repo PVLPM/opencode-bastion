@@ -41,6 +41,8 @@
   "scripts": {
     "build": "vite build && vite build -c vite.parts.config.ts",
     "demo:record": "node preview/record-demo.mjs",
+    "demo:record:rm": "node preview/record-resource-demo.mjs",
+    "demo:record:rm:tui": "bun preview/record-tui-demo.mjs --mode rm",
     "demo:record:tui": "bun preview/record-tui-demo.mjs",
     "measure:collector": "bun scripts/measure-collector.ts",
     "typecheck": "tsc --noEmit",

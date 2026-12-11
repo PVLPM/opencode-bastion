@@ -1,17 +1,21 @@
 # README demos
 
-Two recorded assets show the real Agent Fleet UI. The sessions are synthetic;
-the cards, statuses, activity, costs, context, beams and Agent Lanes are the
-production UI and model. Nothing in `src/` is demo-specific.
+Four recorded assets show the real Agent Fleet and Resource Monitor UI. The
+sessions are synthetic; the cards, statuses, activity, costs, context, beams,
+lanes, charts and breakdowns are the production UI and model. Nothing in
+`src/` is demo-specific.
 
 | Asset | Surface | Recorder |
 | --- | --- | --- |
 | `docs/images/agent-fleet.webp` | Desktop panel | `preview/record-demo.mjs` |
 | `docs/images/agent-fleet-tui.webp` | TUI session panel | `preview/record-tui-demo.mjs` |
+| `docs/images/resource-monitor.webp` | Desktop header and popover | `preview/record-resource-demo.mjs` |
+| `docs/images/resource-monitor-tui.webp` | TUI footer and details | `preview/record-tui-demo.mjs --mode rm` |
 
-The Desktop scene exists only in the preview at `?demo=1`. The TUI recording
-runs an isolated OpenCode against a local mock model and the built plugin from
-this worktree.
+The Desktop scenes exist only in the preview (`?demo=1` and `?demo=resource`).
+The TUI recordings run an isolated OpenCode against a local mock model and the
+built plugin from this worktree; the Resource Monitor window replays a real
+collector snapshot, so its process rows are real and its charts are not.
 
 ## Desktop recording
 
@@ -87,6 +91,36 @@ The committed Desktop demo is 13 fps, `640 × 800`, q72 `text` preset: about
 7.18 MB); the lower frame rate and quality keep the 12 px UI text legible and
 leave room in the size budget for the Fit half of the story.
 
+### Resource Monitor recording
+
+```sh
+pnpm demo:record:rm --snapshot snapshot.json
+```
+
+`preview/resource-demo.tsx` mounts the production `ResourceHeader` on a session
+header at `?demo=resource`; `preview/record-resource-demo.mjs` starts Vite on
+`localhost:5211`, records the 640×560 frame and encodes it with the same 13 fps,
+q72 `text` settings as the Agent Fleet demo. The scene draws a 600×520 surface
+with 20 px around it. The window opens at 44 of the 60 samples and reveals one
+more real second each second, so both charts move while the popover is open.
+
+`--snapshot` takes a JSON file with `history` (60 `ResourceSample` objects) and
+an optional final `sample`; the collector's own output is that shape, with
+`rows` added to at least the final sample. Without the flag the scene replays
+the synthetic window in `preview/resource.tsx`. The committed asset used a
+60 s window of OpenCode 2.5.1 on Windows; its rows carry real process names and
+pids, and plugin names, never paths, usernames or session content.
+
+The story: header readout, hover opens the two charts, the OpenCode group
+expands to its role-named rows (`Window`, `GPU`, `Network service`), the plugin
+detail shows its full list in a tooltip, then expand-all opens every non-empty
+group. The recorder asserts the tooltip exists, at least three rows carry a
+role name, expand-all opens four groups, and the popover stays inside the
+surface; it exits non-zero otherwise. Raw video and stills stay in
+`preview/.screens/rm-demo/`.
+
+The committed WebP is `640 × 560`, about 11.6 s and 0.20 MB.
+
 ### Review the encoded WebP
 
 ```sh
@@ -122,6 +156,7 @@ Prerequisites:
 ```sh
 pnpm build
 pnpm demo:record:tui
+pnpm demo:record:rm:tui
 ```
 
 The recorder creates a short isolated root at `%TEMP%\btui`: XDG config, data,
@@ -142,8 +177,17 @@ for about 15 s.
 Playwright's CDP client stalls under Bun, so the recorder shells out to the
 Node renderer, `preview/render-tui-demo.mjs`. It paints each captured screen
 with a monospace font and the captured SGR colours, screenshots the terminal at
-2×, then encodes `docs/images/agent-fleet-tui.webp` with ffmpeg (1000 px wide,
-q80). Raw frames and the request log stay under `preview/.screens/tui-demo/`.
+2×, then encodes the WebP with ffmpeg (1000 px wide, q76). Raw frames and the
+request log stay under `preview/.screens/tui-demo/`.
+
+`--mode rm` records the Resource Monitor instead: the same isolated server and
+session, but the story waits for the footer, opens
+`Bastion: Resource Monitor details` from the palette, expands OpenCode, steps
+through the rows, presses `a` to collapse and again to expand every group, then
+closes the dialog. It writes `preview/.screens/rm-tui-demo/` and
+`docs/images/resource-monitor-tui.webp`. In this mode the config points at a
+temporary package named `opencode-bastion`, so the runtime detail shows a plugin
+name rather than the worktree folder.
 
 The recorder exits non-zero if OpenCode is not 2.5.x, `dist/tui.js` is missing,
 the seeded sessions do not finish, the panel never appears (it looks for
@@ -176,7 +220,8 @@ file path in the recording is synthetic.
   is deep; the project is a git repository because the panel's `+N −M` comes
   from git snapshots. A missing seed commit leaves the counts at zero.
 - `COLS`, `ROWS`, `FPS` and `FINAL_HOLD_MS` at the top of the recorder tune the
-  frame; `WIDTH` and the q76 setting live in `preview/render-tui-demo.mjs`.
+  frame; `WIDTH` and the q76 setting live in `preview/render-tui-demo.mjs`,
+  which also accepts `--screens`, `--out`, `--width` and `--quality`.
 - The mock provider is `Lattice` with the synthetic `Sable 3 Flash` model, and
   each reply is spread over the turn's hold (or 1.2 s) so the host reports a
   plausible rate instead of an absurd one.
@@ -203,3 +248,19 @@ Inspect at least:
   end order; the rows carry `+N −M` after the writes.
 - The Lanes rows stay inside the panel width and show the revision blocks.
 - The session transcript shows only synthetic titles and prompts.
+
+Resource Monitor TUI checks:
+
+```sh
+ffmpeg -i docs/images/resource-monitor-tui.webp \
+  -vf "select='eq(n,40)'" -frames:v 1 preview/.screens/rm-tui-demo/check.png
+```
+
+- The footer's `CPU … · RAM …` is intact on one line, next to the host's
+  token count, not wrapped.
+- The details dialog shows the two sparklines, all five groups and the hint
+  line; `▾` marks the open group and `▸` the closed ones.
+- The OpenCode rows carry ` · pid N` in the muted colour, and the runtime detail
+  reads `opencode-bastion`.
+- `a` collapses and expands the group; the final frame returns to the session
+  with the footer.
