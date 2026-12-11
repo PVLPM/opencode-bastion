@@ -2,6 +2,56 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## 0.2.0
+
+OpenCode Bastion now has two modules, **Agent Fleet** and **Resource Monitor**,
+in OpenCode Desktop and the TUI.
+
+### Added
+
+- **Resource Monitor in Desktop.** A CPU and RAM readout in the session header;
+  hover or focus opens two 60-second charts and the five-group breakdown —
+  OpenCode, agent harnesses, MCP servers, shared services and unattributed —
+  with one row per process and its private memory. A group expands to show its
+  processes, and an empty group shows a dash rather than `0 B`.
+- **Resource Monitor in the TUI.** A CPU and RAM line in the prompt footer plus
+  a details dialog with the same charts and groups. `↑`/`↓` walks the rows,
+  space expands the selected group, `a` toggles every group, and open groups are
+  remembered across a restart.
+- **Collectors for Windows, macOS and Linux.** The server part samples only
+  while the module is on and a client is subscribed; the Desktop and TUI each
+  own their subscription, and no other loop runs.
+- **Per-module toggles.** Agent Fleet and Resource Monitor can be turned off and
+  on from the Desktop settings page or the TUI palette, live and without a
+  restart. The choice is stored by the server and survives a restart.
+- **Agent Fleet in the TUI.** The session panel shows the same routed family,
+  cards and Lanes as Desktop, with palette commands to open it and to toggle
+  each module.
+
+### Improved
+
+- **Agent Lanes scale and zoom.** Fit shows the whole session and Detail is a
+  true time scale; the `−`/`+` zoom level is remembered per device, and the
+  now line stays pinned to the live edge.
+- **Changed lines** now cover the session's whole diff instead of only its
+  newest turn.
+- **Process names.** Unnamed Electron children read as their role — `Window`,
+  `GPU`, `Network service`, `Audio service`, `Crash reporter` — from flags in
+  their own command line, with the pid as secondary text. The full command line
+  is never shown.
+
+### Compatibility
+
+- OpenCode Desktop and TUI 2.4.x and 2.5.x; `@opencode/plugin` peer range
+  `>=2.4.0 <2.6.0`. Verified live on 2.4.6 and 2.5.1.
+
+### Install
+
+- `opencode plugin add opencode-bastion`, or point `plugins` at this folder
+  after `pnpm install` and `pnpm build`; restart OpenCode afterwards.
+- npm publication is a separate owner-approved step and is not performed by
+  this repository change.
+
 ## 0.1.0
 
 The first release. OpenCode Bastion is a read-only GUI plugin for OpenCode Desktop 2.4.x: an Agent Status composer pill and an Agent Fleet side panel for the routed session's orchestrator and direct subagents.

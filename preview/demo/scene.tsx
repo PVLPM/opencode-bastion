@@ -1,7 +1,7 @@
 import { onCleanup, onMount } from "solid-js";
 
-import { createFleetSource } from "../../src/data/fleet-source";
-import { FleetPanel } from "../../src/ui/fleet-panel";
+import { createFleetSource } from "../../src/modules/agent-fleet/data/fleet-source";
+import { FleetPanel } from "../../src/modules/agent-fleet/gui/fleet-panel";
 import { ui } from "../ui";
 import { createDemoScenario, DEMO_ROOT } from "./scenario";
 

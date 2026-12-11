@@ -2,12 +2,15 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { render } from "solid-js/web";
 
 import "./tokens.css";
-import "../src/ui/radar.css";
-import "../src/ui/styles.css";
+import "../src/modules/agent-fleet/gui/radar.css";
+import "../src/modules/agent-fleet/gui/styles.css";
+import "../src/modules/resource-monitor/gui/styles.css";
 import "./preview.css";
 
-import type { Beam, FleetView, LanesView } from "../src/model/types";
-import { FleetPanel } from "../src/ui/fleet-panel";
+import logo from "../src/modules/agent-fleet/gui/logo-32.png";
+
+import type { Beam, FleetView, LanesView } from "../src/modules/agent-fleet/model/types";
+import { FleetPanel } from "../src/modules/agent-fleet/gui/fleet-panel";
 import { DemoScene } from "./demo/scene";
 import {
   failedFleet,
@@ -26,6 +29,8 @@ import {
   statusesFleet,
   waitingFleet,
 } from "./fixtures";
+import { ResourceScene } from "./resource";
+import { ResourceDemoScene } from "./resource-demo";
 import { ui } from "./ui";
 
 interface FrameProps {
@@ -295,6 +300,24 @@ function LivePanes(props: { onOpen: (sessionID: string) => void }) {
   );
 }
 
+function ResourceSection() {
+  return (
+    <section class="pv-row" id="resource-monitor" data-preview="resource-monitor">
+      <header class="pv-row__head">
+        <h2>Resource Monitor</h2>
+        <p>
+          session.header slot: compact CPU at 320 px, CPU and RAM at 560 px; hover opens the 60 s
+          chart and the group breakdown
+        </p>
+      </header>
+      <div class="pv-panes">
+        <ResourceScene width={320} compact label="resource-narrow" />
+        <ResourceScene width={560} compact={false} label="resource-wide" />
+      </div>
+    </section>
+  );
+}
+
 function Gallery(props: { onOpen: (sessionID: string) => void }) {
   return (
     <div class="pv-gallery">
@@ -309,6 +332,7 @@ function Gallery(props: { onOpen: (sessionID: string) => void }) {
           </section>
         )}
       </For>
+      <ResourceSection />
       <LivePanes onOpen={props.onOpen} />
       <p class="pv-hint">
         Reduced motion: <code>?motion=reduce</code> mounts the whole gallery with
@@ -354,17 +378,24 @@ if (query.get("demo") === "1") {
   document.documentElement.dataset.colorScheme = "dark";
   delete document.documentElement.dataset.motion;
   render(() => <DemoScene />, host);
+} else if (query.get("demo") === "resource") {
+  document.documentElement.dataset.colorScheme = "dark";
+  delete document.documentElement.dataset.motion;
+  render(() => <ResourceDemoScene />, host);
 } else {
   render(
     () => (
       <div class="pv-page">
         <header class="pv-bar">
-          <div>
-            <h1>Agent Fleet</h1>
-            <p>
-              OpenCode Desktop 2.4 v2 tokens · narrow 320 and wide 560 · ?theme=light,
-              ?motion=reduce
-            </p>
+          <div class="pv-bar__id">
+            <img class="pv-bar__logo" src={logo} alt="" width="32" height="32" />
+            <div>
+              <h1>Agent Fleet</h1>
+              <p>
+                OpenCode Desktop 2.4 v2 tokens · narrow 320 and wide 560 · ?theme=light,
+                ?motion=reduce
+              </p>
+            </div>
           </div>
           <div class="pv-bar__tools">
             <span>

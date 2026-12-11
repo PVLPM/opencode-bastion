@@ -37,7 +37,8 @@ pnpm run smoke:package package-artifacts
 ```
 
 `pack:release-package` packs once with `pnpm --config.ignore-scripts=true pack`
-into the empty directory, checks the strict content allowlist, the
+into the empty directory (`package-artifacts/` by default), checks the strict
+content allowlist, the
 export/peer/engine metadata, the README image reference and the 1 MiB size
 limit, then writes `release-artifact.json`
 (`{ version: 1, filename, sha256 }`). `verify-release-artifact.mjs` re-checks
@@ -83,11 +84,13 @@ permitted.
 
 ## Package contents
 
-The tarball ships exactly four files: `LICENSE`, `README.md`, `package.json` and
+The tarball ships exactly eight files: `LICENSE`, `README.md`, `package.json`,
+`dist/server.js`, `dist/rpc.js`, `dist/tui.js`, `dist/shared.js` and
 `dist/gui-experimental.cjs`. Source maps, `src`, `docs`, `preview`, `scripts`,
 `test` and `.github` are rejected by `verify-package-contents.mjs`, which also
-enforces `exports["./gui-experimental"]`, the `@opencode/plugin >=2.4.0 <2.5.0`
-peer range, `engines.node >=22.18.0`, and a tarball under 1 MiB.
+enforces the four `exports` entries (`.`, `./rpc`, `./tui`, `./gui-experimental`),
+the `@opencode/plugin >=2.4.0 <2.6.0` peer range, `engines.node >=22.18.0`, and a
+tarball under 1 MiB.
 
 The README animation is a 7.18 MB WebP served from an absolute
 `raw.githubusercontent.com` URL, so it stays out of the package. Do not point
@@ -96,8 +99,11 @@ the README at a local image.
 ## The packed smoke is not Desktop
 
 `smoke-packed-package.mjs` installs the tarball with `--legacy-peer-deps` plus
-`solid-js`, writes a temporary host-shaped `@opencode/plugin` stub exposing
-`./gui`, and requires `opencode-bastion/gui-experimental` with Node's `browser`
-condition and a minimal `window.document`. It proves the artifact loads and
-exports `default.setup`; it is not the real Desktop runtime, does not render the
-panel, and does not replace testing in OpenCode Desktop 2.4.x.
+`solid-js`, writes a temporary host-shaped `@opencode/plugin` stub exposing `.`,
+`./rpc`, `./tui` and `./gui`, requires `opencode-bastion/gui-experimental` with
+Node's `browser` condition and a minimal `window.document`, and imports the ESM
+parts to check their default export and id. The RPC and TUI parts load under
+Node; the server part loads under Bun, because it statically imports `bun:ffi`
+through the collectors and Bun is the runtime the host runs it in. It proves the
+artifact loads; it is not the real Desktop or TUI runtime, does not render the
+panel, and does not replace testing in OpenCode Desktop 2.4.x or 2.5.x.

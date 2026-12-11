@@ -40,9 +40,14 @@ full family, and the live-activity scene with beams.
 
 Preview limitations:
 
-- The preview's host `Tooltip` stub is an inert passthrough; lane popovers do
-  render there. Check status, cost and context tooltip text and placement in
-  OpenCode Desktop, or at least verify the accessible name in the DOM.
+- The preview's host `Tooltip` stub portals a fixed bubble that opens above the
+  trigger, flips below near the top, clamps to the viewport and wraps at the
+  real compact tooltip's 320px bound; lane popovers do render there. Exact
+  popper placement still needs OpenCode Desktop, or at least verify the
+  accessible name in the DOM.
+- The host tab strip is not part of the preview. The panel tab's 16px logo is
+  sized against the host's own trigger CSS (32px strip, 6px trigger padding, 13px
+  text); confirm it there in Desktop.
 - `preview/fonts/` is gitignored; a fresh clone uses the system sans fallback and
   will not match screenshots taken with Inter.
 - Fixtures are synthetic. Do not add real session data for a better screenshot.
@@ -123,15 +128,17 @@ Lanes:
       the child's left edge (call x for an inserted follow-up): one cubic, no
       elbow or caret, drawn once over 220ms; follow-ups use the tighter dash.
 - [ ] Connectors are quiet until one endpoint is hovered or focused.
-- [ ] Fit shows the whole session; Detail is linear and scrolls. The default
-      choice matches `DESIGN.md`; Fit settles over 160ms only on whole-pixel
-      changes, the live edge animates width over 1s, and a collapsed canvas is
-      frozen.
+- [ ] Fit shows the whole session; Detail is linear, right-anchored at the picked
+      zoom and scrolls. Now sits at the right inset in both. The zoom buttons
+      step one rung and remember the pick; nothing steps the zoom on its own.
+      Fit settles over 160ms only on whole-pixel changes, the live edge animates
+      width over 1s, and a collapsed canvas is frozen.
 - [ ] Dragging, keyboard resizing, collapsing and both-axis scrolling work, with
       sticky labels and axis. The disclosure, lane toggle and scale control keep
       their 24px heights, the handle shows a 24×3 grip, and scrollbars appear on
       focus.
-- [ ] Following the newest work stops once the user scrolls back.
+- [ ] Following the newest work stops once the user scrolls back and resumes at
+      the right edge.
 - [ ] The scale control is the native compact segmented style: 24px high,
       fit-content, no outer padding, one indicator that follows the selected
       item's position and width, 8px item padding, no per-item shadow, centered

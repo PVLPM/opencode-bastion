@@ -1,0 +1,95 @@
+import type { Attribution } from "../model/attribution";
+import { deriveSample } from "../model/derive";
+import { appendSample } from "../model/history";
+import { LEASE_MS, SAMPLE_INTERVAL_MS } from "../model/lease";
+import type { RawSnapshot, ResourceSample } from "../model/types";
+
+export interface SamplerOptions {
+  readonly collect: () => RawSnapshot;
+  readonly attribute: (snapshot: RawSnapshot) => Attribution;
+  readonly cores: () => number;
+  readonly emit: (sample: ResourceSample) => void;
+  readonly now: () => number;
+  readonly schedule: (tick: () => void, everyMs: number) => () => void;
+  readonly log: (message: string, cause: unknown) => void;
+}
+
+export interface Sampler {
+  /** Records the client and starts sampling on the first one. */
+  readonly subscribe: (client: string, baseline?: RawSnapshot) => void;
+  readonly ack: (client: string) => void;
+  readonly unsubscribe: (client: string) => void;
+  readonly dispose: () => void;
+  readonly clients: () => number;
+  readonly current: () => readonly ResourceSample[];
+  /** The last emitted sample, with its per-process rows; absent before the first tick. */
+  readonly latest: () => ResourceSample | undefined;
+}
+
+export function createSampler(options: SamplerOptions): Sampler {
+  const clients = new Map<string, number>();
+  let history: readonly ResourceSample[] = [];
+  let latest: ResourceSample | undefined;
+  let previous: RawSnapshot | undefined;
+  let stopTimer: (() => void) | undefined;
+  let disposed = false;
+
+  const stop = (): void => {
+    stopTimer?.();
+    stopTimer = undefined;
+    previous = undefined;
+    history = [];
+    latest = undefined;
+  };
+
+  const tick = (): void => {
+    try {
+      const at = options.now();
+      for (const [client, seen] of clients) {
+        if (at - seen > LEASE_MS) clients.delete(client);
+      }
+      if (clients.size === 0) {
+        stop();
+        return;
+      }
+      const snapshot = options.collect();
+      const attribution = options.attribute(snapshot);
+      const elapsed = previous === undefined ? SAMPLE_INTERVAL_MS : snapshot.time - previous.time;
+      const sample = deriveSample(previous, snapshot, elapsed, options.cores(), attribution);
+      previous = snapshot;
+      history = appendSample(history, sample);
+      latest = sample;
+      options.emit(sample);
+    } catch (cause) {
+      // A failed OS read must stop this module only, never the host's event loop.
+      options.log("sampling stopped", cause);
+      clients.clear();
+      stop();
+    }
+  };
+
+  return {
+    subscribe(client, baseline) {
+      if (disposed) return;
+      clients.set(client, options.now());
+      if (stopTimer !== undefined) return;
+      previous = baseline ?? options.collect();
+      stopTimer = options.schedule(tick, SAMPLE_INTERVAL_MS);
+    },
+    ack(client) {
+      if (clients.has(client)) clients.set(client, options.now());
+    },
+    unsubscribe(client) {
+      clients.delete(client);
+      if (clients.size === 0) stop();
+    },
+    dispose() {
+      disposed = true;
+      clients.clear();
+      stop();
+    },
+    clients: () => clients.size,
+    current: () => history,
+    latest: () => latest,
+  };
+}

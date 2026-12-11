@@ -1,0 +1,1554 @@
+/*
+ * Agent Fleet panel. Every color is one of OpenCode's v2 theme tokens, with the
+ * v1 token and then the dark literal as fallbacks, so the panel follows light
+ * and dark schemes by construction. Classes are namespaced `bn-`.
+ */
+.bn-panel,
+.bn-panel *,
+.bn-panel *::before,
+.bn-panel *::after {
+  box-sizing: border-box;
+}
+
+.bn-panel {
+  --bn-text: var(--v2-text-text-base, var(--text-strong, #fafafa));
+  --bn-muted: var(--v2-text-text-muted, var(--text-base, #aeaeae));
+  --bn-faint: var(--v2-text-text-muted, #5c5c5c);
+  --bn-icon: var(--v2-icon-icon-base, var(--icon-base, #dbdbdb));
+  --bn-icon-muted: var(--v2-icon-icon-muted, var(--icon-weak-base, #808080));
+  --bn-icon-faint: var(--v2-icon-icon-faint, #5c5c5c);
+  --bn-layer: var(--v2-background-bg-layer-01, var(--surface-raised-base, #242424));
+  --bn-layer-2: var(--v2-background-bg-layer-02, var(--surface-raised-base-hover, #2e2e2e));
+  --bn-border: var(--v2-border-border-muted, var(--border-weaker-base, #ffffff14));
+  --bn-border-base: var(--v2-border-border-base, var(--border-weak-base, #ffffff1a));
+  --bn-border-strong: var(--v2-border-border-strong, var(--border-base, #ffffff33));
+  --bn-hover: var(--v2-overlay-simple-overlay-hover, #ffffff0f);
+  --bn-pressed: var(--v2-overlay-simple-overlay-pressed, #ffffff1a);
+  --bn-focus: var(--v2-icon-icon-accent, #3b5cf6);
+  --bn-accent: var(--v2-icon-icon-accent, var(--text-interactive-base, #a2bcff));
+  --bn-warn: var(--v2-state-fg-warning, var(--icon-warning-base, #f2cf76));
+  --bn-danger: var(--v2-state-fg-danger, var(--icon-critical-base, #f17471));
+  --bn-success: var(--v2-state-fg-success, var(--icon-success-base, #6bd586));
+  --bn-raised: var(--v2-elevation-raised, 0 0 0 0.5px #ffffff29);
+  --bn-surface: var(--v2-background-bg-base, var(--background-base, #161616));
+  --bn-panel-bg: var(--bn-surface);
+  --bn-card: var(--bn-surface);
+  --bn-sunken: var(--bn-layer);
+  --bn-radar-color: var(--bn-icon-muted);
+  --bn-wire: color-mix(in srgb, var(--bn-accent) 85%, transparent);
+  --bn-wire-quiet: var(--bn-icon-faint);
+  --bn-ease: cubic-bezier(0.2, 0, 0, 1);
+  --bn-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --bn-ease-move: cubic-bezier(0.77, 0, 0.175, 1);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 6px 12px 0;
+  overflow: hidden;
+  background: var(--bn-panel-bg);
+  color: var(--bn-muted);
+  font-family: var(
+    --v2-font-family-sans,
+    var(--font-family-sans, ui-sans-serif, system-ui, sans-serif)
+  );
+  font-size: 12px;
+  font-weight: 440;
+  line-height: 18px;
+  letter-spacing: -0.04px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Native dark surfaces: cards sit on layer 01 and busy marks use the base icon color. */
+:where([data-color-scheme="dark"]) .bn-panel {
+  --bn-card: var(--bn-layer);
+  --bn-sunken: color-mix(in srgb, var(--bn-layer) 50%, var(--bn-surface));
+  --bn-radar-color: var(--bn-icon);
+  --bn-faint: var(--v2-text-text-muted, #a6a6a6);
+  --bn-focus: var(--v2-border-border-focus, #a2bcff);
+}
+
+:where([data-color-scheme="light"]) .bn-panel {
+  --bn-warn: var(--v2-yellow-1100, #785a12);
+  --bn-success: var(--v2-green-900, #1d783c);
+}
+
+/* Scrollbars as in native panes: transparent until the pointer is over the area. */
+.bn-cards,
+.bn-lanes__scroll {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.bn-cards:is(:hover, :focus-within),
+.bn-lanes__scroll:is(:hover, :focus-within) {
+  scrollbar-color: var(--bn-border-strong) transparent;
+}
+
+/* Only the card list scrolls vertically; the header stays and the lanes dock below. */
+.bn-cards {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-inline: -12px;
+  padding: 2px 12px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+:where(.bn-panel) button {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+}
+
+:where(.bn-panel) svg {
+  display: block;
+}
+
+.bn-empty {
+  margin: 6px 2px 0;
+  color: var(--bn-faint);
+}
+
+/* Header ------------------------------------------------------------------ */
+.bn-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 4px;
+  padding-inline: 2px;
+  white-space: nowrap;
+  container: bn-head / inline-size;
+}
+
+.bn-head__stats {
+  display: inline-flex;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bn-muted);
+}
+
+.bn-head__stats > * + *::before {
+  content: "·";
+  padding-inline: 5px;
+  color: var(--bn-faint);
+}
+
+.bn-head__usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-head__cost {
+  color: var(--bn-text);
+}
+
+/*
+ * The aggregate tokens sit beside the cost, so at narrow widths the redundant
+ * running count leaves first: the cards carry the status mark and the pill
+ * repeats the running count.
+ */
+@container bn-head (max-width: 330px) {
+  .bn-head__running {
+    display: none;
+  }
+}
+
+.bn-needs {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  margin-inline: -2px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  color: var(--bn-warn);
+  font-weight: 530;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.bn-needs__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+@media (hover: hover) {
+  .bn-needs:hover {
+    background: var(--bn-hover);
+  }
+}
+
+.bn-needs:focus-visible {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: 0;
+}
+
+/* Tree -------------------------------------------------------------------- */
+.bn-tree {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bn-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-inline-start: 22px;
+}
+
+.bn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  padding-inline-start: 2px;
+  color: var(--bn-faint);
+  font-size: 11px;
+  font-weight: 530;
+}
+
+.bn-group[data-after-active="true"] {
+  margin-top: 2px;
+}
+
+.bn-group__count {
+  font-weight: 440;
+}
+
+.bn-wires {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.bn-wires__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.bn-wire {
+  fill: none;
+  stroke: var(--bn-wire);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  transition: stroke 240ms ease;
+}
+
+.bn-wire--quiet {
+  stroke: var(--bn-wire-quiet);
+}
+
+/* Only while cards glide to new places (see flip.ts) do their wires glide with them. */
+.bn-tree[data-bn-gliding] .bn-wire {
+  transition:
+    stroke 240ms ease,
+    d 240ms var(--bn-ease-move);
+}
+
+.bn-wire__node {
+  fill: var(--bn-surface);
+}
+
+.bn-beam {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--bn-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bn-accent) 22%, transparent);
+  offset-path: var(--bn-beam-path);
+  offset-anchor: 50% 50%;
+  offset-rotate: 0deg;
+  offset-distance: 0%;
+  animation: bn-beam-travel 680ms cubic-bezier(0.45, 0, 0.2, 1) forwards;
+}
+
+@keyframes bn-beam-travel {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+
+/* Card -------------------------------------------------------------------- */
+.bn-card {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  padding: 6px 6px 5px 8px;
+  border-radius: 8px;
+  background: var(--bn-card);
+  box-shadow: var(--bn-raised);
+  container: bn-card / inline-size;
+}
+
+/*
+ * Elevation means live. Finished cards recede onto a quieter surface with the
+ * native 0.5 px hairline (the composer pill's resting edge); text keeps its tone.
+ */
+.bn-card[data-inactive="true"] {
+  background: var(--bn-sunken);
+  box-shadow: 0 0 0 0.5px var(--bn-border-base);
+}
+
+.bn-card[data-current="true"] {
+  box-shadow:
+    var(--bn-raised),
+    inset 0 0 0 1px color-mix(in srgb, var(--bn-focus) 60%, transparent);
+}
+
+@media (hover: hover) {
+  .bn-card:hover:has(> .bn-card__open:enabled) {
+    background-image: linear-gradient(var(--bn-hover), var(--bn-hover));
+  }
+}
+
+.bn-card:active:has(> .bn-card__open:enabled:active) {
+  background-image: linear-gradient(var(--bn-pressed), var(--bn-pressed));
+}
+
+.bn-card:has(> .bn-card__open:focus-visible) {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: 2px;
+}
+
+.bn-card__open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  border-radius: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.bn-card__open:disabled {
+  cursor: default;
+}
+
+.bn-card__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bn-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 20px;
+  white-space: nowrap;
+}
+
+/* Row 1: agent badge, session title, duration, status mark. */
+.bn-row--head {
+  gap: 6px;
+}
+
+.bn-badge {
+  flex: none;
+  max-width: 62%;
+  height: 18px;
+  overflow: hidden;
+  padding-inline: 5px;
+  border-radius: 5px;
+  background: var(--bn-layer-2);
+  box-shadow: inset 0 0 0 0.5px var(--bn-border-strong);
+  color: var(--bn-text);
+  font-size: 11px;
+  font-weight: 530;
+  text-overflow: ellipsis;
+}
+
+.bn-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bn-text);
+  font-size: 13px;
+  font-weight: 530;
+  text-overflow: ellipsis;
+}
+
+.bn-card__end {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline: auto 3px;
+}
+
+.bn-duration {
+  flex: none;
+  color: var(--bn-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bn-card__mark {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+}
+
+.bn-mark {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--bn-radar-color);
+}
+
+.bn-mark__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--bn-warn);
+}
+
+.bn-mark[data-status="failed"] .bn-mark__dot {
+  background: var(--bn-danger);
+}
+
+.bn-mark__ring {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--bn-icon-muted);
+  border-radius: 9999px;
+}
+
+.bn-mark__icon {
+  width: 14px;
+  height: 14px;
+  color: var(--bn-icon-muted);
+}
+
+/* Row 2: task • activity; the session diff trails at the right edge. */
+.bn-row--work {
+  height: 18px;
+  gap: 5px;
+}
+
+.bn-task {
+  flex: 0 1 auto;
+  max-width: 50%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bn-muted);
+  font-size: 12px;
+  font-weight: 440;
+  text-overflow: ellipsis;
+}
+
+.bn-sep {
+  flex: none;
+  color: var(--bn-faint);
+}
+
+.bn-ticker {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 18px;
+  overflow: hidden;
+  color: var(--bn-muted);
+}
+
+.bn-row--work[data-tone="waiting"] .bn-ticker {
+  color: var(--bn-warn);
+}
+
+.bn-row--work[data-tone="failed"] .bn-ticker {
+  color: var(--bn-danger);
+}
+
+.bn-ticker__line {
+  display: block;
+  height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bn-ticker__line[data-enter="true"] {
+  animation: bn-ticker-in 220ms var(--bn-ease) both;
+}
+
+.bn-ticker__prev {
+  position: absolute;
+  inset: 0;
+  animation: bn-ticker-out 180ms var(--bn-ease) both;
+}
+
+@keyframes bn-ticker-in {
+  from {
+    opacity: 0;
+    transform: translateY(70%);
+  }
+}
+
+@keyframes bn-ticker-out {
+  to {
+    opacity: 0;
+    transform: translateY(-70%);
+  }
+}
+
+/* Row 3: provider, model, effort; metrics and the disclosure. */
+.bn-row--meta {
+  gap: 10px;
+}
+
+.bn-model {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bn-logo {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--bn-icon-muted);
+}
+
+.bn-logo:empty {
+  display: none;
+}
+
+.bn-logo__glyph,
+.bn-logo__glyph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bn-model__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bn-text);
+  text-overflow: ellipsis;
+}
+
+.bn-model__effort {
+  flex: none;
+  color: var(--bn-faint);
+}
+
+.bn-metrics {
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.bn-metrics__tip {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+}
+
+.bn-metrics__cost {
+  display: inline-flex;
+  align-items: center;
+}
+
+.bn-metrics__cost:empty {
+  display: none;
+}
+
+.bn-metrics__context {
+  display: grid;
+  width: 14px;
+  place-items: center;
+}
+
+.bn-money {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bn-money__text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.bn-money__cell {
+  position: relative;
+  display: inline-block;
+  /* A cell can hold the separator before `tok`; inherited nowrap collapses it. */
+  white-space: pre;
+}
+
+.bn-money__cell[data-digit] {
+  width: 1ch;
+  text-align: center;
+}
+
+.bn-money__reel {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .bn-money__cell[data-rolling] {
+    clip-path: inset(0);
+  }
+
+  :root:not([data-motion="reduce"]) .bn-money__cell[data-rolling] .bn-money__current {
+    visibility: hidden;
+  }
+
+  :root:not([data-motion="reduce"]) .bn-money__reel {
+    position: absolute;
+    inset: 0;
+    display: block;
+    animation: bn-money-roll 440ms var(--bn-ease) both;
+  }
+}
+
+.bn-money__reel > span {
+  display: block;
+}
+
+@keyframes bn-money-roll {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+.bn-work__diff {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.bn-lines {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.bn-lines__add {
+  color: var(--bn-success);
+}
+
+.bn-lines__del {
+  color: var(--bn-danger);
+}
+
+.bn-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.bn-changes__files {
+  color: var(--bn-muted);
+}
+
+.bn-changes__bullet {
+  color: var(--bn-faint);
+}
+
+.bn-changes__partial {
+  color: var(--bn-faint);
+}
+
+/*
+ * Narrow priority: at ≤330px the cost leaves row 3 (it remains in the details);
+ * at ≤300px the diff counts leave row 2 (also in the details), the gaps tighten
+ * and the effort shrinks; at ≤280px the ring leaves. The duration stays in row 1
+ * and never drops; then the model name ellipsizes.
+ */
+@container bn-card (max-width: 330px) {
+  .bn-metrics__cost {
+    display: none;
+  }
+}
+
+@container bn-card (max-width: 300px) {
+  .bn-badge {
+    max-width: 48%;
+  }
+
+  .bn-metrics__context {
+    display: contents;
+  }
+
+  .bn-work__diff {
+    display: none;
+  }
+
+  .bn-row--meta,
+  .bn-metrics {
+    gap: 6px;
+  }
+
+  .bn-model__effort {
+    flex: 0 100 auto;
+    min-width: 3ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@container bn-card (max-width: 280px) {
+  .bn-metrics__tip:has(> .bn-ring) {
+    display: none;
+  }
+}
+
+.bn-ring__track {
+  stroke: var(--bn-border-strong);
+}
+
+.bn-ring__value {
+  stroke: var(--bn-icon-muted);
+  transition: stroke-dashoffset 240ms var(--bn-ease);
+}
+
+.bn-ring[data-level="high"] .bn-ring__value {
+  stroke: var(--bn-warn);
+}
+
+.bn-more {
+  position: relative;
+  z-index: 2;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-start: -2px;
+  border-radius: 5px;
+  color: var(--bn-icon-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+@media (hover: hover) {
+  .bn-more:hover {
+    background: var(--bn-hover);
+    color: var(--bn-icon);
+  }
+}
+
+.bn-more:focus-visible {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: 0;
+}
+
+.bn-more__chevron {
+  width: 14px;
+  height: 14px;
+  transition: rotate 160ms var(--bn-ease);
+}
+
+.bn-more[aria-expanded="true"] .bn-more__chevron {
+  rotate: 180deg;
+}
+
+/* Details ----------------------------------------------------------------- */
+/* Height and fade together, interruptible both ways (transitions retarget mid-flight). */
+.bn-reveal {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms var(--bn-ease-out),
+    opacity 160ms ease;
+}
+
+.bn-reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 260ms var(--bn-ease-out),
+    opacity 200ms ease 40ms;
+}
+
+@starting-style {
+  .bn-reveal[data-open="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.bn-reveal__inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.bn-card__details {
+  position: relative;
+  z-index: 2;
+  margin: 4px 2px 2px 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--bn-border);
+  cursor: auto;
+  user-select: text;
+}
+
+.bn-dl {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 2px 8px;
+}
+
+.bn-dl__group {
+  display: contents;
+}
+
+/* Dividers sit inside their group, so an absent group takes its rule with it. */
+.bn-dl__rule {
+  grid-column: 1 / -1;
+  margin-block: 8px 6px;
+  border-top: 1px solid var(--bn-border);
+}
+
+.bn-dl__row {
+  display: contents;
+}
+
+.bn-dl dt {
+  color: var(--bn-faint);
+}
+
+.bn-dl dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--bn-text);
+  overflow-wrap: anywhere;
+}
+
+.bn-dl dd[data-tone="waiting"] {
+  color: var(--bn-warn);
+}
+
+.bn-dl dd[data-tone="failed"] {
+  color: var(--bn-danger);
+}
+
+.bn-dl__task {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bn-dl__provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Agent Lanes ------------------------------------------------------------- */
+/*
+ * Row metrics (axis 22 px, lane 28 px, block 20 px) mirror `lane-geometry.ts`.
+ * The axis sticks to the top and the agent names to the left, so both stay in
+ * view while the region scrolls in either direction.
+ */
+.bn-lanes {
+  --bn-lane-label: 92px;
+
+  position: relative;
+  flex: none;
+  margin-inline: -12px;
+  border-top: 1px solid var(--bn-border-base);
+}
+
+.bn-lanes[data-dragging="true"] {
+  cursor: row-resize;
+  user-select: none;
+}
+
+.bn-lanes__handle {
+  position: absolute;
+  inset: -5px 0 auto;
+  z-index: 5;
+  height: 9px;
+  outline: none;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.bn-lanes__handle::after {
+  content: "";
+  position: absolute;
+  inset: 3px 0 auto;
+  width: 24px;
+  height: 3px;
+  margin-inline: auto;
+  border-radius: 999px;
+  background: var(--bn-icon-muted);
+  opacity: 0.32;
+  transition: opacity 120ms ease;
+}
+
+@media (hover: hover) {
+  .bn-lanes__handle:hover::after {
+    opacity: 0.5;
+    transition-delay: 200ms;
+  }
+
+  .bn-lanes__toggle:hover {
+    color: var(--bn-muted);
+  }
+
+  .bn-seg__item:hover:not(:has(:checked)) {
+    color: var(--bn-text);
+  }
+}
+
+.bn-lanes[data-dragging="true"] .bn-lanes__handle::after {
+  opacity: 0.7;
+  transition-delay: 0ms;
+}
+
+.bn-lanes__handle:focus-visible::after {
+  background: var(--bn-focus);
+  opacity: 1;
+}
+
+.bn-lanes__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding-inline: 4px 14px;
+  color: var(--bn-faint);
+  font-size: 11px;
+}
+
+.bn-lanes__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding-inline: 4px 6px;
+  border-radius: 6px;
+  font-weight: 530;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.bn-lanes__toggle:focus-visible,
+.bn-seg__item:has(:focus-visible) {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: -2px;
+}
+
+.bn-lanes__zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bn-lanes__zoom-button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--bn-muted);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.bn-lanes__zoom-button:hover:not(:disabled) {
+  color: var(--bn-text);
+}
+
+.bn-lanes__zoom-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bn-lanes__zoom-button:focus-visible {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: -2px;
+}
+
+/* A small, quiet segmented control, as in the native settings panes. */
+.bn-seg {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: var(--bn-layer);
+  box-shadow: inset 0 0 0 0.5px var(--bn-border-base);
+}
+
+.bn-seg__indicator {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 6px;
+  background: var(--bn-surface);
+  box-shadow: 0 0 0 0.5px var(--bn-border-strong);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .bn-seg__indicator[data-ready="true"] {
+    transition:
+      transform 150ms var(--bn-ease),
+      width 150ms var(--bn-ease);
+  }
+}
+
+.bn-seg__item {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: 0 0 auto;
+  height: 24px;
+  place-items: center;
+  padding-inline: 8px;
+  border-radius: 6px;
+  color: var(--bn-muted);
+  font-size: 12px;
+  font-weight: 440;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04px;
+  line-height: 100%;
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+.bn-seg__item:has(:focus-visible) {
+  z-index: 2;
+}
+
+.bn-seg__item:has(:checked) {
+  color: var(--bn-text);
+}
+
+.bn-seg__radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  clip-path: inset(50%);
+}
+
+.bn-lanes__chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--bn-icon-muted);
+  transition: rotate 160ms var(--bn-ease);
+}
+
+.bn-lanes:not([data-open]) .bn-lanes__chevron {
+  rotate: -90deg;
+}
+
+.bn-lanes__span {
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: auto;
+  font-weight: 440;
+}
+
+/* Collapsing animates the region's height (a disclosure, like an accordion); dragging is instant. */
+.bn-lanes__scroll {
+  position: relative;
+  overflow: auto;
+  outline: none;
+  container-type: inline-size;
+  transition: height 240ms var(--bn-ease-out);
+}
+
+.bn-lanes[data-dragging="true"] .bn-lanes__scroll {
+  transition: none;
+}
+
+.bn-lanes__scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--bn-focus);
+}
+
+.bn-lanes__canvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--bn-lane-label) auto;
+  grid-template-rows: 22px 1fr;
+  min-width: 100%;
+  font-size: 11px;
+}
+
+.bn-lanes__axis {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  grid-area: 1 / 1 / 3 / 3;
+  align-self: start;
+  height: 22px;
+  background: var(--bn-panel-bg);
+  box-shadow: inset 0 -1px 0 var(--bn-border);
+}
+
+.bn-lanes__corner {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: block;
+  width: var(--bn-lane-label);
+  height: 100%;
+  background: var(--bn-panel-bg);
+}
+
+.bn-lanes__ticks {
+  position: absolute;
+  inset: 0 0 0 var(--bn-lane-label);
+}
+
+.bn-lanes__tick,
+.bn-lanes__now-label {
+  font-variant-numeric: tabular-nums;
+  position: absolute;
+  top: 3px;
+  left: 0;
+  color: var(--bn-faint);
+  white-space: nowrap;
+}
+
+.bn-lanes__tick {
+  padding-inline-start: 4px;
+}
+
+.bn-lanes__now-label {
+  translate: calc(-100% - 4px) 0;
+  padding-inline: 4px 0;
+  background: var(--bn-panel-bg);
+  color: var(--bn-muted);
+}
+
+.bn-lanes__labels {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  grid-area: 2 / 1 / 3 / 3;
+  justify-self: start;
+  width: var(--bn-lane-label);
+  background: var(--bn-panel-bg);
+  box-shadow: 1px 0 0 var(--bn-border);
+}
+
+.bn-lanes__label {
+  height: 28px;
+  overflow: hidden;
+  padding-inline: 12px 8px;
+  color: var(--bn-muted);
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bn-lanes__label[data-root="true"] {
+  color: var(--bn-text);
+  font-weight: 530;
+}
+
+.bn-lanes__track {
+  position: relative;
+  z-index: 0;
+  grid-area: 1 / 2 / 3 / 3;
+  isolation: isolate;
+  clip-path: inset(0 max(0px, calc(var(--bn-post-now) - 1px)) 0 0);
+}
+
+.bn-lanes__grid {
+  position: absolute;
+  top: 16px;
+  bottom: 0;
+  width: 1px;
+  background: var(--bn-border);
+}
+
+/* Above the blocks, so a connector stays visible where it meets its child. */
+.bn-lanes__links {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  overflow: visible;
+  clip-path: inset(0 var(--bn-post-now) 0 0);
+  pointer-events: none;
+}
+
+.bn-link {
+  fill: none;
+  stroke: var(--bn-muted);
+  stroke-linecap: round;
+  stroke-width: 1;
+  opacity: 0.48;
+}
+
+.bn-link[data-related="true"] {
+  stroke: var(--bn-accent);
+  opacity: 1;
+}
+
+.bn-link__path {
+  stroke-dasharray: 2 3;
+}
+
+.bn-link[data-kind="followup"] .bn-link__path {
+  stroke-dasharray: 0.5 3;
+}
+
+.bn-link__reveal {
+  fill: none;
+  stroke: white;
+  stroke-width: 4;
+  stroke-dasharray: 1 1;
+  animation: bn-link-in 220ms var(--bn-ease-out) both;
+}
+
+/* No stacking context here: blocks (1) sit under the connectors (2), labels (3) above both. */
+.bn-lanes__rows {
+  position: absolute;
+  inset: 22px 0 0;
+  pointer-events: none;
+}
+
+.bn-lane {
+  position: absolute;
+  inset-inline: 0;
+  height: 28px;
+  box-shadow: inset 0 -1px 0 var(--bn-border);
+}
+
+.bn-lane[data-root="true"] {
+  background: var(--bn-hover);
+}
+
+/* The block width a frame publishes; registered so Fit can animate it. */
+@property --bn-w {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+/* Done is neutral; live and failed executions carry the native state tones. */
+.bn-block {
+  --bn-tone: var(--bn-icon-faint);
+
+  position: absolute;
+  top: 4px;
+  z-index: 1;
+  width: var(--bn-w);
+  height: 20px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bn-layer-2);
+  box-shadow: inset 0 0 0 1px var(--bn-border-base);
+  color: var(--bn-muted);
+  line-height: 20px;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+
+.bn-block[data-status="running"] {
+  --bn-tone: var(--bn-accent);
+}
+
+.bn-block[data-status="waiting"] {
+  --bn-tone: var(--bn-warn);
+}
+
+.bn-block[data-status="failed"] {
+  --bn-tone: var(--bn-danger);
+}
+
+.bn-block:is([data-status="running"], [data-status="waiting"], [data-status="failed"]) {
+  background: color-mix(in srgb, var(--bn-tone) 16%, var(--bn-panel-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bn-tone) 42%, transparent);
+  color: var(--bn-text);
+}
+
+.bn-block[data-status="unknown"] {
+  background: transparent;
+  box-shadow: none;
+  outline: 1px dashed var(--bn-border-strong);
+  outline-offset: -1px;
+}
+
+/* A live execution reaches for now: a bright leading edge that grows each second. */
+.bn-block[data-live="true"] {
+  transition: width 1000ms linear;
+}
+
+/* Detail holds now still, so a width transition would trail the now line every tick. */
+.bn-lanes__scroll[data-scale="detail"] .bn-block[data-live="true"] {
+  transition: none;
+}
+
+.bn-block__end {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  background: var(--bn-tone);
+}
+
+.bn-block[data-status="waiting"] .bn-block__end {
+  width: 4px;
+  clip-path: polygon(0 32%, 100% 50%, 0 68%, 0 100%, 100% 100%, 100% 0%, 0 0%);
+}
+
+.bn-block[data-status="failed"] .bn-block__end {
+  inset: 1px 1px auto auto;
+  width: min(6px, 100%);
+  height: 6px;
+  clip-path: polygon(
+    0 14%,
+    18% 0,
+    50% 35%,
+    82% 0,
+    100% 14%,
+    66% 50%,
+    100% 86%,
+    82% 100%,
+    50% 65%,
+    18% 100%,
+    0 86%,
+    34% 50%
+  );
+}
+
+.bn-block[data-enter="true"] {
+  animation: bn-block-in 320ms var(--bn-ease) both;
+}
+
+.bn-block:focus-visible {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: 1px;
+}
+
+/*
+ * The label is its own layer inside the block: full tone while live or failed,
+ * muted when done or unknown, ellipsized before the next block.
+ */
+.bn-block__label {
+  position: absolute;
+  top: 4px;
+  z-index: 3;
+  max-width: min(var(--bn-label), var(--bn-w));
+  height: 20px;
+  overflow: hidden;
+  padding-inline: 6px 2px;
+  color: var(--bn-muted);
+  line-height: 20px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.bn-block__label > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bn-block__label:is([data-status="running"], [data-status="waiting"], [data-status="failed"]) {
+  color: var(--bn-text);
+}
+
+.bn-block__label[data-enter="true"] {
+  animation: bn-fade-in 240ms var(--bn-ease-out) 80ms both;
+}
+
+.bn-lanes__tip {
+  position: fixed;
+  inset: auto;
+  z-index: 10;
+  visibility: hidden;
+  width: max-content;
+  max-width: min(340px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--bn-border-base);
+  border-radius: 8px;
+  background: var(--bn-layer);
+  box-shadow: var(--v2-elevation-floating, var(--bn-raised));
+  color: var(--bn-text);
+  font-size: 12px;
+  line-height: 17px;
+  pointer-events: auto;
+}
+
+.bn-lanes__tip dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 14px;
+  margin: 0;
+  padding: 9px 12px;
+}
+
+.bn-lanes__tip dl > div {
+  display: grid;
+  grid-column: span 2;
+  grid-template-columns: subgrid;
+}
+
+.bn-lanes__tip dl > div:first-child {
+  margin-block-end: 4px;
+  padding-block-end: 7px;
+  border-bottom: 1px solid var(--bn-border);
+}
+
+.bn-lanes__tip dt {
+  color: var(--bn-muted);
+}
+
+.bn-lanes__tip dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-lanes__tip-text {
+  max-height: min(144px, 42dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bn-border-strong) transparent;
+  white-space: pre-wrap;
+}
+
+.bn-lanes__tip-text:focus-visible {
+  outline: 2px solid var(--bn-focus);
+  outline-offset: 2px;
+}
+
+/* Fit snaps geometry to whole pixels; let an actual move settle without trailing every tick. */
+.bn-lanes__scroll[data-scale="fit"]
+:is(.bn-block, .bn-block__label, .bn-lanes__tick, .bn-lanes__grid) {
+  transition: left 160ms var(--bn-ease-out);
+}
+
+/* One width value feeds both the block and its label, so a label can never
+   outrun the block while the live edge catches up over a second. */
+.bn-lanes__scroll[data-scale="fit"] .bn-block__frame {
+  transition: --bn-w 160ms var(--bn-ease-out);
+}
+
+.bn-lanes__scroll[data-scale="fit"] .bn-block__frame[data-live="true"] {
+  transition: --bn-w 1000ms linear;
+}
+
+.bn-lanes__now {
+  position: absolute;
+  top: 16px;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  width: 1px;
+  background: color-mix(in srgb, var(--bn-accent) 80%, transparent);
+}
+
+@keyframes bn-block-in {
+  from {
+    clip-path: inset(0 100% 0 0 round 4px);
+  }
+}
+
+@keyframes bn-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes bn-link-in {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Reduced motion ---------------------------------------------------------- */
+/*
+ * The host exposes the same choice as `data-motion="reduce"`; the media query
+ * covers a system setting. Both stop slides and beams without changing layout;
+ * the panel also mounts its ticker without slides and renders no beams.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .bn-panel *,
+  .bn-panel *::before,
+  .bn-panel *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+:root[data-motion="reduce"] .bn-panel *,
+:root[data-motion="reduce"] .bn-panel *::before,
+:root[data-motion="reduce"] .bn-panel *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}

@@ -15,6 +15,9 @@ Ask for, or run:
   preview stubs them.
 - For data changes: the store state that produces the value, and what happens
   when it is absent, zero or stale.
+- For settings or module changes: what happens before the first settings answer,
+  when the server part is unavailable, and when stored settings are corrupt or
+  partial.
 
 Do not accept "should work" as verification. If a check was not run, say which
 one and why.
@@ -22,17 +25,29 @@ one and why.
 ## Scope and architecture
 
 - [ ] Read-only: no mutating host API, no approval/answer path, no new control.
+      The plugin's own settings storage is the only write.
 - [ ] One session family: the routed root and direct subagents. No global view.
-- [ ] The host store is still the only state source. No second cache, event
-      subscription, polling loop or watcher.
+- [ ] Agent Fleet reads the host store as its only state source: no second
+      cache, event subscription, polling loop or watcher.
+- [ ] Modules never import each other; per-part files keep TUI and server code
+      out of the GUI bundle; `model/` stays pure.
+- [ ] Host imports per part: GUI = `@opencode/plugin/gui`,
+      `@opencode/plugin/rpc`, `@opencode/client/*`, `solid-js`; server =
+      `@opencode/plugin`, `@opencode/plugin/rpc`, Node/Bun built-ins; TUI =
+      `@opencode/plugin/tui`, `@opencode/plugin/rpc`, `solid-js`. New packages
+      are bundled or rejected.
+- [ ] Resource Monitor: every PID is in exactly one group; totals come from that
+      partition and no process is counted twice.
+- [ ] No defaults-on-failure: modules mount only after the first successful
+      settings answer; a failure logs once and retries with a new client.
 - [ ] Local state is presentation only.
-- [ ] `src/model/` stays framework-free; derivation has a unit test; `src/ui/`
-      renders view models and does not derive product data.
-- [ ] Host imports are limited to `@opencode/plugin/gui`, `@opencode/client/*`
-      (types and `solid`) and `solid-js`; new packages are bundled or rejected.
-- [ ] Timing is demand-driven: the one-second clock runs only while a member is
-      live, and diffs refresh from a completed turn unless it reports no changed
-      files. No speculative timers.
+- [ ] `src/modules/agent-fleet/model/` stays framework-free; derivation has a
+      unit test; `src/modules/agent-fleet/gui/` renders view models and does not
+      derive product data.
+- [ ] Timing is demand-driven: Agent Fleet's one-second clock runs only while a
+      member is live, and diffs refresh from a completed turn unless it reports
+      no changed files. Resource Monitor samples only in its collector while
+      enabled and subscribed. No speculative timers.
 - [ ] A bug fix names the root cause and adds a regression test. No blanket
       catches or watchdogs.
 
@@ -61,9 +76,9 @@ one and why.
 - [ ] Context: latest token-bearing assistant over the limit of the model that
       produced it; no ring for zero/unknown limits or after a completed
       compaction.
-- [ ] Lines are the session's cumulative diff, not exact per-agent attribution; the
-      card says so in a tooltip. An explicit empty snapshot skips the refresh but
-      keeps the last known count.
+- [ ] Lines are the session's whole cumulative diff, asked from its first user
+      message to its newest, not the newest turn and not exact per-agent
+      attribution; the card says so in a tooltip.
 - [ ] Effort comes only from the observed model variant.
 - [ ] Lanes: blocks come from assistant/idle boundaries, not event silence; past
       waiting is not drawn; handoffs need a confirmed child session id; no
@@ -101,9 +116,9 @@ These have produced real defects or are easy to get wrong:
 12. Rolling cost and token metrics: no roll on mount, unchanged value,
     theme/width change or reduced motion; only changed digits roll; the
     accessible text is the final formatted value.
-13. Line refresh: absent snapshot metadata still queries the diff; explicit
-    `files: []` keeps the last known cumulative count; a new completed turn with
-    changed files refetches, and an unchanged completed time does not.
+13. Line refresh: absent snapshot metadata still queries the diff; a completed
+    turn that reports no files still refetches the whole range; an unchanged
+    completed time and newest prompt do not.
 
 ## UI review
 

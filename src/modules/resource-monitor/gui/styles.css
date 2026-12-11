@@ -1,0 +1,368 @@
+/*
+ * Resource Monitor header widget. Every color is an OpenCode v2 theme token
+ * with a dark literal fallback, so the widget follows light and dark schemes by
+ * construction. Classes are namespaced `bn-rm-`; nothing reaches host
+ * components outside `.bn-rm`.
+ */
+.bn-rm,
+.bn-rm *,
+.bn-rm *::before,
+.bn-rm *::after {
+  box-sizing: border-box;
+}
+
+.bn-rm {
+  --bn-rm-text: var(--v2-text-text-base, #fafafa);
+  --bn-rm-muted: var(--v2-text-text-muted, #aeaeae);
+  --bn-rm-faint: var(--v2-text-text-faint, #808080);
+  --bn-rm-icon: var(--v2-icon-icon-muted, #808080);
+  --bn-rm-border: var(--v2-border-border-muted, #ffffff14);
+  --bn-rm-border-base: var(--v2-border-border-base, #ffffff1a);
+  --bn-rm-layer: var(--v2-background-bg-layer-01, #242424);
+  --bn-rm-hover: var(--v2-overlay-simple-overlay-hover, #ffffff0f);
+  --bn-rm-focus: var(--v2-border-border-focus, #7698fd);
+  --bn-rm-accent: var(--v2-icon-icon-accent, #a2bcff);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: var(--bn-rm-muted);
+  /*
+   * The host centers `.session-header-actions` against the title, and the title
+   * is 13px/530 on a 16px line in a 28px button. Matching that geometry puts
+   * the readout's baseline on the title's without reaching into the host row.
+   */
+  font: inherit;
+  font-size: 13px;
+  font-weight: 530;
+  line-height: var(--line-height-compact, 16px);
+  letter-spacing: -0.04px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-rm__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  /* Same 6px vertical padding and 16px line box as the host's title button. */
+  padding: 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .bn-rm__button:hover {
+    background: var(--bn-rm-hover);
+  }
+}
+
+.bn-rm__button[aria-expanded="true"] {
+  background: var(--bn-rm-hover);
+}
+
+.bn-rm__button:focus-visible {
+  outline: 2px solid var(--bn-rm-focus);
+  outline-offset: -2px;
+}
+
+.bn-rm__metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bn-rm__icon {
+  flex: none;
+  color: var(--bn-rm-icon);
+}
+
+.bn-rm__cpu {
+  color: var(--bn-rm-text);
+}
+
+.bn-rm__popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  width: 344px;
+  padding: 10px;
+  border: 1px solid var(--bn-rm-border-base);
+  border-radius: 8px;
+  background: var(--bn-rm-layer);
+  color: var(--bn-rm-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.bn-rm__charts {
+  display: grid;
+  /* The scale column takes its widest label; both plots start at that edge. */
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 2px;
+}
+
+.bn-rm__series {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-template-rows: auto 34px;
+  grid-column: 1 / -1;
+  column-gap: 6px;
+  row-gap: 2px;
+}
+
+.bn-rm__series + .bn-rm__series {
+  margin-top: 5px;
+}
+
+.bn-rm__series-label {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--bn-rm-faint);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.bn-rm__scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  grid-column: 1;
+  grid-row: 2;
+  color: var(--bn-rm-faint);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-rm__chart {
+  display: block;
+  grid-column: 2;
+  grid-row: 2;
+  width: 100%;
+  height: 34px;
+  overflow: visible;
+}
+
+.bn-rm__grid path {
+  stroke: var(--bn-rm-faint);
+  stroke-width: 1;
+  opacity: 0.22;
+  vector-effect: non-scaling-stroke;
+}
+
+.bn-rm__line {
+  stroke: var(--bn-rm-accent);
+  stroke-width: 1.5;
+}
+
+.bn-rm__axis {
+  display: flex;
+  justify-content: space-between;
+  grid-column: 2;
+  color: var(--bn-rm-faint);
+  font-size: 11px;
+  line-height: 12px;
+}
+
+.bn-rm__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 22px;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid var(--bn-rm-border);
+}
+
+.bn-rm__head-label {
+  color: var(--bn-rm-faint);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.bn-rm__icon-button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--bn-rm-icon);
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .bn-rm__icon-button:hover {
+    background: var(--bn-rm-hover);
+    color: var(--bn-rm-text);
+  }
+}
+
+.bn-rm__icon-button:focus-visible {
+  outline: 2px solid var(--bn-rm-focus);
+  outline-offset: -2px;
+}
+
+.bn-rm__groups {
+  display: grid;
+  gap: 0;
+  max-height: 216px;
+  margin: 2px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+/* A deep group can hide dozens of rows; a visible thumb says the list scrolls. */
+.bn-rm__groups::-webkit-scrollbar {
+  width: 6px;
+}
+
+.bn-rm__groups::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--bn-rm-border-base);
+}
+
+.bn-rm__groups::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.bn-rm__group {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 44px 58px;
+  column-gap: 6px;
+  align-items: center;
+  width: 100%;
+  height: 22px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .bn-rm__group:not(:disabled):hover {
+    background: var(--bn-rm-hover);
+  }
+}
+
+.bn-rm__group:disabled {
+  color: var(--bn-rm-muted);
+}
+
+.bn-rm__group:focus-visible {
+  outline: 2px solid var(--bn-rm-focus);
+  outline-offset: -2px;
+}
+
+.bn-rm__chevron {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--bn-rm-faint);
+}
+
+.bn-rm__chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bn-rm__group-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bn-rm-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bn-rm__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-rm__num--dim {
+  color: var(--bn-rm-faint);
+}
+
+.bn-rm__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bn-rm__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 58px;
+  column-gap: 6px;
+  align-items: baseline;
+  min-height: 20px;
+  padding-right: 2px;
+}
+
+.bn-rm__row-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bn-rm-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bn-rm__pid {
+  color: var(--bn-rm-faint);
+}
+
+/* The host tooltip adds its own trigger wrapper; this slot owns the grid line. */
+.bn-rm__row-detail-slot {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.bn-rm__row-detail {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: 2px;
+  color: var(--bn-rm-faint);
+  font-size: 11px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * The host tooltip is a compact inline-flex row with no width of its own, so a
+ * long plugin list would run past the viewport. A block child bounds it and
+ * lets the names wrap; the tooltip stays a portal, outside our popover.
+ */
+.bn-rm__tip {
+  display: block;
+  max-width: min(320px, calc(100vw - 24px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bn-rm__system {
+  margin: 8px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--bn-rm-border);
+  color: var(--bn-rm-faint);
+}
