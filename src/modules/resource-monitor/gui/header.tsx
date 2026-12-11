@@ -230,9 +230,9 @@ export function ResourceHeader(props: ResourceHeaderProps) {
                                   <span class="bn-rm__num bn-rm__num--dim">{row.memory}</span>
                                   <Show when={row.detail}>
                                     {(detail) => (
-                                      <span class="bn-rm__row-detail" title={detail()}>
-                                        {detail()}
-                                      </span>
+                                      <Tooltip value={detail()}>
+                                        <span class="bn-rm__row-detail">{detail()}</span>
+                                      </Tooltip>
                                     )}
                                   </Show>
                                 </li>

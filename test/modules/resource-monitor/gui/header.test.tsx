@@ -25,7 +25,7 @@ const rows: readonly ComponentRow[] = [
     key: "runtime:20",
     group: "opencode",
     label: "Server + JS plugins (shared runtime)",
-    detail: "hindsight",
+    detail: "opencode-bastion, superpowers, oh-my-opencode-slim",
     depth: 1,
     cpuPct: 2,
     memory: 100 * MB,
@@ -186,7 +186,9 @@ describe("ResourceHeader", () => {
       (label) => label.textContent,
     );
     expect(labels).toEqual(["OpenCode.exe · pid 10", "Server + JS plugins (shared runtime)"]);
-    expect(popover(host).querySelector(".bn-rm__row-detail")?.textContent).toBe("hindsight");
+    expect(popover(host).querySelector(".bn-rm__row-detail")?.textContent).toBe(
+      "opencode-bastion, superpowers, oh-my-opencode-slim",
+    );
     expect(window.localStorage.getItem("bn.resource-monitor.groups")).toBe("opencode");
   });
 
@@ -200,6 +202,18 @@ describe("ResourceHeader", () => {
     expect(process?.querySelector(".bn-rm__pid")?.textContent).toBe(" · pid 10");
     expect(process?.textContent).toBe("OpenCode.exe · pid 10");
     expect(runtime?.querySelector(".bn-rm__pid")).toBeNull();
+  });
+
+  it("shows the whole plugin list in a tooltip when the runtime row is cut", async () => {
+    const host = mount({ value: sample });
+    open(host);
+    await Promise.resolve();
+    click(popover(host).querySelectorAll(".bn-rm__group")[0]);
+    await Promise.resolve();
+    const detail = popover(host).querySelector(".bn-rm__row-detail");
+    expect(detail?.parentElement?.getAttribute("data-tooltip")).toBe(
+      "opencode-bastion, superpowers, oh-my-opencode-slim",
+    );
   });
 
   it("opens a group that has only remote rows, with its subtotal still a dash", async () => {

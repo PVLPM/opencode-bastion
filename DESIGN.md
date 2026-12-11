@@ -491,7 +491,8 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   - OpenCode: the Desktop processes, then one
     `Server + JS plugins (shared runtime)` row whose second line lists the
     loaded plugin names (no per-plugin numbers, D10), then each process a
-    plugin launched as its own row.
+    plugin launched as its own row. The list is cut with an ellipsis when it
+    does not fit; a host tooltip on hover or focus shows it whole.
   - Agent harnesses and MCP servers: one row per process or instance. A
     configured remote MCP is a row reading
     `<name> (remote MCP): no local CPU/RAM`, because there is nothing local to
