@@ -109,7 +109,7 @@ pnpm build
 
 This writes the Desktop bundle `dist/gui-experimental.cjs`, exposed as
 `./gui-experimental`, and the ESM parts `dist/server.js`, `dist/rpc.js` and
-`dist/tui.js` (plus the `dist/settings.js` chunk they share), exposed as `.`,
+`dist/tui.js` (plus the `dist/shared.js` chunk they share), exposed as `.`,
 `./rpc` and `./tui`. The parts come from `vite.parts.config.ts`. Solid (and its
 subpaths), OpenTUI, the OpenCode SDK and `node:*` built-ins stay external
 because the host provides them.

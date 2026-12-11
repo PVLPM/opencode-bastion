@@ -43,7 +43,7 @@ const allowedFiles = [
   "dist/gui-experimental.cjs",
   "dist/rpc.js",
   "dist/server.js",
-  "dist/settings.js",
+  "dist/shared.js",
   "dist/tui.js",
   "package.json",
 ];
@@ -112,5 +112,5 @@ if (manifestPath) {
 }
 
 console.log(
-  `npm contents verified: ${files.length} files (dist/server.js, dist/rpc.js, dist/tui.js, dist/settings.js and dist/gui-experimental.cjs plus package.json, README.md, and LICENSE) with no source maps or build-only assets.`,
+  `npm contents verified: ${files.length} files (dist/server.js, dist/rpc.js, dist/tui.js, dist/shared.js and dist/gui-experimental.cjs plus package.json, README.md, and LICENSE) with no source maps or build-only assets.`,
 );

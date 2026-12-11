@@ -198,7 +198,7 @@ export const setProp = () => {};
     "dist/server.js",
     "dist/rpc.js",
     "dist/tui.js",
-    "dist/settings.js",
+    "dist/shared.js",
     "dist/gui-experimental.cjs",
     "LICENSE",
     "README.md",

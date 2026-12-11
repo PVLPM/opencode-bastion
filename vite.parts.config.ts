@@ -13,7 +13,7 @@ export default defineConfig({
     },
     rollupOptions: {
       external: [/^@opencode\//, /^@opentui\//, /^solid-js(\/|$)/, /^node:/, /^bun:/],
-      output: { entryFileNames: "[name].js", chunkFileNames: "[name].js" },
+      output: { entryFileNames: "[name].js", chunkFileNames: "shared.js" },
     },
     emptyOutDir: false,
     sourcemap: false,

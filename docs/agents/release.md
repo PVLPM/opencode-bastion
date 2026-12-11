@@ -85,7 +85,7 @@ permitted.
 ## Package contents
 
 The tarball ships exactly eight files: `LICENSE`, `README.md`, `package.json`,
-`dist/server.js`, `dist/rpc.js`, `dist/tui.js`, `dist/settings.js` and
+`dist/server.js`, `dist/rpc.js`, `dist/tui.js`, `dist/shared.js` and
 `dist/gui-experimental.cjs`. Source maps, `src`, `docs`, `preview`, `scripts`,
 `test` and `.github` are rejected by `verify-package-contents.mjs`, which also
 enforces the four `exports` entries (`.`, `./rpc`, `./tui`, `./gui-experimental`),
