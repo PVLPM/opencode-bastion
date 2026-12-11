@@ -99,15 +99,23 @@
 
 .bn-rm__charts {
   display: grid;
-  gap: 7px;
+  /* The scale column takes its widest label; both plots start at that edge. */
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 2px;
 }
 
 .bn-rm__series {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-columns: subgrid;
   grid-template-rows: auto 34px;
+  grid-column: 1 / -1;
   column-gap: 6px;
   row-gap: 2px;
+}
+
+.bn-rm__series + .bn-rm__series {
+  margin-top: 5px;
 }
 
 .bn-rm__series-label {
@@ -126,7 +134,8 @@
   grid-row: 2;
   color: var(--bn-rm-faint);
   font-size: 11px;
-  line-height: 10px;
+  line-height: 14px;
+  white-space: nowrap;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -155,7 +164,7 @@
 .bn-rm__axis {
   display: flex;
   justify-content: space-between;
-  padding-left: 62px;
+  grid-column: 2;
   color: var(--bn-rm-faint);
   font-size: 11px;
   line-height: 12px;
