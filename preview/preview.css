@@ -263,28 +263,27 @@ button {
   padding: 12px;
 }
 
-/* The gallery's stand-in for the host Tooltip: text on hover, no timing. */
-.pv-tip {
-  position: relative;
-}
-
-.pv-tip:hover::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 20;
+/*
+ * The gallery's stand-in for the host Tooltip: a portaled fixed bubble so no
+ * popover or scroll container clips it, clamped to the viewport and wrapped at
+ * the real compact tooltip's 320 px bound.
+ */
+.pv-tip-bubble {
+  position: fixed;
+  z-index: 1000;
   width: max-content;
-  max-width: 320px;
-  padding: 5px 8px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 4px 6px;
   border: 1px solid var(--v2-border-border-muted, #3a3a3f);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--v2-background-bg-layer-02, #2e2e2e);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 35%);
+  box-shadow: 0 8px 24px -8px #000c;
   color: var(--v2-text-text-base, #eee);
-  font-size: 11.5px;
-  line-height: 15px;
+  font-size: 11px;
+  font-weight: 530;
+  line-height: 1.2;
   white-space: normal;
+  overflow-wrap: anywhere;
   text-align: left;
   pointer-events: none;
 }
@@ -296,11 +295,4 @@ button {
 
 .pv-tip > .bn-rm__row-detail {
   display: block;
-}
-
-/* The expand-all button sits at the popover's right edge, so its bubble opens
-   leftwards instead of clipping on the frame. */
-.bn-rm__head .pv-tip::after {
-  right: 0;
-  left: auto;
 }

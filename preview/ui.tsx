@@ -5,6 +5,8 @@ import type {
   UiLoaderProps,
   UiTooltipProps,
 } from "@opencode/plugin/gui";
+import { Show, createSignal, onCleanup, onMount } from "solid-js";
+import { Portal } from "solid-js/web";
 
 function iconPath(name: IconName): string {
   switch (name) {
@@ -48,6 +50,72 @@ function iconSize(size: UiIconProps["size"]): number {
   }
 }
 
+/**
+ * The host's tooltip is a portal in the top layer, so a scroll container cannot
+ * clip it. This stand-in portals a fixed bubble, opens above the trigger and
+ * flips below near the top of the viewport, clamps to the sides, and wraps at
+ * the same 320 px bound as the real compact tooltip.
+ */
+function PreviewTooltip(props: UiTooltipProps) {
+  const [open, setOpen] = createSignal(false);
+  const [spot, setSpot] = createSignal({ left: 0, top: 0, below: 0, up: false, width: 320 });
+  let trigger: HTMLSpanElement | undefined;
+
+  const hide = (): void => setOpen(false);
+  const show = (): void => {
+    if (trigger === undefined) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 24);
+    setSpot({
+      left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
+      top: rect.top - 6,
+      below: rect.bottom + 6,
+      up: rect.top > 108,
+      width,
+    });
+    setOpen(true);
+  };
+  onMount(() => {
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    onCleanup(() => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    });
+  });
+
+  return (
+    <>
+      <span
+        ref={trigger}
+        class="pv-tip"
+        onPointerEnter={show}
+        onPointerLeave={hide}
+        onFocusIn={show}
+        onFocusOut={hide}
+      >
+        {props.children}
+      </span>
+      <Show when={open()}>
+        <Portal>
+          <span
+            class="pv-tip-bubble"
+            role="tooltip"
+            style={{
+              left: `${spot().left}px`,
+              "max-width": `${spot().width}px`,
+              top: `${spot().up ? spot().top : spot().below}px`,
+              transform: spot().up ? "translateY(-100%)" : "none",
+            }}
+          >
+            {props.value}
+          </span>
+        </Portal>
+      </Show>
+    </>
+  );
+}
+
 export const ui: Pick<Ui, "Icon" | "Tooltip" | "Loader"> = {
   Icon: (props: UiIconProps) => (
     <svg
@@ -65,11 +133,6 @@ export const ui: Pick<Ui, "Icon" | "Tooltip" | "Loader"> = {
       <path d={iconPath(props.name)} />
     </svg>
   ),
-  // A simple hover bubble: the host's real tooltip is a popper the gallery cannot load.
-  Tooltip: (props: UiTooltipProps) => (
-    <span class="pv-tip" data-tip={String(props.value)}>
-      {props.children}
-    </span>
-  ),
+  Tooltip: (props: UiTooltipProps) => <PreviewTooltip {...props} />,
   Loader: (props: UiLoaderProps) => <span class={props.class} data-preview-loader="true" />,
 };

@@ -97,10 +97,9 @@ Useful URLs and controls:
 
 Preview limitations, so you do not chase ghosts:
 
-- The preview's host `Tooltip` stub paints a plain hover bubble below the
-  trigger (`preview/ui.tsx`), not the host's popper; placement near a frame
-  edge is therefore approximate, and status, cost and context tooltips still
-  need Desktop. The custom lane popover does render in the preview.
+- The preview's host `Tooltip` stub portals a fixed bubble and clamps it to the
+  viewport (`preview/ui.tsx`), but it is not the host's popper; exact placement
+  still needs Desktop. The custom lane popover does render in the preview.
 - `preview/fonts/` is gitignored. A fresh clone falls back to the system sans
   stack; glyph widths may differ from screenshots taken with Inter installed.
 - `preview/.screens/` is gitignored for local screenshot captures.

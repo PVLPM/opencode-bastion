@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +11,8 @@ import type {
   ResourceSample,
 } from "../../../../src/modules/resource-monitor/model/types";
 import { uiStub } from "./ui-stub";
+
+const styles = readFileSync("src/modules/resource-monitor/gui/styles.css", "utf8");
 
 const MB = 1024 * 1024;
 
@@ -204,16 +208,20 @@ describe("ResourceHeader", () => {
     expect(runtime?.querySelector(".bn-rm__pid")).toBeNull();
   });
 
-  it("shows the whole plugin list in a tooltip when the runtime row is cut", async () => {
+  it("wraps the whole plugin list in a viewport-bounded tooltip", async () => {
     const host = mount({ value: sample });
     open(host);
     await Promise.resolve();
     click(popover(host).querySelectorAll(".bn-rm__group")[0]);
     await Promise.resolve();
     const detail = popover(host).querySelector(".bn-rm__row-detail");
-    expect(detail?.parentElement?.getAttribute("data-tooltip")).toBe(
-      "opencode-bastion, superpowers, oh-my-opencode-slim",
+    const tip = detail?.parentElement?.querySelector(".bn-rm__tip");
+    expect(tip?.textContent).toBe("opencode-bastion, superpowers, oh-my-opencode-slim");
+    expect(styles).toMatch(
+      /\.bn-rm__tip\s*\{[^}]*max-width:\s*min\(320px,\s*calc\(100vw - 24px\)\)/u,
     );
+    expect(styles).toMatch(/\.bn-rm__tip\s*\{[^}]*white-space:\s*normal/u);
+    expect(styles).toMatch(/\.bn-rm__tip\s*\{[^}]*overflow-wrap:\s*anywhere/u);
   });
 
   it("opens a group that has only remote rows, with its subtotal still a dash", async () => {

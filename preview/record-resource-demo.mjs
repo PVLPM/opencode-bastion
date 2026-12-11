@@ -132,17 +132,31 @@ try {
   await page.screenshot({ path: path.join(screens, "still-2-opencode.png") });
 
   await page.locator(".bn-rm__row-detail").first().hover();
-  const tooltip = await page
-    .locator(".bn-rm__row-detail")
-    .first()
-    .evaluate((element) => {
-      const tip = element.closest(".pv-tip");
-      if (tip === null) return null;
-      const style = getComputedStyle(tip, "::after");
-      return { content: style.content, display: style.display };
-    });
-  if (tooltip === null || tooltip.content === "none" || tooltip.content === '""') {
-    throw new Error(`The plugin tooltip did not show: ${JSON.stringify(tooltip)}`);
+  const bubble = page.locator(".pv-tip-bubble");
+  await bubble.waitFor({ state: "visible" });
+  const tooltip = await bubble.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return {
+      text: element.textContent ?? "",
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+    };
+  });
+  if (
+    !tooltip.text.includes("oh-my-opencode-slim") ||
+    !tooltip.text.includes("opencode-quota-gui")
+  ) {
+    throw new Error(`The plugin tooltip is truncated: ${JSON.stringify(tooltip.text)}`);
+  }
+  if (
+    tooltip.left < 0 ||
+    tooltip.top < 0 ||
+    tooltip.right > VIEWPORT.width ||
+    tooltip.bottom > VIEWPORT.height
+  ) {
+    throw new Error(`The plugin tooltip is clipped: ${JSON.stringify(tooltip)}`);
   }
   await page.waitForTimeout(1_800);
   await page.screenshot({ path: path.join(screens, "still-3-tooltip.png") });

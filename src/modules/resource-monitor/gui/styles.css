@@ -338,6 +338,18 @@
   white-space: nowrap;
 }
 
+/*
+ * The host tooltip is a compact inline-flex row with no width of its own, so a
+ * long plugin list would run past the viewport. A block child bounds it and
+ * lets the names wrap; the tooltip stays a portal, outside our popover.
+ */
+.bn-rm__tip {
+  display: block;
+  max-width: min(320px, calc(100vw - 24px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .bn-rm__system {
   margin: 8px 0 0;
   padding-top: 7px;
