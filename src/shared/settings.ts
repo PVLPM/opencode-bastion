@@ -20,7 +20,7 @@ function isBoolean(value: StoredValue | undefined): value is boolean {
   return value === true || value === false;
 }
 
-function isJsonObject(
+export function isJsonObject(
   value: StoredValue | undefined,
 ): value is { readonly [key: string]: StoredValue } {
   return Object.prototype.toString.call(value) === "[object Object]";

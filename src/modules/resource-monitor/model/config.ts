@@ -1,4 +1,4 @@
-import type { StoredValue } from "../../../shared/settings";
+import { isJsonObject, type StoredValue } from "../../../shared/settings";
 import type { Endpoint, McpTarget } from "./attribution";
 
 const LOCALHOST_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})(?:\/|$)/iu;
@@ -11,12 +11,6 @@ export interface ParsedConfig {
 }
 
 const EMPTY: ParsedConfig = { mcp: [], endpoints: [], plugins: [] };
-
-function isRecord(
-  value: StoredValue | undefined,
-): value is { readonly [key: string]: StoredValue } {
-  return Object.prototype.toString.call(value) === "[object Object]";
-}
 
 /** `String` reproduces a string verbatim; every other JSON value changes under it. */
 function textValue(value: StoredValue | undefined): string | undefined {
@@ -93,15 +87,15 @@ export function parseConfig(value: StoredValue | undefined): ParsedConfig {
   const endpoints = new Map<number, Endpoint>();
   const plugins = new Set<string>();
   for (const document of value) {
-    if (!isRecord(document)) continue;
+    if (!isJsonObject(document)) continue;
     const info = document.info;
-    if (!isRecord(info)) continue;
+    if (!isJsonObject(info)) continue;
 
     const mcpInfo = info.mcp;
-    const servers = isRecord(mcpInfo) ? mcpInfo.servers : undefined;
-    if (isRecord(servers)) {
+    const servers = isJsonObject(mcpInfo) ? mcpInfo.servers : undefined;
+    if (isJsonObject(servers)) {
       for (const [name, entry] of Object.entries(servers)) {
-        if (!isRecord(entry)) continue;
+        if (!isJsonObject(entry)) continue;
         const type = textValue(entry.type);
         if (type === "local") {
           const command = stringList(entry.command);
@@ -120,14 +114,14 @@ export function parseConfig(value: StoredValue | undefined): ParsedConfig {
     if (Array.isArray(infoPlugins)) {
       for (const plugin of infoPlugins) {
         const name =
-          textValue(plugin) ?? (isRecord(plugin) ? textValue(plugin.package) : undefined);
+          textValue(plugin) ?? (isJsonObject(plugin) ? textValue(plugin.package) : undefined);
         if (name === undefined || name === "") continue;
         const short = shortPlugin(name);
         if (short === "") continue;
         plugins.add(short);
-        if (!isRecord(plugin)) continue;
+        if (!isJsonObject(plugin)) continue;
         const options = plugin.options;
-        if (!isRecord(options)) continue;
+        if (!isJsonObject(options)) continue;
         for (const text of optionStrings(options)) {
           const port = localPort(text);
           if (port !== undefined && !endpoints.has(port))

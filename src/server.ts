@@ -8,13 +8,9 @@ import {
 } from "./modules/resource-monitor/model/parse";
 import { currentResourceMonitor, resourceMonitorServer } from "./modules/resource-monitor/server";
 import { BastionRpc } from "./rpc";
+import { log } from "./shared/log";
 import { createModuleHost } from "./shared/module";
 import { createSettingsStore, parsePatch, type StoredValue } from "./shared/settings";
-
-// The module host's messages already carry the prefix.
-function log(message: string, cause: unknown): void {
-  console.error(message.startsWith("[bastion]") ? message : `[bastion] ${message}`, cause);
-}
 
 function clientOf(input: StoredValue | undefined): string {
   const client = parseResourceClient(input);

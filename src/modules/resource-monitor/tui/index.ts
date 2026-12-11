@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { createSignal } from "solid-js";
 
 import { BastionRpc } from "../../../rpc";
+import { log } from "../../../shared/log";
 import type { Module } from "../../../shared/module";
 import type { StoredValue } from "../../../shared/settings";
 import { createResourceClient } from "../client";
@@ -9,10 +10,6 @@ import type { Selection } from "../model/details-lines";
 import { openResourceDetails } from "./details";
 import { expandedStore } from "./expanded";
 import { resourceFooter } from "./status";
-
-const log = (message: string, cause: unknown): void => {
-  console.error(`[bastion] ${message}`, cause);
-};
 
 export type ResourceMonitorTuiContext = Pick<
   Plugin.Context,

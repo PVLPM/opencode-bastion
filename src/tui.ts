@@ -4,15 +4,11 @@ import { createSignal } from "solid-js";
 import { agentFleetTui, type FleetTuiContext } from "./modules/agent-fleet/tui";
 import { type ResourceMonitorTuiContext, resourceMonitorTui } from "./modules/resource-monitor/tui";
 import { BastionRpc } from "./rpc";
+import { log } from "./shared/log";
 import { createModuleHost } from "./shared/module";
 import type { Settings } from "./shared/settings";
 import { watchSettings } from "./shared/settings-client";
 import { toggleCommands } from "./shared/toggle-commands";
-
-// The module host's messages already carry the prefix.
-function log(message: string, cause: unknown): void {
-  console.error(message.startsWith("[bastion]") ? message : `[bastion] ${message}`, cause);
-}
 
 export default Plugin.define({
   id: "opencode-bastion",
