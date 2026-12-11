@@ -99,6 +99,13 @@ try {
 
   const readout = page.locator(".bn-rm__button");
   await readout.waitFor({ state: "visible" });
+  await page.locator(".pv-rm-demo").waitFor({ state: "visible" });
+  // The video starts at page creation, before the first paint. Two frames and a
+  // short settle put the trim point on a rendered scene instead of white.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  await page.waitForTimeout(250);
 
   startedAt = Date.now();
   await page.evaluate(() => window.__bastionRmDemo?.start());
@@ -212,7 +219,9 @@ try {
 const timing = JSON.parse(await readFile(timingPath, "utf8"));
 const started = (timing.startedAt - timing.pageCreatedAt) / 1000;
 const finished = (timing.finishedAt - timing.pageCreatedAt) / 1000;
-const trim = Math.max(0, started - 0.2);
+// No lead-in: the pre-paint part of the video is white, and the scene is already
+// on screen at `startedAt` thanks to the render settle above.
+const trim = Math.max(0, started);
 const end = Math.max(trim + 1, finished);
 const duration = end - trim;
 
@@ -260,4 +269,36 @@ const probe = spawnSync(
 );
 if (probe.status !== 0) throw new Error(probe.stderr);
 console.log(probe.stdout.trim());
+
+/** A blank document's first frame is white; the scene's is not. */
+function firstFrameBrightness(file) {
+  const result = spawnSync(
+    "ffmpeg",
+    [
+      "-v",
+      "info",
+      "-i",
+      file,
+      "-vf",
+      "signalstats,metadata=print",
+      "-frames:v",
+      "1",
+      "-f",
+      "null",
+      "-",
+    ],
+    { encoding: "utf8" },
+  );
+  const match = /lavfi\.signalstats\.YAVG=([\d.]+)/u.exec(`${result.stdout}${result.stderr}`);
+  if (result.status !== 0 || match === null) {
+    throw new Error("Could not read the encoded WebP's first frame.");
+  }
+  return Number(match[1]);
+}
+
+const brightness = firstFrameBrightness(webpPath);
+if (brightness > 250) {
+  throw new Error(`The first frame is a blank page (brightness ${brightness}).`);
+}
+console.log(`first frame brightness ${brightness}`);
 console.log(`webp ${await fileSize(webpPath)} at ${webpPath}`);
