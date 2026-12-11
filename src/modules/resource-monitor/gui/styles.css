@@ -26,23 +26,26 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  /* A flex row aligns the readout with the session title's text baseline, not its box center. */
-  align-self: baseline;
   color: var(--bn-rm-muted);
-  /* The readout sits beside the session title, so it borrows the host's own face. */
+  /*
+   * The host centers `.session-header-actions` against the title, and the title
+   * is 13px/530 on a 16px line in a 28px button. Matching that geometry puts
+   * the readout's baseline on the title's without reaching into the host row.
+   */
   font: inherit;
-  font-size: 12px;
-  font-weight: 440;
-  line-height: 1;
+  font-size: 13px;
+  font-weight: 530;
+  line-height: var(--line-height-compact, 16px);
+  letter-spacing: -0.04px;
   font-variant-numeric: tabular-nums;
 }
 
 .bn-rm__button {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  /* A 22px target built from symmetric padding; a fixed height put the text at the box top. */
-  padding: 5px 6px;
+  /* Same 6px vertical padding and 16px line box as the host's title button. */
+  padding: 6px;
   border: 0;
   border-radius: 4px;
   background: transparent;
