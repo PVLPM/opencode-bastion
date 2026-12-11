@@ -15,7 +15,7 @@ lanes, charts and breakdowns are the production UI and model. Nothing in
 The Desktop scenes exist only in the preview (`?demo=1` and `?demo=resource`).
 The TUI recordings run an isolated OpenCode against a local mock model and the
 built plugin from this worktree; the Resource Monitor window replays a real
-collector snapshot, so its process rows are real and its charts are not.
+collector snapshot, so its rows and charts are real recorded data, not live.
 
 ## Desktop recording
 
@@ -119,7 +119,7 @@ role name, expand-all opens four groups, and the popover stays inside the
 surface; it exits non-zero otherwise. Raw video and stills stay in
 `preview/.screens/rm-demo/`.
 
-The committed WebP is `640 × 560`, about 11.6 s and 0.20 MB.
+The committed WebP is `640 × 560`, about 9.5 s and 0.20 MB.
 
 ### Review the encoded WebP
 
