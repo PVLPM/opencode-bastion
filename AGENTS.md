@@ -169,5 +169,7 @@ Targeted runs are fine while working; the full gate is required before handoff.
   lazily only when an estimate is needed; failure means no estimate. Adding
   telemetry or another network source is a product decision for the maintainer,
   not an incidental change.
-- Read-only means read-only: no code path may call a mutating host API. The
-  plugin's own settings storage is the one write.
+- Read-only means read-only: no code path may call a mutating host API. Only the
+  plugin's own settings storage and its presentation state are written: Agent
+  Lanes zoom and Resource Monitor group disclosures in the window's
+  `localStorage`, and the TUI's expanded groups in `ctx.storage`.
