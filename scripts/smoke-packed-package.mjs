@@ -16,6 +16,25 @@ if (nodeMajor !== 22 && nodeMajor !== 24) {
   process.exit(1);
 }
 
+/**
+ * The packed server part imports `bun:ffi` through the Resource Monitor collectors, and Bun is
+ * the runtime the host loads it in. On Windows the npm Bun shim is a `.cmd` beside a nested
+ * `bun.exe` that Node cannot spawn by name, so fall back to that binary.
+ */
+function bunExecutable() {
+  const candidates = ["bun"];
+  if (process.platform === "win32" && process.env.APPDATA) {
+    candidates.push(path.join(process.env.APPDATA, "npm", "node_modules", "bun", "bin", "bun.exe"));
+  }
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ["--version"], { encoding: "utf8" });
+    if (!probe.error && probe.status === 0) return candidate;
+  }
+  throw new Error(
+    "The packed server part must be imported under Bun, as the OpenCode host does; install Bun 1.4.4 or put it on PATH.",
+  );
+}
+
 function run(command, args, cwd) {
   const result = spawnSync(command, args, {
     cwd,
@@ -50,6 +69,7 @@ async function listFiles(directory) {
   return files;
 }
 
+const bun = bunExecutable();
 const artifact = await verifyReleaseArtifact(inputPath);
 const tarballSize = (await stat(artifact.tarballPath)).size;
 const sizeLimit = 1024 * 1024;
@@ -152,8 +172,11 @@ exports.usePanel = () => ({ visible: () => false });
     `export const createComponent = () => {};
 export const createElement = () => ({});
 export const createTextNode = () => ({});
+export const effect = () => {};
 export const insert = () => {};
 export const insertNode = () => {};
+export const memo = (component) => component;
+export const mergeProps = (...sources) => Object.assign({}, ...sources);
 export const setProp = () => {};
 `,
     "utf8",
@@ -206,16 +229,27 @@ export const setProp = () => {};
 
   // The server, RPC and TUI parts are ESM the host loads beside the GUI bundle; the same stub
   // stands in for the host packages, so importing each one proves its export shape and id.
-  const partsCheck = `
+  // The RPC and TUI parts load under Node; the server part imports bun:ffi, so only Bun, the
+  // host's runtime, resolves it.
+  const rpcAndTuiCheck = `
     const assert = await import("node:assert/strict");
-    const server = (await import("opencode-bastion")).default;
-    assert.equal(server.id, "opencode-bastion");
     const rpc = await import("opencode-bastion/rpc");
     assert.equal(rpc.BastionRpc.id, "opencode-bastion");
     const tui = (await import("opencode-bastion/tui")).default;
     assert.equal(tui.id, "opencode-bastion");
   `;
-  run(process.execPath, ["--input-type=module", "--eval", partsCheck], workdir);
+  run(process.execPath, ["--input-type=module", "--eval", rpcAndTuiCheck], workdir);
+
+  const serverCheckPath = path.join(workdir, "server-parts-check.mjs");
+  await writeFile(
+    serverCheckPath,
+    `const assert = await import("node:assert/strict");
+const server = (await import("opencode-bastion")).default;
+assert.equal(server.id, "opencode-bastion");
+`,
+    "utf8",
+  );
+  run(bun, [serverCheckPath], workdir);
 
   console.log(
     `Packed package smoke passed for ${artifact.filename} on Node ${process.versions.node} with solid-js ${solidVersion} and a host-shaped @opencode/plugin stub (sha256 ${artifact.sha256}).`,

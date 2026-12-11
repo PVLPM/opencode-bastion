@@ -101,7 +101,9 @@ the README at a local image.
 `smoke-packed-package.mjs` installs the tarball with `--legacy-peer-deps` plus
 `solid-js`, writes a temporary host-shaped `@opencode/plugin` stub exposing `.`,
 `./rpc`, `./tui` and `./gui`, requires `opencode-bastion/gui-experimental` with
-Node's `browser` condition and a minimal `window.document`, and imports the three
-ESM parts to check their default export and id. It proves the artifact loads; it
-is not the real Desktop or TUI runtime, does not render the panel, and does not
-replace testing in OpenCode Desktop 2.4.x or 2.5.x.
+Node's `browser` condition and a minimal `window.document`, and imports the ESM
+parts to check their default export and id. The RPC and TUI parts load under
+Node; the server part loads under Bun, because it statically imports `bun:ffi`
+through the collectors and Bun is the runtime the host runs it in. It proves the
+artifact loads; it is not the real Desktop or TUI runtime, does not render the
+panel, and does not replace testing in OpenCode Desktop 2.4.x or 2.5.x.
