@@ -67,6 +67,8 @@ function ResourceDetails(props: ResourceDetailsProps) {
     if (next.has(at.group)) next.delete(at.group);
     else next.add(at.group);
     props.setExpanded(next);
+    // A group opened from nothing becomes the selection, so the next step enters its rows.
+    props.setSelected({ group: at.group });
   };
   const toggleAll = (): void => {
     const openable = groups().filter((group) => !group.empty);
