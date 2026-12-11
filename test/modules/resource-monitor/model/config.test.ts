@@ -64,4 +64,34 @@ describe("parseConfig", () => {
     ];
     expect(parseConfig(config).plugins).toEqual(["a", "b"]);
   });
+
+  it.each([
+    ["/home/alice/dev/my-plugin", "my-plugin"],
+    ["C:\\Users\\alice\\config\\opencode\\plugin\\coding-agents", "coding-agents"],
+    ["file:///home/alice/dev/my-plugin", "my-plugin"],
+    ["https://oauth2:ghp_secret@gitlab.com/o/p.git", "p"],
+    ["https://github.com/foo/bar-baz.git", "bar-baz"],
+    ["@scope/run-meter@2.1.0", "@scope/run-meter"],
+    ["left-pad@1.3.0", "left-pad"],
+  ])("shortens the plugin entry %s to %s", (name, short) => {
+    const config = [{ type: "document", info: { plugins: [name] } }];
+    expect(parseConfig(config).plugins).toEqual([short]);
+  });
+
+  it("names a localhost endpoint after the shortened plugin name", () => {
+    const config = [
+      {
+        type: "document",
+        info: {
+          plugins: [
+            {
+              package: "file:///home/alice/dev/my-plugin",
+              options: { url: "http://localhost:8888" },
+            },
+          ],
+        },
+      },
+    ];
+    expect(parseConfig(config).endpoints).toEqual([{ name: "my-plugin", port: 8888 }]);
+  });
 });

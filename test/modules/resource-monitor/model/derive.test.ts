@@ -238,7 +238,7 @@ describe("deriveSample", () => {
     expect(labels).toContain("browse");
   });
 
-  it("shows only the last segment of a path or URL plugin name", () => {
+  it("lists the runtime's plugin names on one line", () => {
     const snapshot = rawSnapshot([processRow({ pid: 1, memory: 10 })]);
     const attribution: Attribution = {
       groups: new Map([["1:1700000000000", "opencode"]]),
@@ -246,12 +246,7 @@ describe("deriveSample", () => {
       remote: [],
       runtime: {
         key: "1:1700000000000",
-        plugins: [
-          "C:\\Users\\User\\.config\\opencode\\plugin\\coding-agents",
-          "superpowers@git+https://github.com/obra/superpowers.git",
-          "@kyan-plugins/run-meter",
-          "https://github.com/foo/bar-baz.git",
-        ],
+        plugins: ["coding-agents", "superpowers", "@kyan-plugins/run-meter", "bar-baz"],
       },
     };
     const sample = deriveSample(snapshot, snapshot, 1_000, 8, attribution);

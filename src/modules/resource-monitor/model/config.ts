@@ -6,7 +6,7 @@ const LOCALHOST_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})(
 export interface ParsedConfig {
   readonly mcp: readonly McpTarget[];
   readonly endpoints: readonly Endpoint[];
-  /** Package names of the loaded plugins; only names cross the RPC. */
+  /** One-line names of the loaded plugins; only names cross the RPC. */
   readonly plugins: readonly string[];
 }
 
@@ -57,6 +57,28 @@ function localPort(url: string): number | undefined {
   return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : undefined;
 }
 
+/**
+ * A config entry is an npm spec, a path or a URL, and a row has one line: a URL
+ * keeps only its last path segment, so credentials never reach a label; a path
+ * shows its last segment; a scoped package keeps its scope; an npm spec drops
+ * its version range.
+ */
+function shortPlugin(name: string): string {
+  const url = URL.canParse(name) && name.includes("://") ? new URL(name) : undefined;
+  const path =
+    url === undefined ? name : (url.pathname.split("/").filter(Boolean).pop() ?? url.hostname);
+  const trimmed = path.replace(/[\\/]+$/, "").replace(/\.git$/, "");
+  if (trimmed.startsWith("@")) {
+    const [scope, rest] = trimmed.split("/");
+    const pkg = rest?.split("@")[0];
+    return pkg === undefined ? trimmed : `${scope ?? ""}/${pkg}`;
+  }
+  const segment = trimmed.split(/[\\/]/).pop() ?? trimmed;
+  if (segment !== trimmed) return segment;
+  const spec = trimmed.indexOf("@");
+  return spec > 0 ? trimmed.slice(0, spec) : trimmed;
+}
+
 function byName(left: McpTarget, right: McpTarget): number {
   return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
 }
@@ -100,13 +122,16 @@ export function parseConfig(value: StoredValue | undefined): ParsedConfig {
         const name =
           textValue(plugin) ?? (isRecord(plugin) ? textValue(plugin.package) : undefined);
         if (name === undefined || name === "") continue;
-        plugins.add(name);
+        const short = shortPlugin(name);
+        if (short === "") continue;
+        plugins.add(short);
         if (!isRecord(plugin)) continue;
         const options = plugin.options;
         if (!isRecord(options)) continue;
         for (const text of optionStrings(options)) {
           const port = localPort(text);
-          if (port !== undefined && !endpoints.has(port)) endpoints.set(port, { name, port });
+          if (port !== undefined && !endpoints.has(port))
+            endpoints.set(port, { name: short, port });
         }
       }
     }
