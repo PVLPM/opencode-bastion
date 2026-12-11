@@ -87,15 +87,20 @@ Useful URLs and controls:
 - The **Live activity** scene animates a running agent, fires delegation and
   result beams, and has buttons to advance the activity line, fire a beam or
   replay the lanes.
-- `?demo=1` opens the README recording scene: one panel, no gallery chrome, dark
-  and full motion. `pnpm demo:record` regenerates `docs/images/agent-fleet.webp`;
-  see `docs/agents/demo.md`.
+- `?demo=1` opens the Agent Fleet recording scene: one panel, no gallery
+  chrome, dark and full motion. `pnpm demo:record` regenerates
+  `docs/images/agent-fleet.webp`; see `docs/agents/demo.md`.
+- `?demo=resource` opens the Resource Monitor recording scene: the session
+  header's readout over an empty body. `pnpm demo:record:rm` regenerates
+  `docs/images/resource-monitor.webp`; it replays the synthetic 60 s window
+  unless `--snapshot` names a collector snapshot.
 
 Preview limitations, so you do not chase ghosts:
 
-- The preview's host `Tooltip` stub is an inert passthrough
-  (`preview/ui.tsx`), so status, cost and context tooltips need Desktop. The
-  custom lane popover does render in the preview.
+- The preview's host `Tooltip` stub paints a plain hover bubble below the
+  trigger (`preview/ui.tsx`), not the host's popper; placement near a frame
+  edge is therefore approximate, and status, cost and context tooltips still
+  need Desktop. The custom lane popover does render in the preview.
 - `preview/fonts/` is gitignored. A fresh clone falls back to the system sans
   stack; glyph widths may differ from screenshots taken with Inter installed.
 - `preview/.screens/` is gitignored for local screenshot captures.

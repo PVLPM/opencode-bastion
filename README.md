@@ -87,8 +87,8 @@ opencode plugin add opencode-bastion
 | Resource Monitor | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
 
 Resource Monitor has collectors for Windows, macOS and Linux. The supported
-`@opencode/plugin` range is `>=2.4.0 <2.6.0`. Desktop builds are checked in the
-preview gallery and by user checks; the TUI build is checked live on 2.5.1.
+`@opencode/plugin` range is `>=2.4.0 <2.6.0`; both surfaces were verified live
+on OpenCode 2.4.6 and 2.5.1.
 
 ## Turn modules on or off
 
