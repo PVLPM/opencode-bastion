@@ -1,7 +1,7 @@
 {
   "name": "opencode-bastion",
   "version": "0.1.0",
-  "description": "OpenCode plugin for Desktop and the TUI: a live Agent Fleet for the routed session's agents, with server-stored module toggles.",
+  "description": "OpenCode plugin for Desktop and the TUI: a live Agent Fleet for the routed session's agents, a Resource Monitor for the CPU and RAM its environment uses, and server-stored module toggles.",
   "license": "MIT",
   "type": "module",
   "repository": {
