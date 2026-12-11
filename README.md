@@ -79,10 +79,10 @@ opencode plugin add opencode-bastion
 
 ## Compatibility
 
-| Module | OpenCode Desktop | OpenCode TUI |
-| --- | --- | --- |
-| Agent Fleet | 2.4.x, 2.5.x | 2.4.x, 2.5.x |
-| Resource Monitor | 2.4.x, 2.5.x | 2.4.x, 2.5.x |
+| Module           | OpenCode Desktop | OpenCode TUI |
+| ---------------- | ---------------- | ------------ |
+| Agent Fleet      | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
+| Resource Monitor | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
 
 Resource Monitor has collectors for Windows, macOS and Linux. The supported
 `@opencode/plugin` range is `>=2.4.0 <2.6.0`. Desktop builds are checked in the
