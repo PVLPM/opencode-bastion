@@ -114,12 +114,13 @@ pids, and plugin names, never paths, usernames or session content.
 The story: header readout, hover opens the two charts, the OpenCode group
 expands to its role-named rows (`Window`, `GPU`, `Network service`), the plugin
 detail shows its full list in a tooltip, then expand-all opens every non-empty
-group. The recorder asserts the tooltip exists, at least three rows carry a
-role name, expand-all opens four groups, and the popover stays inside the
-surface; it exits non-zero otherwise. Raw video and stills stay in
-`preview/.screens/rm-demo/`.
+group. The recorder asserts the whole plugin list is visible inside the
+viewport, at least three rows carry a role name, expand-all opens four groups,
+and the popover stays inside the surface; it exits non-zero otherwise. It also
+checks that the first encoded frame is not the blank white document. Raw video
+and stills stay in `preview/.screens/rm-demo/`.
 
-The committed WebP is `640 × 560`, about 9.5 s and 0.20 MB.
+The committed WebP is `640 × 560`, about 9.4 s and 0.22 MB.
 
 ### Review the encoded WebP
 
