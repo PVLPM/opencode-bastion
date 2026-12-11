@@ -517,8 +517,9 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   the dialog, which follows the terminal's columns, and a cut keeps the
   ` · pid N`. The list keeps a fourteen-line window that follows the selected
   row, with `…` where it is cut, so a group with dozens of rows never pushes the
-  dialog off the screen; the selection is one `›`, in the chevron's place for a
-  group and in the mark column for a row.
+  dialog off the screen. The selection is one `›` in the mark column, for a
+  group and for a row, so a group keeps showing `▾` or `▸` whether selected or
+  not; both glyphs take one cell, so the columns never shift.
 - Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
   fallbacks, and no rule reaches outside the widget.
 

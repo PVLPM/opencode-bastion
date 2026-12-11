@@ -72,13 +72,21 @@ describe("details lines", () => {
     expect(memoryColumn).toEqual(["    456 MB", "         —", "    300 MB", "    456 MB"]);
   });
 
-  it("puts one marker in the chevron's place and no second one beside it", () => {
-    const selected = groupLine(opencode, true, true);
-    expect(selected.slice(0, 4)).toBe("  › ");
-    expect(selected).not.toContain("▾");
+  it("keeps the group's disclosure while the selection sits in the mark column", () => {
+    expect(groupLine(opencode, true, true).slice(0, 4)).toBe("› ▾ ");
+    expect(groupLine(opencode, true, true)).toContain("▾");
+    expect(groupLine(opencode, true, false).slice(0, 4)).toBe("› ▸ ");
     expect(groupLine(opencode, false, true).slice(0, 4)).toBe("  ▾ ");
     expect(groupLine(opencode, false, false).slice(0, 4)).toBe("  ▸ ");
     expect(rowLine("OpenCode.exe · pid 10", "1%", "300 MB", 0, true)).toMatch(/^› /);
+  });
+
+  it("draws each disclosure glyph as one cell, so the columns never shift", () => {
+    const open = groupLine(opencode, false, true);
+    const closed = groupLine(opencode, false, false);
+    expect(open).toHaveLength(closed.length);
+    expect(open.slice(2, 4)).toBe("▾ ");
+    expect(closed.slice(2, 4)).toBe("▸ ");
   });
 
   it("widens the label column with the dialog, never the numbers", () => {
@@ -151,7 +159,7 @@ describe("details lines", () => {
     const bottom = detailsWindow(groups, new Set(["opencode"]), { group: "shared" }, 14);
     expect(bottom).toHaveLength(14);
     expect(bottom[0]).toBe("  …");
-    expect(bottom.some((line) => line.startsWith("  › ") && line.includes("Shared services"))).toBe(
+    expect(bottom.some((line) => line.startsWith("› ") && line.includes("Shared services"))).toBe(
       true,
     );
   });

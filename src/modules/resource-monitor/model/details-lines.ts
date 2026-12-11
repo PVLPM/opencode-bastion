@@ -88,8 +88,8 @@ function right(text: string, width: number): string {
 }
 
 /**
- * The disclosure doubles as the selection marker: one glyph, in the chevron's
- * place, so a selected group never reads as two marks side by side.
+ * The selection sits in the mark column, as on a row, so the disclosure keeps
+ * saying whether the group is open even while it is selected.
  */
 export function groupLine(
   group: BreakdownGroup,
@@ -97,8 +97,9 @@ export function groupLine(
   expanded: boolean,
   width: number = DETAILS_WIDTH,
 ): string {
-  const chevron = selected ? "›" : group.empty ? " " : expanded ? "▾" : "▸";
-  return `  ${chevron} ${labelCell(group.label, width - FIXED)}${right(group.cpu, CPU)} ${right(group.memory, MEMORY)}`;
+  const mark = selected ? "› " : "  ";
+  const chevron = group.empty ? " " : expanded ? "▾" : "▸";
+  return `${mark}${chevron} ${labelCell(group.label, width - FIXED)}${right(group.cpu, CPU)} ${right(group.memory, MEMORY)}`;
 }
 
 export function rowLine(
