@@ -88,6 +88,19 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+function liveSource(initial: ResourceSample) {
+  const [value, setSample] = createSignal<ResourceSample | undefined>(initial);
+  const [connected] = createSignal(true);
+  const history = (): readonly ResourceSample[] => {
+    const current = value();
+    return current === undefined ? [] : [current];
+  };
+  return {
+    source: { sample: value, history, connected } satisfies ResourceSource,
+    setSample,
+  };
+}
+
 function mount(options: SourceOptions, compact = false) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -206,6 +219,44 @@ describe("ResourceHeader", () => {
     expect(process?.querySelector(".bn-rm__pid")?.textContent).toBe(" · pid 10");
     expect(process?.textContent).toBe("OpenCode.exe · pid 10");
     expect(runtime?.querySelector(".bn-rm__pid")).toBeNull();
+  });
+
+  it("keeps group, row and tooltip-trigger elements mounted across samples", async () => {
+    const live = liveSource(sample);
+    const host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(
+      () => <ResourceHeader source={live.source} compact={false} ui={uiStub} />,
+      host,
+    );
+    open(host);
+    await Promise.resolve();
+    const group = popover(host).querySelectorAll(".bn-rm__group")[0];
+    click(group);
+    await Promise.resolve();
+    const row = popover(host).querySelector(".bn-rm__row");
+    // The host tooltip wraps the detail in a trigger element and keeps its open
+    // state there; remounting that element on every sample closes it again.
+    const trigger = popover(host).querySelector(".bn-rm__row-detail")?.parentElement;
+
+    const next: ResourceSample = {
+      ...sample,
+      time: 1,
+      groups: sample.groups.map((entry) => ({
+        ...entry,
+        cpuPct: (entry.cpuPct ?? 0) + 0.1,
+      })),
+      rows: rows.map((entry) => {
+        const line = { ...entry, cpuPct: (entry.cpuPct ?? 0) + 0.1 };
+        return entry.memory === undefined ? line : { ...line, memory: entry.memory + MB };
+      }),
+    };
+    live.setSample(next);
+    await Promise.resolve();
+
+    expect(popover(host).querySelectorAll(".bn-rm__group")[0]).toBe(group);
+    expect(popover(host).querySelector(".bn-rm__row")).toBe(row);
+    expect(popover(host).querySelector(".bn-rm__row-detail")?.parentElement).toBe(trigger);
   });
 
   it("wraps the whole plugin list in a viewport-bounded tooltip", async () => {

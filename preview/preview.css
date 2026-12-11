@@ -288,9 +288,9 @@ button {
   pointer-events: none;
 }
 
-/* The detail tooltip wraps a grid row's second line; keep it spanning the row. */
-.bn-rm__row > .pv-tip {
-  grid-column: 1 / -1;
+/* The host trigger wrapper is a flex row; the detail slot owns the grid line. */
+.bn-rm__row-detail-slot .pv-tip {
+  display: flex;
 }
 
 .pv-tip > .bn-rm__row-detail {

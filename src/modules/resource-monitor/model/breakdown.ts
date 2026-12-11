@@ -8,7 +8,7 @@ import {
 } from "./types";
 
 /** One line of the breakdown, formatted for display. */
-export interface BreakdownRow {
+interface BreakdownRow {
   readonly key: string;
   readonly label: string;
   readonly detail?: string;

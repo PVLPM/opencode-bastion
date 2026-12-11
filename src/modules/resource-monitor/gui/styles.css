@@ -327,8 +327,15 @@
   color: var(--bn-rm-faint);
 }
 
-.bn-rm__row-detail {
+/* The host tooltip adds its own trigger wrapper; this slot owns the grid line. */
+.bn-rm__row-detail-slot {
   grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.bn-rm__row-detail {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   padding-bottom: 2px;
   color: var(--bn-rm-faint);

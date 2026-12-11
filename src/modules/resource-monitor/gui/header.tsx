@@ -1,8 +1,8 @@
 import type { Ui } from "@opencode/plugin/gui";
-import { For, Show, createSignal, createUniqueId } from "solid-js";
+import { Index, Show, createSignal, createUniqueId } from "solid-js";
 
 import type { ResourceSource } from "../client";
-import { breakdown, type BreakdownGroup, type BreakdownRow } from "../model/breakdown";
+import { breakdown, type BreakdownGroup } from "../model/breakdown";
 import {
   formatCpu,
   formatMemory,
@@ -188,62 +188,65 @@ export function ResourceHeader(props: ResourceHeaderProps) {
               </div>
 
               <ul class="bn-rm__groups">
-                <For each={groups()}>
+                {/* Index keeps rows mounted while samples update; a remount would reset the host tooltip. */}
+                <Index each={groups()}>
                   {(group) => {
-                    const isOpen = (): boolean => expanded().has(group.id);
+                    const isOpen = (): boolean => expanded().has(group().id);
                     return (
                       <li class="bn-rm__group-item">
                         <button
                           type="button"
                           class="bn-rm__group"
                           aria-expanded={isOpen()}
-                          disabled={group.empty}
-                          onClick={() => toggleGroup(group.id)}
+                          disabled={group().empty}
+                          onClick={() => toggleGroup(group().id)}
                         >
                           <span class="bn-rm__chevron" aria-hidden="true">
-                            <Show when={!group.empty}>
+                            <Show when={!group().empty}>
                               <Icon
                                 name={isOpen() ? "chevron-down" : "chevron-right"}
                                 size="small"
                               />
                             </Show>
                           </span>
-                          <span class="bn-rm__group-label">{group.label}</span>
-                          <span class="bn-rm__num">{group.cpu}</span>
-                          <span class="bn-rm__num bn-rm__num--dim">{group.memory}</span>
+                          <span class="bn-rm__group-label">{group().label}</span>
+                          <span class="bn-rm__num">{group().cpu}</span>
+                          <span class="bn-rm__num bn-rm__num--dim">{group().memory}</span>
                         </button>
-                        <Show when={isOpen() && !group.empty}>
+                        <Show when={isOpen() && !group().empty}>
                           <ul class="bn-rm__rows">
-                            <For each={group.rows}>
-                              {(row: BreakdownRow) => (
+                            <Index each={group().rows}>
+                              {(row) => (
                                 <li
                                   class="bn-rm__row"
-                                  style={{ "padding-left": indent(row.depth) }}
+                                  style={{ "padding-left": indent(row().depth) }}
                                 >
                                   <span
                                     class="bn-rm__row-label"
-                                    title={`${row.label} · depth ${row.depth}`}
+                                    title={`${row().label} · depth ${row().depth}`}
                                   >
-                                    <PidLabel text={row.label} />
+                                    <PidLabel text={row().label} />
                                   </span>
-                                  <span class="bn-rm__num">{row.cpu}</span>
-                                  <span class="bn-rm__num bn-rm__num--dim">{row.memory}</span>
-                                  <Show when={row.detail}>
+                                  <span class="bn-rm__num">{row().cpu}</span>
+                                  <span class="bn-rm__num bn-rm__num--dim">{row().memory}</span>
+                                  <Show when={row().detail}>
                                     {(detail) => (
-                                      <Tooltip value={<span class="bn-rm__tip">{detail()}</span>}>
-                                        <span class="bn-rm__row-detail">{detail()}</span>
-                                      </Tooltip>
+                                      <div class="bn-rm__row-detail-slot">
+                                        <Tooltip value={<span class="bn-rm__tip">{detail()}</span>}>
+                                          <span class="bn-rm__row-detail">{detail()}</span>
+                                        </Tooltip>
+                                      </div>
                                     )}
                                   </Show>
                                 </li>
                               )}
-                            </For>
+                            </Index>
                           </ul>
                         </Show>
                       </li>
                     );
                   }}
-                </For>
+                </Index>
               </ul>
 
               <p class="bn-rm__system">{formatSystem(sample())}</p>
