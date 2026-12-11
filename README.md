@@ -86,8 +86,13 @@ opencode plugin add opencode-bastion
 | Agent Fleet      | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
 | Resource Monitor | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
 
-Resource Monitor has collectors for Windows, macOS and Linux. The supported
-`@opencode/plugin` range is `>=2.4.0 <2.6.0`; both surfaces were verified live
+| Resource Monitor collector | Status       |
+| -------------------------- | ------------ |
+| Windows                    | verified     |
+| macOS                      | tested in CI |
+| Linux                      | tested in CI |
+
+The supported `@opencode/plugin` range is `>=2.4.0 <2.6.0`; both surfaces were verified live
 on OpenCode 2.4.6 and 2.5.1.
 
 ## Turn modules on or off
