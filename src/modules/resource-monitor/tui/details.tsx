@@ -38,6 +38,38 @@ interface ResourceDetailsProps extends ResourceDetailsState {
   readonly keymap: Plugin.Context["keymap"];
   /** The terminal's columns, which decide how wide the dialog may be. */
   readonly columns: number;
+  readonly theme: Plugin.Context["theme"];
+}
+
+// OpenTUI paints a span's colours from `style`, but its span prop type leaves
+// that object empty, so the shape is built here instead of inline.
+const mutedStyle = (theme: Plugin.Context["theme"]) => ({ fg: theme.text.muted });
+
+/** The pid inside a drawn row line, bounded so the columns after it keep their colour. */
+const PID = / · pid \d+/u;
+
+function pidParts(line: string): readonly [string, string, string] | undefined {
+  const match = PID.exec(line);
+  if (match === null) return undefined;
+  return [line.slice(0, match.index), match[0], line.slice(match.index + match[0].length)];
+}
+
+/** A row line keeps its ` · pid N` in the theme's muted colour; other lines pass through. */
+function DetailLine(props: { readonly line: string; readonly theme: Plugin.Context["theme"] }) {
+  const parts = () => pidParts(props.line);
+  return (
+    <text>
+      <Show when={parts()} fallback={props.line}>
+        {(part) => (
+          <>
+            {part()[0]}
+            <span style={mutedStyle(props.theme)}>{part()[1]}</span>
+            {part()[2]}
+          </>
+        )}
+      </Show>
+    </text>
+  );
 }
 
 /**
@@ -121,7 +153,7 @@ function ResourceDetails(props: ResourceDetailsProps) {
             <text>{sparkline(memorySeries(props.client.history()))}</text>
             <text> </text>
             <For each={detailsWindow(groups(), props.expanded(), active(), undefined, width())}>
-              {(line) => <text>{line}</text>}
+              {(line) => <DetailLine line={line} theme={props.theme} />}
             </For>
             <text> </text>
             <text>{DETAILS_HINTS}</text>
@@ -134,7 +166,7 @@ function ResourceDetails(props: ResourceDetailsProps) {
 
 /** Opens the details dialog; the xlarge size keeps the 60 s sparkline on one line. */
 export function openResourceDetails(
-  ctx: Pick<Plugin.Context, "keymap" | "renderer" | "ui">,
+  ctx: Pick<Plugin.Context, "keymap" | "renderer" | "theme" | "ui">,
   client: ResourceClient,
   state: ResourceDetailsState,
 ): void {
@@ -144,6 +176,7 @@ export function openResourceDetails(
         client={client}
         keymap={ctx.keymap}
         columns={ctx.renderer.width}
+        theme={ctx.theme}
         {...state}
       />
     ),

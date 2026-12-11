@@ -1,4 +1,5 @@
 import type { BreakdownGroup } from "./breakdown";
+import { splitPid } from "./format";
 import type { GroupId } from "./types";
 
 /** Fixed columns, so every number lands under the one above it. */
@@ -76,8 +77,7 @@ function cell(text: string, width: number): string {
 /** A cut keeps the ` · pid N` that tells two same-named rows apart. */
 function labelCell(label: string, width: number): string {
   if (label.length <= width) return label.padEnd(width);
-  const pid = label.lastIndexOf(" · pid ");
-  const suffix = pid < 0 ? "" : label.slice(pid);
+  const suffix = splitPid(label)[1] ?? "";
   const room = width - suffix.length - 1;
   if (room < 1) return cell(label, width);
   return `${label.slice(0, room)}…${suffix}`.padEnd(width);

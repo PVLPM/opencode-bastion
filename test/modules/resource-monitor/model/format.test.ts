@@ -10,6 +10,7 @@ import {
   peakLabel,
   seriesPeak,
   sparkline,
+  splitPid,
   windowSeries,
 } from "../../../../src/modules/resource-monitor/model/format";
 import type { ResourceSample } from "../../../../src/modules/resource-monitor/model/types";
@@ -137,5 +138,13 @@ describe("chartSegments", () => {
     expect(chartSegments([], 100, 40)).toEqual(["M 0 40 L 100 40"]);
     expect(chartSegments([0, 0], 100, 40)).toEqual(["M 0 40 L 100 40"]);
     expect(chartSegments([undefined, undefined], 100, 40)).toEqual(["M 0 40 L 100 40"]);
+  });
+});
+
+describe("splitPid", () => {
+  it("splits the pid suffix a process row carries, so a view can mute it", () => {
+    expect(splitPid("Window · pid 4120")).toEqual(["Window", " · pid 4120"]);
+    expect(splitPid("OpenCode.exe · pid 10")).toEqual(["OpenCode.exe", " · pid 10"]);
+    expect(splitPid("playwright")).toEqual(["playwright", undefined]);
   });
 });

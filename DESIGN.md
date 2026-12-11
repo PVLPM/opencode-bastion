@@ -480,7 +480,14 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   within a group, 7px per level and capped at six levels, so a deep wrapper
   chain cannot eat the label column; the row's title names its depth. A row's
   name is the configured name when a plugin, endpoint, MCP server or harness
-  matched, else `exe · pid` — never a guessed owner.
+  matched. An unnamed Electron/Chromium child takes its role from flags in its
+  own command line — `--type=renderer` is `Window`, `--type=gpu-process` is
+  `GPU`, `--type=crashpad-handler` is `Crash reporter`, and a utility's
+  `--utility-sub-type` names its service (`Network service`, `Audio service`,
+  `Storage service`); any other utility is `Utility`, and a process with no known
+  flag, including an unknown `--type`, is `exe · pid` — never a guessed owner and
+  never the full command line. The pid is secondary text: `--bn-rm-faint` in the
+  GUI, the theme's muted colour in the TUI.
   - OpenCode: the Desktop processes, then one
     `Server + JS plugins (shared runtime)` row whose second line lists the
     loaded plugin names (no per-plugin numbers, D10), then each process a

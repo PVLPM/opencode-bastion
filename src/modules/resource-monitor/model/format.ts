@@ -21,6 +21,15 @@ export function formatMemory(bytes: number): string {
   return `${value.toFixed(digits)} ${unit}`;
 }
 
+/**
+ * A process row's label with its ` · pid N` suffix split off, so a view can set
+ * the pid as secondary text. A label without one comes back whole.
+ */
+export function splitPid(label: string): readonly [string, string | undefined] {
+  const at = label.lastIndexOf(" · pid ");
+  return at < 0 ? [label, undefined] : [label.slice(0, at), label.slice(at)];
+}
+
 function gigabytes(bytes: number): string {
   return (bytes / 1024 ** 3).toFixed(1);
 }

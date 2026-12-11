@@ -1,4 +1,5 @@
 import { fileName, type Attribution } from "./attribution";
+import { processRole } from "./role";
 import {
   GROUP_ORDER,
   type ComponentRow,
@@ -75,7 +76,9 @@ function ordered(group: readonly Pending[]): readonly ComponentRow[] {
 
 function labelOf(row: ProcessRow, attribution: Attribution): string {
   if (row.key === attribution.runtime?.key) return RUNTIME_LABEL;
-  return attribution.names.get(row.key) ?? `${fileName(row)} · pid ${row.pid}`;
+  const configured = attribution.names.get(row.key);
+  if (configured !== undefined) return configured;
+  return `${processRole(row.command) ?? fileName(row)} · pid ${row.pid}`;
 }
 
 function detailOf(row: ProcessRow, attribution: Attribution): string | undefined {

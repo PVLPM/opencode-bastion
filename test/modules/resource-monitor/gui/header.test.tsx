@@ -190,6 +190,18 @@ describe("ResourceHeader", () => {
     expect(window.localStorage.getItem("bn.resource-monitor.groups")).toBe("opencode");
   });
 
+  it("draws the pid of a process row as secondary text", async () => {
+    const host = mount({ value: sample });
+    open(host);
+    await Promise.resolve();
+    click(popover(host).querySelectorAll(".bn-rm__group")[0]);
+    await Promise.resolve();
+    const [process, runtime] = [...popover(host).querySelectorAll(".bn-rm__row-label")];
+    expect(process?.querySelector(".bn-rm__pid")?.textContent).toBe(" · pid 10");
+    expect(process?.textContent).toBe("OpenCode.exe · pid 10");
+    expect(runtime?.querySelector(".bn-rm__pid")).toBeNull();
+  });
+
   it("opens a group that has only remote rows, with its subtotal still a dash", async () => {
     const remoteOnly: ResourceSample = {
       time: 0,

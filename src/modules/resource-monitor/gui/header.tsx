@@ -10,6 +10,7 @@ import {
   memoryPeakLabel,
   memorySeries,
   peakLabel,
+  splitPid,
   totalCpu,
   totalMemory,
   windowSeries,
@@ -28,6 +29,21 @@ interface ResourceHeaderProps {
 
 /** A capped indent keeps a deep wrapper chain from eating the label column. */
 const MAX_INDENT = 6;
+
+/** The pid half of a process label is secondary; the role or exe name leads. */
+function PidLabel(props: { readonly text: string }) {
+  const parts = () => splitPid(props.text);
+  return (
+    <Show when={parts()[1]} fallback={props.text}>
+      {(pid) => (
+        <>
+          {parts()[0]}
+          <span class="bn-rm__pid">{pid()}</span>
+        </>
+      )}
+    </Show>
+  );
+}
 
 function indent(depth: number): string {
   return `${14 + Math.min(depth, MAX_INDENT) * 7}px`;
@@ -208,7 +224,7 @@ export function ResourceHeader(props: ResourceHeaderProps) {
                                     class="bn-rm__row-label"
                                     title={`${row.label} · depth ${row.depth}`}
                                   >
-                                    {row.label}
+                                    <PidLabel text={row.label} />
                                   </span>
                                   <span class="bn-rm__num">{row.cpu}</span>
                                   <span class="bn-rm__num bn-rm__num--dim">{row.memory}</span>

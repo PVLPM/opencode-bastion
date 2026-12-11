@@ -323,6 +323,10 @@
   white-space: nowrap;
 }
 
+.bn-rm__pid {
+  color: var(--bn-rm-faint);
+}
+
 .bn-rm__row-detail {
   grid-column: 1 / -1;
   overflow: hidden;

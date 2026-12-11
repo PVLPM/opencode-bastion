@@ -13,7 +13,7 @@ import { resourceFooter } from "./status";
 
 export type ResourceMonitorTuiContext = Pick<
   Plugin.Context,
-  "client" | "keymap" | "renderer" | "storage" | "ui"
+  "client" | "keymap" | "renderer" | "storage" | "theme" | "ui"
 >;
 
 /**

@@ -152,6 +152,41 @@ describe("deriveSample", () => {
     ]);
   });
 
+  it("labels an unnamed Electron child by its role, keeping the pid", () => {
+    const snapshot = rawSnapshot([
+      processRow({
+        pid: 1,
+        name: "OpenCode.exe",
+        command: '"C:/app/OpenCode.exe" --type=renderer --user-data-dir="C:/data"',
+        memory: 10,
+      }),
+      processRow({
+        pid: 2,
+        name: "OpenCode.exe",
+        command:
+          '"C:/app/OpenCode.exe" --type=utility --utility-sub-type=network.mojom.NetworkService',
+        memory: 5,
+      }),
+      processRow({ pid: 3, name: "OpenCode.exe", command: '"C:/app/OpenCode.exe"', memory: 4 }),
+    ]);
+    const sample = deriveSample(
+      snapshot,
+      snapshot,
+      1_000,
+      8,
+      attributionOf([
+        [1, "opencode"],
+        [2, "opencode"],
+        [3, "opencode"],
+      ]),
+    );
+    expect(sample.rows?.map((row) => row.label)).toEqual([
+      "Window · pid 1",
+      "Network service · pid 2",
+      "OpenCode.exe · pid 3",
+    ]);
+  });
+
   it("labels a matched process by its configured name and the rest by executable and pid", () => {
     const snapshot = rawSnapshot([
       processRow({ pid: 1, name: "hindsight-api.exe", memory: 10 }),
