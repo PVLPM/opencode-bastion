@@ -75,7 +75,7 @@ function ordered(group: readonly Pending[]): readonly ComponentRow[] {
 
 function labelOf(row: ProcessRow, attribution: Attribution): string {
   if (row.key === attribution.runtime?.key) return RUNTIME_LABEL;
-  return attribution.names.get(row.key) ?? `${fileName(row)} Â· pid ${row.pid}`;
+  return attribution.names.get(row.key) ?? `${fileName(row)} · pid ${row.pid}`;
 }
 
 /**

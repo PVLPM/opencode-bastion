@@ -146,9 +146,9 @@ describe("deriveSample", () => {
       ]),
     );
     expect(sample.rows?.map((row) => [row.label, row.depth])).toEqual([
-      ["node Â· pid 3", 0],
-      ["node Â· pid 1", 0],
-      ["node Â· pid 2", 1],
+      ["node · pid 3", 0],
+      ["node · pid 1", 0],
+      ["node · pid 2", 1],
     ]);
   });
 
@@ -166,7 +166,7 @@ describe("deriveSample", () => {
       remote: [],
     };
     const sample = deriveSample(snapshot, snapshot, 1_000, 8, attribution);
-    expect(sample.rows?.map((row) => row.label)).toEqual(["hindsight", "postgres.exe Â· pid 2"]);
+    expect(sample.rows?.map((row) => row.label)).toEqual(["hindsight", "postgres.exe · pid 2"]);
   });
 
   it("labels the runtime row with its plugins and marks the Desktop process", () => {
