@@ -193,6 +193,11 @@ These behaviors have already been wrong once and must not regress:
 - A module change proves toggle behavior: enabling mounts once, disabling
   withdraws every contribution (pill, panel, command, menu item, style, timers)
   and enabling again mounts exactly one copy.
+- A collector change ships with a parser test over a synthetic buffer (Windows
+  SPI, `/proc` text, libproc structs) and, when the OS call changes, the
+  measurement script on that OS. The FFI path is proven by
+  `bun scripts/measure-collector.ts` on the CI matrix, not by a Node test; the
+  `collectors` job also runs the OS-gated live tests under Bun.
 - Settings-dependent code proves D20: nothing mounts before the first successful
   `settings.get`, and a failure logs once and retries when the host provides a
   new client. Corrupt or partial stored settings fall back field by field; an

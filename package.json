@@ -42,6 +42,7 @@
     "build": "vite build && vite build -c vite.parts.config.ts",
     "demo:record": "node preview/record-demo.mjs",
     "demo:record:tui": "bun preview/record-tui-demo.mjs",
+    "measure:collector": "bun scripts/measure-collector.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
