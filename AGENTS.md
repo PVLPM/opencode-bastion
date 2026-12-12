@@ -1,7 +1,9 @@
 # OpenCode Bastion — project rules
 
-OpenCode Bastion is a read-only OpenCode Desktop GUI plugin: an **Agent Status**
-composer pill and an **Agent Fleet** side panel for the routed session's family.
+OpenCode Bastion is a read-only OpenCode plugin for Desktop and the TUI, with
+two modules: **Agent Fleet** (the Agent Status composer pill and a side panel
+for the routed session's family) and **Resource Monitor** (CPU and RAM used by
+OpenCode's agentic environment).
 
 This file is the repository-wide rule set for contributors and coding agents.
 Detailed procedures live in `docs/agents/` and are loaded only when relevant.
@@ -12,14 +14,20 @@ win.
 
 - Monitor and navigate only. Bastion never starts, stops, steers, approves or
   answers anything.
+- Two modules: Agent Fleet and Resource Monitor. A server part holds the module
+  settings and Resource Monitor's collector; there is no other backend, no own
+  event subscription, no parallel cache of sessions, messages or statuses, and
+  no file watchers.
 - One session family at a time: the routed session's root and its direct
   subagents. Viewing a child keeps the whole fleet; there is no global dashboard.
-- State comes from the host's synced store. No backend, no own event
-  subscription, no parallel cache of sessions, messages or statuses, no polling
-  loops, no file watchers.
-- Non-goals: control and approvals, quota tracking, LLM summaries, invented
-  statuses or percentages, implied communication that did not happen, constant
-  decorative motion, and DOM patching of OpenCode.
+- Agent Fleet reads the host's synced store as its source of truth and does no
+  polling of its own.
+- Periodic sampling is allowed only in Resource Monitor's collector, only while
+  that module is enabled and a client is subscribed.
+- Non-goals for v0.2.0: control and approvals, quota tracking (a possible future
+  module), LLM summaries, invented statuses or percentages, implied
+  communication that did not happen, constant decorative motion, and DOM
+  patching of OpenCode.
 - Show a value only when OpenCode data supports it. Unknown is a valid state;
   estimates are labelled as estimates. Past waiting intervals are not persisted
   by OpenCode, so Agent Lanes does not draw them.
@@ -61,22 +69,42 @@ code navigation. Each worktree keeps its own local index:
 
 ## Architecture rules
 
-- The host store `ServerRef.data` is the single source of truth. Do not add a
-  parallel cache of sessions, messages or statuses.
-- `src/model/` is framework-free derivation (pure functions over SDK types), with
-  its unit tests under `test/model/`. `src/data/` is the narrow host adapter.
-  `src/ui/` renders view models only. `src/gui.tsx` wires the plugin into the host.
-- Only `@opencode/plugin/gui`, `@opencode/client/*` (types and `solid`) and
-  `solid-js` may be imported from the host. Anything else must be bundled or
-  avoided; dev-only packages must never leak into `src/`.
+- The host store `ServerRef.data` is Agent Fleet's single source of truth. Do
+  not add a parallel cache of sessions, messages or statuses. Resource Monitor
+  reads only its collector's snapshots.
+- Source layout: entries `src/{server.ts,gui.tsx,tui.ts,rpc.ts}`, `src/shared/`
+  (module contract and settings only), and
+  `src/modules/<module>/{model,data,gui,tui,collect,server}`. `model/` is pure.
+  Modules never import each other, and each exposes separate per-part files
+  (`gui/index.tsx`, `tui/index.ts`, `server/index.ts`): the GUI bundle must not
+  import TUI or server code.
+  `src/modules/resource-monitor/client.ts` sits at that module's root, outside
+  the part folders: the subscription client shared by its GUI and TUI parts. It
+  imports `solid-js`, the module's own model and type-only `src/shared/`
+  contracts, never a host runtime API.
+- `src/modules/agent-fleet/model/` is framework-free derivation (pure functions
+  over SDK types), with its unit tests under
+  `test/modules/agent-fleet/model/`. `src/modules/agent-fleet/data/` is the
+  narrow host adapter. `src/modules/agent-fleet/gui/` renders view models only.
+  The entries wire modules into the host.
+- Allowed host imports per part: GUI = `@opencode/plugin/gui`,
+  `@opencode/plugin/rpc`, `@opencode/client/*` and `solid-js`; server =
+  `@opencode/plugin`, `@opencode/plugin/rpc` and Node/Bun built-ins; TUI =
+  `@opencode/plugin/tui`, `@opencode/plugin/rpc`, `@opentui/solid` and
+  `solid-js`. Anything else must be bundled or avoided; dev-only packages must
+  never leak into `src/`.
+- Resource Monitor: every PID belongs to exactly one group, and totals come from
+  that partition, so nothing is counted twice.
 - Local state is presentation only: disclosures, ticker transitions, lane scale,
   height, scroll and inspection, and beams keyed by observed transitions. It is
   never a second copy of host data.
 - Use native OpenCode theme tokens in CSS with fallbacks; namespace classes `bn-`.
   Styles must not reach host components outside the panel.
-- Timing is demand-driven: a one-second clock runs only while a member is running
-  or waiting, and file diffs refresh from a session's latest completed turn unless
-  it explicitly reports no changed files. No background loops.
+- Timing is demand-driven: Agent Fleet's one-second clock runs only while a
+  member is running or waiting, and file diffs refresh from a session's latest
+  completed turn unless it explicitly reports no changed files. Resource Monitor
+  samples only in its collector, while enabled and subscribed. No other
+  background loops.
 - Never render raw provider error messages, reasoning text, tool commands or file
   contents. Use the safe status categories. Task and prompt text appear only in
   the places that deliberately show them (task row, details, lane labels and lane
@@ -141,4 +169,7 @@ Targeted runs are fine while working; the full gate is required before handoff.
   lazily only when an estimate is needed; failure means no estimate. Adding
   telemetry or another network source is a product decision for the maintainer,
   not an incidental change.
-- Read-only means read-only: no code path may call a mutating host API.
+- Read-only means read-only: no code path may call a mutating host API. Only the
+  plugin's own settings storage and its presentation state are written: Agent
+  Lanes zoom and Resource Monitor group disclosures in the window's
+  `localStorage`, and the TUI's expanded groups in `ctx.storage`.

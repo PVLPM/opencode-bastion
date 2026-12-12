@@ -1,98 +1,153 @@
+<img src="https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/logo.png" width="104" height="104" alt="OpenCode Bastion logo">
+
 # OpenCode Bastion
 
-Agent Fleet for OpenCode Desktop. See what the orchestrator and its subagents in
-the open session are doing — status, live activity, duration, cost, context and
-changed lines — without leaving the conversation.
+A read-only view of the agents and local resources behind your current OpenCode
+session, in Desktop and the TUI.
 
-Requires OpenCode Desktop 2.4.x. Read-only: Bastion never starts, stops, approves
-or answers anything.
+## Install
 
-![Animated Agent Fleet: six agents with delegation beams, a waiting agent, a failure and retry, a follow-up execution, and Agent Lanes](https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/agent-fleet.webp)
+```sh
+opencode plugin add opencode-bastion
+```
 
 ## Features
 
-- **Agent Status pill** above the composer once the session has delegated work:
-  agent count and the most actionable state (needs you, failed, running).
-  Clicking it opens the panel.
-- **Agent Fleet panel** (side region): the orchestrator card, active subagents
-  connected by a line, and finished ones in a greyed Finished group that stays
-  connected. A pulse runs along a line when the orchestrator delegates
-  (orchestrator → agent) and when a subagent returns (agent → orchestrator).
-- **Cards** with the agent badge and session title, model and provider logo,
-  status (Running, Needs you, Done, Failed, Unknown), a one-line activity ticker,
-  duration, `+added −removed` lines, cost and a context ring. The card body opens
-  the session; the disclosure shows the full agent name, session, task, current
-  activity, model, time, context, cost and lines.
-- **Agent Lanes** below the cards: one lane per session on a shared time axis,
-  execution blocks as long as they ran, a live block reaching for now, and
-  handoff curves from each delegation to the child run it fed. Fit shows the
-  whole session; Detail is a true time scale. Past waiting is not drawn because
-  OpenCode does not persist waiting intervals.
+### Agent Fleet
 
-Open it from the pill, the session panel menu (**Agent Fleet**) or the command
-palette (**Open Agent Fleet**).
+- **Agent Status pill.** It appears above the composer once the session has
+  subagents. It shows the agent count and the most actionable state (needs you,
+  failed, running). Clicking it opens the fleet.
+- **Fleet panel.** The routed session's orchestrator and direct subagents appear
+  as cards with status, live activity, duration, cost, context and changed
+  lines. The card body opens the session; the disclosure shows the full task,
+  model and usage.
+- **Agent Lanes.** A timeline below the cards with one lane per agent, execution
+  blocks, and a curve from each delegation to the child run it fed. Fit shows
+  the whole session; Detail is a true time scale with zoom.
+- **TUI.** The same sections in a session panel, with a text timeline. Open it
+  with `Bastion: open Agent Fleet`.
+- **On/off.** Turning Agent Fleet off removes the pill, panel, menu item and
+  commands.
 
-## Install (local build)
+### Resource Monitor
 
-```sh
-pnpm install
-pnpm build
-```
+- **Desktop.** A CPU and RAM line in the session header. Hover or focus to open
+  two 60-second charts and the group breakdown.
+- **TUI.** A CPU and RAM line in the prompt footer. `Bastion: Resource Monitor
+  details` opens the same charts as text and the breakdown.
+- **Groups.** OpenCode, Agent harnesses, MCP servers, Shared services and
+  Unattributed. Each process is counted once, in one group, so totals do not
+  double-count.
+- **Remote MCP.** A configured remote server is listed with "no local CPU/RAM",
+  because nothing local runs.
+- **On/off.** Turning Resource Monitor off stops its collector and removes its
+  readout.
 
-Add the absolute path of this folder to `plugins` in your OpenCode config
-(`~/.config/opencode/opencode.json`), then restart OpenCode Desktop:
+## Demos
 
-```json
-{ "plugins": ["C:/path/to/opencode-bastion"] }
-```
+**Desktop**
 
-## What the numbers mean
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/agent-fleet.webp" alt="Agent Fleet in OpenCode Desktop" width="100%"><br>
+      <strong>Agent Fleet</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/resource-monitor.webp" alt="Resource Monitor in OpenCode Desktop" width="100%"><br>
+      <strong>Resource Monitor</strong>
+    </td>
+  </tr>
+</table>
 
-- **Cost** is OpenCode's recorded cumulative cost plus estimates for loaded
-  zero-cost requests. Bastion pages the family's native message history, so every
-  loaded request is priced on its own route: OpenCode's recorded cost wins; a
-  zero-cost request is estimated from the host's model rates, else models.dev
-  list prices, using that request's own model and context tier. `~` marks a value
-  with estimates. The cost tooltip says the value covers loaded messages and may
-  be incomplete: OpenCode's ledger also includes title, generate and reverted
-  usage that has no message, so token totals are never used as proof of
-  completeness. If a zero-cost request cannot be priced, cost is Unknown rather
-  than understated. A session with no reported cost, no loaded usage evidence and
-  zero ledger tokens is a measured $0; loaded usage can still produce an
-  estimate, and positive ledger usage with no loaded message is Unknown.
-  The header total starts from the family total OpenCode reports and adds only
-  the estimated share of each member, so nothing is counted twice. It covers the
-  family OpenCode knows about for the routed root; a nested agent the host has
-  not registered is not discovered by Bastion. That is not your subscription
-  spend.
-  `claude-agent` is Anthropic CLI routing for subscription use; its unversioned
-  aliases are resolved from the host's model metadata and display name, never a
-  hardcoded version, and its estimate uses Anthropic list prices, so it is an
-  API-list-price equivalent. An alias estimate uses the alias's current listed
-  tariff, not the rate in effect when the request ran.
-- **Context** is the latest token-bearing assistant turn over the context limit
-  of the model that produced those tokens. No limit, zero limit or a completed
-  compaction shows no ring.
-- **Lines** come from each session's own cumulative file diff, refreshed after a
-  completed turn changes files. An explicit empty file list skips a refresh rather
-  than clearing an earlier count, so the last known diff stays until a later turn
-  changes it. They are not an exact per-agent attribution when agents touch the
-  same files; the card says so in a tooltip.
-- **Status** is shown only on evidence; anything else is Unknown (for example an
-  interrupted session). A live Running or Needs you member also becomes Unknown
-  while the host is disconnected; its recorded cost, tokens and history remain.
-- The fleet covers one session family: the routed session's root and its direct
-  subagents.
+<details>
+<summary>TUI</summary>
 
-## Development
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/agent-fleet-tui.webp" alt="Agent Fleet in the OpenCode TUI" width="100%"><br>
+      <strong>Agent Fleet</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://raw.githubusercontent.com/PVLPM/opencode-bastion/main/docs/images/resource-monitor-tui.webp" alt="Resource Monitor in the OpenCode TUI" width="100%"><br>
+      <strong>Resource Monitor</strong>
+    </td>
+  </tr>
+</table>
 
-`pnpm verify` runs the format check, Oxlint (with vendored anti-slop rules),
-Knip, jscpd, tsc, Vitest and the production build. `pnpm exec vite --config
-preview/vite.config.ts` serves a visual preview with fixture fleets.
+</details>
 
-Contribution and agent rules live in `AGENTS.md`; visual rules and measured
-values in `DESIGN.md`; per-flow procedures in `docs/agents/`.
+## Compatibility
+
+| Module           | OpenCode Desktop | OpenCode TUI |
+| ---------------- | ---------------- | ------------ |
+| Agent Fleet      | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
+| Resource Monitor | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
+
+| Resource Monitor collector | Status       |
+| -------------------------- | ------------ |
+| Windows                    | verified     |
+| macOS                      | tested in CI |
+| Linux                      | tested in CI |
+
+The supported `@opencode/plugin` range is `>=2.4.0 <2.6.0`; both surfaces were verified live
+on OpenCode 2.4.6 and 2.5.1.
+
+## Turn modules on or off
+
+Both modules are on by default, and changes apply immediately.
+
+- **Desktop:** open **Settings → Bastion** and use the **Agent Fleet** and
+  **Resource Monitor** switches.
+- **TUI:** run the palette command for the change:
+
+  ```text
+  Bastion: disable Agent Fleet
+  Bastion: enable Agent Fleet
+  Bastion: disable Resource Monitor
+  Bastion: enable Resource Monitor
+  ```
+
+  The palette shows the action that applies now for each module.
+
+The plugin stores the choice, so Desktop and the TUI see the same state and it
+survives a restart.
+
+## Privacy
+
+Bastion is read-only and never starts, stops, approves or answers anything. The
+only network request is the models.dev price table, fetched lazily when a cost
+estimate needs it; Resource Monitor reads local process information only, and
+nothing else leaves your machine.
+
+## FAQ
+
+**What does the `~` on a cost mean?**
+OpenCode's recorded cost is used first. A loaded request that reports zero cost
+is estimated from the host's model rates, or models.dev list prices, using that
+request's model and context tier. `~` marks a value that includes estimates.
+Cost covers the messages Bastion has loaded, so it can be incomplete.
+
+**Why does a remote MCP server show "no local CPU/RAM"?**
+Resource Monitor measures processes on this machine. A remote MCP server runs
+elsewhere, so it is listed without local numbers.
+
+**Does Bastion control agents?**
+No. It is read-only. Cards open sessions, and controls only expand details or
+change the view.
+
+**What are "Shared services"?**
+A local service found through a localhost endpoint in your OpenCode
+configuration, but outside OpenCode's process tree. An example is a daemon other
+tools also use. It is counted in the total, in its own group.
+
+**Is CPU 100% one core?**
+No. CPU is normalized to the whole machine, so 100% means all cores are busy,
+like Task Manager. RAM is private memory, not RSS, so shared pages are not
+counted twice.
 
 ## License
 
-MIT. Provider logos: see `src/ui/logos/NOTICE.md`.
+MIT. Provider logos: see `src/modules/agent-fleet/gui/logos/NOTICE.md`.

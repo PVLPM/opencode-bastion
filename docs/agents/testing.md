@@ -20,23 +20,28 @@ instance, or signals created in one copy are invisible to the other.
 ```sh
 pnpm test                        # both projects
 pnpm test:watch
-pnpm exec vitest run test/model  # one project
-pnpm exec vitest run test/ui/fleet-panel.test.tsx
+pnpm exec vitest run test/modules/agent-fleet/model  # one project
+pnpm exec vitest run test/modules/agent-fleet/ui/fleet-panel.test.tsx
 ```
 
 `passWithNoTests` is on, so a project with no matching files does not fail the
 run.
 
+Module tests live under `test/modules/<module>/`; tests for the module host,
+settings and toggle commands live under `test/shared/`.
+
 ## Fixtures
 
-- `test/fixtures.ts` builds SDK-shaped objects: sessions, assistant and user
-  messages, idle markers, tokens, tools, models and agents. Use the builders
-  instead of literal objects; add a field to a builder when a test needs it.
-- `test/ui/fixtures.ts` and `test/ui/lane-fixtures.ts` build `FleetView` and
+- `test/modules/agent-fleet/fixtures.ts` builds SDK-shaped objects: sessions,
+  assistant and user messages, idle markers, tokens, tools, models and agents.
+  Use the builders instead of literal objects; add a field to a builder when a
+  test needs it.
+- `test/modules/agent-fleet/ui/fixtures.ts` and
+  `test/modules/agent-fleet/ui/lane-fixtures.ts` build `FleetView` and
   `LanesView` values directly, so DOM tests do not depend on derivation.
-- `test/ui/ui-stub.tsx` provides inert `Icon`, `Tooltip` and `Loader` doubles.
-  The tooltip stub is a passthrough, so assert the visible child text, not
-  tooltip popovers.
+- `test/modules/agent-fleet/ui/ui-stub.tsx` provides inert `Icon`, `Tooltip` and
+  `Loader` doubles. The tooltip stub is a passthrough, so assert the visible
+  child text, not tooltip popovers.
 - The preview fixtures under `preview/fixtures.ts` are for the visual gallery and
   are not imported by tests.
 
@@ -44,8 +49,9 @@ Fixtures are synthetic. Never copy a real transcript into `test/`.
 
 ## Fake host
 
-`test/data/fake-host.ts` implements the narrow `FleetData` slice that
-`createFleetSource` reads (including `session.family`), plus `FleetHost`.
+`test/modules/agent-fleet/data/fake-host.ts` implements the narrow `FleetData`
+slice that `createFleetSource` reads (including `session.family`), plus
+`FleetHost`.
 
 Seeding (`createFakeHost({...})`):
 
@@ -101,8 +107,8 @@ for an unloaded session. Read them as `list?.(...)?.length ?? 0`; never assume
 A throw inside a plugin-root memo or effect does not fail one card: the host
 fails the whole plugin until it is reloaded. That is why the regression
 `derives a new child before its permissions are synced` exists in
-`test/data/fleet-source.test.ts`. Keep it passing, and treat any new host read as
-guilty until proven optional-safe.
+`test/modules/agent-fleet/data/fleet-source.test.ts`. Keep it passing, and treat
+any new host read as guilty until proven optional-safe.
 
 ### Sessions can be known, unloaded or missing
 
@@ -164,11 +170,10 @@ These behaviors have already been wrong once and must not regress:
   removed on `animationend`; the exact formatted text is accessible and the
   visual layer is `aria-hidden`; token reels appear in the card metric and the
   header total.
-- **Line refresh**: a new completed assistant turn with changed files refetches;
-  an unchanged completed time does not; absent snapshot metadata still queries the
-  authoritative diff; an explicit `files: []` skips the refresh but keeps the last
-  known cumulative diff. Only a scope or session change with no completed
-  assistant clears the counter.
+- **Line refresh**: the request carries the session's first and newest user
+  message ids and is skipped until the older pages have loaded; a new completed
+  turn refetches even when it explicitly reports no files; an unchanged
+  completed time and newest prompt do not.
 - **Finished move**: a card moved to Finished keeps its open details and keyboard
   focus; it is moved, not remounted.
 - **Scale control**: the indicator is the first child and `aria-hidden`; it tracks
@@ -185,5 +190,22 @@ These behaviors have already been wrong once and must not regress:
   of a neighboring test.
 - A new UI behavior gets one DOM test for its contract (click target, disabled
   state, disclosure behavior, label) and, when visual, a preview scene.
+- A module change proves toggle behavior: enabling mounts once, disabling
+  withdraws every contribution (pill, panel, command, menu item, style, timers)
+  and enabling again mounts exactly one copy.
+- A collector change ships with a parser test over a synthetic buffer (Windows
+  SPI, `/proc` text, libproc structs) and, when the OS call changes, the
+  measurement script on that OS. The FFI path is proven by
+  `bun scripts/measure-collector.ts` on the CI matrix, not by a Node test; the
+  `collectors` job also runs the OS-gated live tests under Bun.
+- Settings-dependent code proves D20: nothing mounts before the first successful
+  `settings.get`, and a failure logs once and retries when the host provides a
+  new client. Corrupt or partial stored settings fall back field by field; an
+  unavailable server does not.
 - Do not duplicate the same scenario across model, data and DOM layers unless
   each layer proves a distinct boundary. The full gate is `pnpm verify`.
+
+- A Lanes geometry change proves Now at the right inset, closed blocks still
+  while the clock advances, and `stepZoom` clamping at both ends of the ladder.
+- A TUI view change ships with a unit test of its pure row builder; TUI JSX
+  itself is verified in the real TUI, not in happy-dom.

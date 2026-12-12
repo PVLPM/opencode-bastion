@@ -1,7 +1,7 @@
 {
   "name": "opencode-bastion",
-  "version": "0.1.0",
-  "description": "Agent Fleet for OpenCode Desktop: live status, activity, cost and context of the orchestrator and its subagents.",
+  "version": "0.2.0",
+  "description": "OpenCode plugin for Desktop and the TUI: a live Agent Fleet for the routed session's agents, a Resource Monitor for the CPU and RAM its environment uses, and server-stored module toggles.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -20,11 +20,16 @@
     "gui"
   ],
   "exports": {
-    "./gui-experimental": {
-      "default": "./dist/gui-experimental.cjs"
-    }
+    ".": "./dist/server.js",
+    "./rpc": "./dist/rpc.js",
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
   },
   "files": [
+    "dist/server.js",
+    "dist/rpc.js",
+    "dist/tui.js",
+    "dist/shared.js",
     "dist/gui-experimental.cjs",
     "LICENSE",
     "README.md"
@@ -34,8 +39,12 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && vite build -c vite.parts.config.ts",
     "demo:record": "node preview/record-demo.mjs",
+    "demo:record:rm": "node preview/record-resource-demo.mjs",
+    "demo:record:rm:tui": "bun preview/record-tui-demo.mjs --mode rm",
+    "demo:record:tui": "bun preview/record-tui-demo.mjs",
+    "measure:collector": "bun scripts/measure-collector.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -55,12 +64,13 @@
     "prepublishOnly": "pnpm run release:check"
   },
   "peerDependencies": {
-    "@opencode/plugin": ">=2.4.0 <2.5.0"
+    "@opencode/plugin": ">=2.4.0 <2.6.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.3.11",
     "@opencode/client": "2.4.1",
     "@opencode/plugin": "2.4.1",
+    "@opentui/solid": "0.9.17",
     "@oxlint/plugins": "1.95.0",
     "@types/node": "^22.0.0",
     "happy-dom": "21.0.4",

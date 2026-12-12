@@ -22,11 +22,7 @@ if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 18)) {
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
-const outputArg = process.argv[2];
-if (!outputArg) {
-  console.error("Usage: node scripts/pack-release-package.mjs <empty-artifact-directory>");
-  process.exit(1);
-}
+const outputArg = process.argv[2] ?? "package-artifacts";
 
 const artifactDir = path.resolve(repoRoot, outputArg);
 await mkdir(artifactDir, { recursive: true });

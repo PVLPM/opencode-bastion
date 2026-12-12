@@ -16,8 +16,8 @@ import type {
   TokenUsageInfo,
 } from "@opencode/client/promise";
 
-import type { FleetHost } from "../../src/data/fleet-source";
-import { createFakeHost } from "../../test/data/fake-host";
+import type { FleetHost } from "../../src/modules/agent-fleet/data/fleet-source";
+import { createFakeHost } from "../../test/modules/agent-fleet/data/fake-host";
 import {
   makeAgent,
   makeAssistant,
@@ -28,7 +28,7 @@ import {
   makeSynthetic,
   makeTool,
   makeUser,
-} from "../../test/fixtures";
+} from "../../test/modules/agent-fleet/fixtures";
 
 export const DEMO_ROOT = "ses_demo_root";
 const DEMO_EXPLORER = "ses_demo_explorer";

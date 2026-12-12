@@ -16,6 +16,25 @@ if (nodeMajor !== 22 && nodeMajor !== 24) {
   process.exit(1);
 }
 
+/**
+ * The packed server part imports `bun:ffi` through the Resource Monitor collectors, and Bun is
+ * the runtime the host loads it in. On Windows the npm Bun shim is a `.cmd` beside a nested
+ * `bun.exe` that Node cannot spawn by name, so fall back to that binary.
+ */
+function bunExecutable() {
+  const candidates = ["bun"];
+  if (process.platform === "win32" && process.env.APPDATA) {
+    candidates.push(path.join(process.env.APPDATA, "npm", "node_modules", "bun", "bin", "bun.exe"));
+  }
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ["--version"], { encoding: "utf8" });
+    if (!probe.error && probe.status === 0) return candidate;
+  }
+  throw new Error(
+    "The packed server part must be imported under Bun, as the OpenCode host does; install Bun 1.4.4 or put it on PATH.",
+  );
+}
+
 function run(command, args, cwd) {
   const result = spawnSync(command, args, {
     cwd,
@@ -33,7 +52,8 @@ function run(command, args, cwd) {
   if (result.status !== 0) {
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
-    process.exit(result.status ?? 1);
+    // Throw instead of exiting so the caller's finally still removes the temp workdir.
+    throw new Error(`${command} exited with code ${result.status ?? 1}.`);
   }
 
   return result.stdout;
@@ -49,6 +69,7 @@ async function listFiles(directory) {
   return files;
 }
 
+const bun = bunExecutable();
 const artifact = await verifyReleaseArtifact(inputPath);
 const tarballSize = (await stat(artifact.tarballPath)).size;
 const sizeLimit = 1024 * 1024;
@@ -88,11 +109,31 @@ try {
       {
         name: "@opencode/plugin",
         version: "2.4.1",
-        exports: { "./gui": "./gui.cjs" },
+        exports: {
+          ".": "./index.cjs",
+          "./rpc": "./rpc.cjs",
+          "./tui": "./tui.cjs",
+          "./gui": "./gui.cjs",
+        },
       },
       null,
       2,
     )}\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(stubDir, "index.cjs"),
+    `exports.Plugin = { define: (definition) => definition };\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(stubDir, "tui.cjs"),
+    `exports.Plugin = { define: (definition) => definition };\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(stubDir, "rpc.cjs"),
+    `exports.Rpc = { define: (definition) => definition };\n`,
     "utf8",
   );
   await writeFile(
@@ -108,17 +149,60 @@ exports.usePanel = () => ({ visible: () => false });
     "utf8",
   );
 
+  // The OpenCode TUI host supplies OpenTUI's Solid runtime, so the parts build keeps it external
+  // and the packed dist/tui.js needs this host-shaped stub to import.
+  const openTuiDir = path.join(workdir, "node_modules", "@opentui", "solid");
+  await mkdir(openTuiDir, { recursive: true });
+  await writeFile(
+    path.join(openTuiDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: "@opentui/solid",
+        version: "0.0.0",
+        type: "module",
+        exports: { ".": "./index.js" },
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+  await writeFile(
+    path.join(openTuiDir, "index.js"),
+    `export const createComponent = () => {};
+export const createElement = () => ({});
+export const createTextNode = () => ({});
+export const effect = () => {};
+export const insert = () => {};
+export const insertNode = () => {};
+export const memo = (component) => component;
+export const mergeProps = (...sources) => Object.assign({}, ...sources);
+export const setProp = () => {};
+`,
+    "utf8",
+  );
+
   const installedDir = path.join(workdir, "node_modules", "opencode-bastion");
   const packedPackage = JSON.parse(await readFile(path.join(installedDir, "package.json"), "utf8"));
   assert.equal(packedPackage.name, "opencode-bastion");
   assert.equal(packedPackage.version, rootPackage.version);
-  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.4.0 <2.5.0");
+  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.4.0 <2.6.0");
   assert.equal(packedPackage.engines?.node, ">=22.18.0");
-  assert.equal(
-    packedPackage.exports?.["./gui-experimental"]?.default,
-    "./dist/gui-experimental.cjs",
-  );
-  assert.deepEqual(packedPackage.files, ["dist/gui-experimental.cjs", "LICENSE", "README.md"]);
+  assert.deepEqual(packedPackage.exports, {
+    ".": "./dist/server.js",
+    "./rpc": "./dist/rpc.js",
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./dist/gui-experimental.cjs",
+  });
+  assert.deepEqual(packedPackage.files, [
+    "dist/server.js",
+    "dist/rpc.js",
+    "dist/tui.js",
+    "dist/shared.js",
+    "dist/gui-experimental.cjs",
+    "LICENSE",
+    "README.md",
+  ]);
 
   const packedReadme = await readFile(path.join(installedDir, "README.md"), "utf8");
   assert.ok(packedReadme.includes("agent-fleet.webp"));
@@ -142,6 +226,30 @@ exports.usePanel = () => ({ visible: () => false });
     assert.equal(typeof exported.default.setup, "function");
   `;
   run(process.execPath, ["--conditions=browser", "--eval", loadCheck], workdir);
+
+  // The server, RPC and TUI parts are ESM the host loads beside the GUI bundle; the same stub
+  // stands in for the host packages, so importing each one proves its export shape and id.
+  // The RPC and TUI parts load under Node; the server part imports bun:ffi, so only Bun, the
+  // host's runtime, resolves it.
+  const rpcAndTuiCheck = `
+    const assert = await import("node:assert/strict");
+    const rpc = await import("opencode-bastion/rpc");
+    assert.equal(rpc.BastionRpc.id, "opencode-bastion");
+    const tui = (await import("opencode-bastion/tui")).default;
+    assert.equal(tui.id, "opencode-bastion");
+  `;
+  run(process.execPath, ["--input-type=module", "--eval", rpcAndTuiCheck], workdir);
+
+  const serverCheckPath = path.join(workdir, "server-parts-check.mjs");
+  await writeFile(
+    serverCheckPath,
+    `const assert = await import("node:assert/strict");
+const server = (await import("opencode-bastion")).default;
+assert.equal(server.id, "opencode-bastion");
+`,
+    "utf8",
+  );
+  run(bun, [serverCheckPath], workdir);
 
   console.log(
     `Packed package smoke passed for ${artifact.filename} on Node ${process.versions.node} with solid-js ${solidVersion} and a host-shaped @opencode/plugin stub (sha256 ${artifact.sha256}).`,

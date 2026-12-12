@@ -2,10 +2,12 @@
 
 OpenCode Bastion should look like part of OpenCode Desktop: quiet, native, and
 honest about what it knows. This file records the visual rules the panel follows
-and the reasons behind them. `src/ui/styles.css`, `src/ui/*.tsx` and
-`src/ui/lane-geometry.ts` are the implementation of record; if this file and the
-code disagree, the code is current and this file must be updated in the same
-change.
+and the reasons behind them. `src/modules/agent-fleet/gui/styles.css`,
+`src/modules/agent-fleet/gui/*.tsx` and
+`src/modules/agent-fleet/gui/lane-geometry.ts` are the implementation of record;
+if this file and the code disagree, the code is current and this file must be
+updated in the same change. The Resource Monitor's
+`src/modules/resource-monitor/gui/*` follows the same rule.
 
 ## Principles
 
@@ -56,6 +58,41 @@ overrides a few in the light and dark schemes where the host token is not enough
 - Font: `--v2-font-family-sans`, falling back to the host's sans stack. Panel text
   is 12px/18px, weight 440, letter-spacing -0.04px; card titles are 13px/weight
   530 and the agent badge is 11px. Numbers use `font-variant-numeric: tabular-nums`.
+
+## Brand mark
+
+Bastion's own logo is a silver spiked frame around a dark screen on charcoal.
+Provider marks are vendored SVGs rendered in `currentColor` so they read like the
+host's icons; the plugin's own mark keeps its artwork instead, because recoloring
+it would change what it is.
+
+- Source: `OpenCode Bastion Spikes Icon.png`, 1254². The bright frame spans
+  `x 248..1006` and `y 174..1027`; the asset is a 1000² square centred on that
+  box, which leaves 120px at the sides and 73px above and below. That crop keeps
+  the drop shadow and fills enough of the tile to survive a 16px render. Each
+  size is Lanczos-resized from the crop with one light unsharp pass, not
+  re-derived from the original.
+- `docs/images/logo.png` — 256², the canonical asset: the README draws it at
+  104px, and anything else that needs the mark takes this file. PNG rather than
+  WebP because the mark is reused outside a browser, where WebP is not
+  dependable. npm renders the README, so the logo reaches the package page that
+  way; `package.json` has no icon field to set instead.
+- `preview/favicon.png` — 64², the preview gallery's favicon.
+- `src/modules/agent-fleet/gui/logo-32.png` — 32² for a 16px box in the side panel tab, so HiDPI
+  screens stay sharp. It is inlined with `?inline` because the package ships one
+  CommonJS file and no assets.
+
+Where the mark appears, and where it deliberately does not:
+
+- **The side panel tab** carries it at 16px before the tab name. The tab is host
+  chrome outside `.bn-panel`, so `TabLabel` sets its own inline box rather than a
+  `bn-` class, and the image is decorative: the tab's accessible name is its
+  title, so alt text repeating the name would announce it twice.
+- **The panel header does not.** That line is data — agents, running, needs you,
+  tokens, cost — and it has a documented drop order at narrow widths. A bright
+  tile would read before the numbers it sits beside.
+- **The composer pill and the session panel menu item cannot.** Both take a host
+  `IconName`, which is a closed union of host icons, so neither accepts artwork.
 
 ## Card anatomy
 
@@ -278,15 +315,16 @@ after an 80ms delay. Focus is the standard 2px focus outline.
 The label is a layer over its own block:
 
 - It starts at the block's left edge and is clipped inside the block, up to a 6px
-  gap before the next block on that lane.
+  gap before the next block on that lane. The clamp follows the block's own
+  animating width, so a live edge and its label never separate.
 - It uses the full tone (`--bn-text` for running/waiting/failed, `--bn-muted` for
   done and unknown) and ellipsizes when the text does not fit.
 - A block narrower than three characters plus inline padding (26px) shows no
   label; below that a clipped word says nothing. The full text stays in the
   tooltip.
 - The lane label itself is the agent name, ellipsized at 92px; the session title
-  is the tooltip. Child lanes also carry a quiet right-aligned watermark of the
-  title at 37% opacity.
+  is the tooltip. Nothing else is drawn on a lane: a watermark behind the blocks
+  read as stray text where the blocks left gaps.
 
 ### Handoff curves
 
@@ -314,17 +352,23 @@ in the future.
 
 ### Fit and Detail
 
-Two scales share one axis:
-
-- **Detail** is linear, at the largest zoom that fits the visible width, chosen
-  from `[40, 20, 10, 5, 2, 1]` px/s. One pixel per second is the floor: below it
-  a minute-long block cannot carry its label, so long sessions scroll instead.
+- **Detail** is linear and right-anchored: now (or the last end when idle) sits at
+  the right inset and history grows to the left. Its scale is fixed at the zoom
+  the user picked, from `[40, 20, 10, 5, 2, 1]` px/s, default 5. Only the zoom-in
+  and zoom-out buttons next to the scale control change it; each step moves one
+  rung and the ends are disabled. One pixel per second is the floor: below it a
+  minute-long block cannot carry its label.
 - **Fit** maps the whole session into the visible width on a logarithmic age
   scale: `x = START_PAD + width × (1 − ln(1 + age/knee) / ln(1 + span/knee))`,
   with `knee = clamp(span/60, 5s, 300s)`. Recent minutes keep their room and
   older history compresses toward the left.
-- Until the user picks a scale, a session that Detail cannot show without
-  scrolling opens in Fit.
+- A short session leaves its empty time before the first block, never after now.
+  Detail grows a canvas wider than the viewport once its span at the picked zoom
+  outgrows the width; the region scrolls horizontally.
+- The panel opens in Detail. A long session therefore opens at the right edge and
+  scrolls back through history; picking Fit shows the whole session.
+- The last picked Detail zoom is remembered per window and applied on the next
+  mount and after a restart.
 
 The scale control is the native compact segmented control, built from a real
 radio group rather than ARIA-styled buttons. Its container is 24px high and
@@ -339,6 +383,9 @@ numerals, a transparent background and no per-item shadow; the selected label
 uses `--bn-text` and the others stay `--bn-muted`. The group keeps one Tab stop,
 arrow/Home/End movement and a 2px inset focus ring. The 36px Lanes bar keeps the
 control centered, so 6px of clearance sits above and below it.
+
+The Detail zoom-in and zoom-out buttons sit to its right, 24px square with the
+same radius and quiet color, and are disabled at the ends of the ladder.
 
 Fit maps age, so positions change as time advances. A position settles over 160ms,
 and only when its whole-pixel value changes, so subpixel drift does not cause
@@ -364,7 +411,8 @@ room before the now line.
 - The resize handle shows a 24×3 grip at rest, with a stronger state on hover,
   drag and focus.
 - It follows the newest work while the user is at the right edge. Once the user
-  scrolls back, updates leave the view alone. Picking a scale re-pins.
+  scrolls back, updates leave the view alone. Picking a scale or stepping the
+  zoom re-pins; scrolling back pauses live-follow and the right edge resumes it.
 - Dragging the handle is instant; collapse/expand animates the height. Both are
   keyboard accessible through the separator role.
 
@@ -385,6 +433,96 @@ below, clamped to the viewport and to the scroller's frame. It is at most 340px
 wide; long text scrolls within 144px/42dvh. `Escape` dismisses it, returning
 focus to the block when focus was inside the tooltip. Hover inspection ignores
 touch pointers.
+
+## Resource Monitor header
+
+The Resource Monitor's Desktop form is one line in the session header: a CPU and
+a RAM mark next to their values, with two 60 s charts and the group breakdown on
+hover or focus. It keeps the module quiet — no resting surface and no motion.
+
+- The line is 12px with a 1 line-height at weight 440 and tabular numerals;
+  set in the host's own face (`font: inherit`) because the readout sits beside
+  the session title. The CPU half uses `--v2-text-text-base`; RAM is
+  `--v2-text-text-muted`, 7px after it on the same baseline inside a transparent
+  button whose 22px target is symmetric 5px/6px padding, never a fixed height: a
+  fixed height pinned the text to the box top. The readout offers its text
+  baseline to the title row (`align-self: baseline`), so a baseline-aligned row
+  puts both on one line.
+- The host icon set has no CPU or memory mark, so `MetricIcon` draws two: a
+  16px box with 1.5px `currentColor` strokes, round joins and no fill, 12px on
+  screen, the same weight as the host's small icons. Every other control uses
+  the host's `Icon`: `chevron-right`/`chevron-down` on a group, and
+  `expand`/`collapse` for the one header button that opens or closes all groups.
+  That button is 22px, carries a `Tooltip` naming the action, and its
+  `aria-label` repeats it.
+- The button opens on pointer enter or focus and closes on pointer leave, blur
+  or `Escape` (which also blurs). `aria-expanded` reports the state and the
+  `aria-label` repeats the values the line shows, so the text is not the only
+  accessible name. Focus is a 2px `--v2-border-border-focus` ring inset by 2px.
+- The popover sits 4px under the button, right-aligned: 344px wide, 10px
+  padding, 8px radius, `--v2-background-bg-layer-01` with a base border. It
+  appears with the data; it does not animate in, because the values changed, not
+  the surface.
+- Two charts stack over one shared 60 s axis: CPU above RAM. Each is a 34px
+  line, 1.5px accent stroke, over three light vertical rules and a top and
+  bottom rule, with `60s` and `now` under the pair. The left scale shows the
+  window's own peak and `0`; the peak is labelled in the same formatting as the
+  value it scales — `peak 6.3%`, `peak 1.2 GB` — and a window with no value
+  above zero draws the flat baseline and says `peak 0%`. The numbers around the
+  charts stay machine-normalized (100% = every core); only the y-axis is local.
+  A run of unknown samples leaves a gap; the line is never drawn through it.
+  Each chart is a labelled `role="img"`, since the drawing alone conveys the
+  shape.
+- The breakdown lists all five groups in the fixed order, each with its own CPU
+  and private-memory subtotal right-aligned in fixed columns. A group starts
+  **collapsed** and keeps its own chevron; its rows appear only when the user
+  opens it. Rows are one process each, ever: children indent under their parent
+  within a group, 7px per level and capped at six levels, so a deep wrapper
+  chain cannot eat the label column; the row's title names its depth. A row's
+  name is the configured name when a plugin, endpoint, MCP server or harness
+  matched. An unnamed Electron/Chromium child takes its role from flags in its
+  own command line — `--type=renderer` is `Window`, `--type=gpu-process` is
+  `GPU`, `--type=crashpad-handler` is `Crash reporter`, and a utility's
+  `--utility-sub-type` names its service (`Network service`, `Audio service`,
+  `Storage service`); any other utility is `Utility`, and a process with no known
+  flag, including an unknown `--type`, is `exe · pid` — never a guessed owner and
+  never the full command line. The pid is secondary text: `--bn-rm-faint` in the
+  GUI, the theme's muted colour in the TUI.
+  - OpenCode: the Desktop processes, then one
+    `Server + JS plugins (shared runtime)` row whose second line lists the
+    loaded plugin names (no per-plugin numbers, D10), then each process a
+    plugin launched as its own row. The list is cut with an ellipsis when it
+    does not fit; a host tooltip on hover or focus shows it whole.
+  - Agent harnesses and MCP servers: one row per process or instance. A
+    configured remote MCP is a row reading
+    `<name> (remote MCP): no local CPU/RAM`, because there is nothing local to
+    measure.
+  - Shared services: one row per service; the group name already says shared,
+    so no row repeats a badge.
+  - Unattributed.
+- An empty group shows `—` for both columns, never `0 B`, and has no chevron.
+  There are no note lines under the totals.
+- Expanded groups are remembered per device in `localStorage` under
+  `bn.resource-monitor.groups` — presentation only, like the lanes zoom. Fresh
+  storage means every group starts collapsed.
+- Before the first sample nothing renders; a stale stream shows `—` instead of
+  frozen numbers. Compact mode keeps the CPU mark and value and leaves RAM to
+  the popover.
+- The TUI form is the footer line plus a details dialog: the same two series as
+  labelled sparklines with their peak, and the same fixed-column groups. The
+  dialog opens with keys: `↑`/`↓` walks the groups and the rows of an open one,
+  `space` toggles the selected group (a no-op on a row) and `a` opens or closes
+  every group, all named in the dialog's key hints. A TUI group starts
+  collapsed too, and its open state lives in the host's durable store, so it
+  survives a restart; an empty group shows `—`. The label column is sized from
+  the dialog, which follows the terminal's columns, and a cut keeps the
+  ` · pid N`. The list keeps a fourteen-line window that follows the selected
+  row, with `…` where it is cut, so a group with dozens of rows never pushes the
+  dialog off the screen. The selection is one `›` in the mark column, for a
+  group and for a row, so a group keeps showing `▾` or `▸` whether selected or
+  not; both glyphs take one cell, so the columns never shift.
+- Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
+  fallbacks, and no rule reaches outside the widget.
 
 ## Motion
 
@@ -528,16 +666,15 @@ labels and axis, which is why the panel is usable at 320px.
   no token metric and makes the family total absent; zero is shown when zero is
   the measured value. The context ring still measures the latest token-bearing
   assistant against its model's limit; it is not the cumulative total.
-- **Changes**: the session's own cumulative diff, refreshed from the latest
-  completed assistant turn. An explicit `files: []` describes only that turn, so
-  the refresh is skipped and the last known diff is kept until a later completed
-  turn changes files; only a scope or session change with no completed assistant
-  clears it. The line counts and the file count come from the same diff: `files`
-  counts distinct real paths, and a truncation sentinel (`more`) is not a file and
-  contributes no lines. A sentinel marks the diff partial: the card labels the
-  line count and the Changes row partial, and the tooltip explains that the
-  directory listing was truncated. It is not exact per-agent attribution when
-  agents edit the same files, and the card says so in a tooltip.
+- **Changes**: the session's own cumulative diff, asked from its first user
+  message to its newest after a turn completes, so the card shows the whole
+  session rather than its newest turn. The line counts and the file count come
+  from the same diff: `files` counts distinct real paths, and a truncation
+  sentinel (`more`) is not a file and contributes no lines. A sentinel marks the
+  diff partial: the card labels the line count and the Changes row partial, and
+  the tooltip explains that the directory listing was truncated. It is not exact
+  per-agent attribution when agents edit the same files, and the card says so in
+  a tooltip.
 - **Effort**: only the observed model variant, else absent.
 - **Status**: only the evidence table above; everything else is Unknown.
 - **Lanes**: only durable transcript evidence; past waiting is not drawn, and a

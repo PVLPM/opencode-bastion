@@ -10,7 +10,7 @@ import type {
   ModelLabel,
   Money,
   TokenStats,
-} from "../src/model/types";
+} from "../src/modules/agent-fleet/model/types";
 
 const NOW = Date.now();
 

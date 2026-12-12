@@ -99,6 +99,13 @@ try {
   startedAt = Date.now();
   await page.evaluate(() => window.__bastionDemo.start());
 
+  // The panel opens in Detail, as it does for a user. Once all five children
+  // exist, switch to Fit: the whole session maps onto the visible width, so
+  // every block keeps a readable label for the rest of the story.
+  await page.waitForTimeout(8_600);
+  await page.locator(".bn-seg__item", { hasText: "Fit" }).click();
+  await page.waitForTimeout(300);
+
   // The finished state must be stable: the final verification opens a block
   // after the children finish and closes it once more.
   await page.waitForFunction(
@@ -115,7 +122,7 @@ try {
     undefined,
     { timeout: 40_000 },
   );
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(500);
 
   const more = page.locator(`[data-bn-card="${ORCHESTRATOR}"] [data-bn-more="true"]`);
   await more.click();
@@ -146,7 +153,7 @@ try {
   if (fit === null) throw new Error("The expanded details could not be measured.");
   if (fit.clearance < 0) throw new Error(`Details clip by ${-fit.clearance}px.`);
   console.log(`details rows=${fit.rows}; clearance=${fit.clearance}px`);
-  await page.waitForTimeout(2_600);
+  await page.waitForTimeout(2_200);
   await more.click();
   await page.mouse.move(24, 24);
   await page.waitForFunction(
@@ -156,13 +163,13 @@ try {
         ?.getAttribute("aria-expanded") === "false",
     ORCHESTRATOR,
   );
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(600);
   await page.waitForFunction(() => window.__bastionDemo?.done === true, undefined, {
     timeout: 20_000,
   });
   // A beat of the finished panel, so the WebP does not end on the last frame of
   // the story.
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(500);
 
   const layout = await page.evaluate(() => {
     const rect = (selector) => {
@@ -226,11 +233,11 @@ console.log(
   `video ${await fileSize(videoPath)}; trim ${trim.toFixed(2)}s; encode ${duration.toFixed(2)}s`,
 );
 
-// One pass: 24 fps, cropped to the panel surface, and q90 with millisecond
-// frame timing. The flat margins cost almost nothing to encode; the crop is
-// for the tighter README framing, not for size. q90 is the measured
-// size/clarity point for the 12 px UI text.
-const cut = `fps=24,trim=start=${trim.toFixed(3)}:end=${end.toFixed(3)},setpts=PTS-STARTPTS,${CROP}`;
+// One pass: 13 fps, cropped to the panel surface, and q72 with the text preset
+// for the 12 px UI text. The crop is the tighter README framing; 13 fps keeps
+// the beams readable while the Fit view's denser labels stay inside the size
+// budget.
+const cut = `fps=13,trim=start=${trim.toFixed(3)}:end=${end.toFixed(3)},setpts=PTS-STARTPTS,${CROP}`;
 run("ffmpeg", [
   "-y",
   "-i",
@@ -241,7 +248,9 @@ run("ffmpeg", [
   "-c:v",
   "libwebp_anim",
   "-quality",
-  "90",
+  "72",
+  "-preset",
+  "text",
   "-compression_level",
   "6",
   "-loop",
