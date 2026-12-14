@@ -107,9 +107,9 @@ more real second each second, so both charts move while the popover is open.
 `--snapshot` takes a JSON file with `history` (60 `ResourceSample` objects) and
 an optional final `sample`; the collector's own output is that shape, with
 `rows` added to at least the final sample. Without the flag the scene replays
-the synthetic window in `preview/resource.tsx`. The committed asset used a
-60 s window of OpenCode 2.5.1 on Windows; its rows carry real process names and
-pids, and plugin names, never paths, usernames or session content.
+the synthetic window in `preview/resource.tsx`. The 0.2.2 asset uses that
+synthetic window: its process names, pids and plugin names are synthetic and
+carry no paths, usernames or session content.
 
 The story: header readout, hover opens the two charts, the OpenCode group
 expands to its role-named rows (`Window`, `GPU`, `Network service`), the plugin
