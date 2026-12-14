@@ -2,6 +2,19 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## 0.2.1
+
+### Fixed
+
+- **More than one project open.** The CPU and RAM readout in the session header
+  no longer stays on dashes when OpenCode has more than one project directory
+  open; each one now receives its own samples.
+- **A subscription that never answers.** A refused, unanswered or unreadable
+  subscription is retried instead of leaving the readout empty for the rest of
+  the session.
+- **A slow start.** Sampling begins as soon as the module is on, without waiting
+  for the MCP server list to load.
+
 ## 0.2.0
 
 OpenCode Bastion now has two modules, **Agent Fleet** and **Resource Monitor**,
