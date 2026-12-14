@@ -71,6 +71,9 @@ export function createResourceClient(options: ResourceClientOptions): ResourceCl
       };
 
       const connect = async (): Promise<void> => {
+        // Arm before awaiting: a rejected, hung or unparsable subscribe must
+        // still reach `restart` after the lease, not leave the header on dashes.
+        arm();
         try {
           const config = await options.config();
           if (!current) return;

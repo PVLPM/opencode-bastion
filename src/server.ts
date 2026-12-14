@@ -6,7 +6,7 @@ import {
   parseResourceClient,
   parseResourceSubscribe,
 } from "./modules/resource-monitor/model/parse";
-import { currentResourceMonitor, resourceMonitorServer } from "./modules/resource-monitor/server";
+import { createResourceMonitorServer } from "./modules/resource-monitor/server";
 import { BastionRpc } from "./rpc";
 import { log } from "./shared/log";
 import { createModuleHost } from "./shared/module";
@@ -21,6 +21,9 @@ function clientOf(input: StoredValue | undefined): string {
 export default Plugin.define({
   id: "opencode-bastion",
   async setup(ctx) {
+    // Each setup owns its monitor: the host runs one setup per directory
+    // instance, and the handlers below must reach this instance's own stream.
+    const resource = createResourceMonitorServer();
     // Handlers cannot run before register resolves, so the store is always
     // assigned by the time one is called.
     let store: ReturnType<typeof createSettingsStore>;
@@ -38,23 +41,21 @@ export default Plugin.define({
         // SAFETY: RPC input crosses the wire as JSON; parseResourceSubscribe validates its shape.
         const request = parseResourceSubscribe(input as StoredValue | undefined);
         if (request === undefined) throw new Error("resources.subscribe expects a client id");
-        return (
-          currentResourceMonitor()?.subscribe(request.client, request.config) ?? { history: [] }
-        );
+        return resource.current()?.subscribe(request.client, request.config) ?? { history: [] };
       },
       "resources.ack": async (input) => {
         // SAFETY: RPC input crosses the wire as JSON; parseResourceClient validates its shape.
-        currentResourceMonitor()?.ack(clientOf(input as StoredValue | undefined));
+        resource.current()?.ack(clientOf(input as StoredValue | undefined));
         return {};
       },
       "resources.unsubscribe": async (input) => {
         // SAFETY: RPC input crosses the wire as JSON; parseResourceClient validates its shape.
-        currentResourceMonitor()?.unsubscribe(clientOf(input as StoredValue | undefined));
+        resource.current()?.unsubscribe(clientOf(input as StoredValue | undefined));
         return {};
       },
     });
     const host = createModuleHost(
-      [resourceMonitorServer],
+      [resource.module],
       {
         collector: createCollector,
         listeners: listListeners,

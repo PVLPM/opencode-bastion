@@ -171,14 +171,44 @@ describe("createResourceClient", () => {
     }
   });
 
-  it("logs a failed subscribe once and does not retry by timer", async () => {
+  it("retries a rejected subscribe once the lease expires", async () => {
     const fake = fakeRpc();
     fake.failSubscribe();
-    const log = vi.fn();
-    const mounted = mount(fake, { log });
+    let fire: (() => void) | undefined;
+    const mounted = mount(fake, {
+      scheduleOnce: (run) => {
+        fire = run;
+        return () => {
+          fire = undefined;
+        };
+      },
+    });
     try {
-      await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1));
-      expect(fake.calls.subscribe).toBe(1);
+      await vi.waitFor(() => expect(fake.calls.subscribe).toBe(1));
+      await vi.waitFor(() => expect(fire).toBeDefined());
+      fire?.();
+      await vi.waitFor(() => expect(fake.calls.subscribe).toBe(2));
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  it("retries while the host config read is still pending", async () => {
+    const fake = fakeRpc();
+    let fire: (() => void) | undefined;
+    const mounted = mount(fake, {
+      config: () => new Promise<StoredValue | undefined>(() => {}),
+      scheduleOnce: (run) => {
+        fire = run;
+        return () => {
+          fire = undefined;
+        };
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(fire).toBeDefined());
+      fire?.();
+      await vi.waitFor(() => expect(fake.calls.unsubscribe).toBe(1));
     } finally {
       mounted.dispose();
     }
