@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { BreakdownGroup } from "../../../../src/modules/resource-monitor/model/breakdown";
+import type {
+  BreakdownGroup,
+  BreakdownRow,
+} from "../../../../src/modules/resource-monitor/model/breakdown";
 import {
   DETAILS_HINTS,
   DETAILS_MIN_WIDTH,
@@ -14,23 +17,36 @@ import {
   stops,
 } from "../../../../src/modules/resource-monitor/model/details-lines";
 
+const desktop: BreakdownRow = {
+  key: "desktop:10",
+  label: "OpenCode.exe · pid 10",
+  depth: 0,
+  guides: [],
+  last: true,
+  remote: false,
+  cpu: "1%",
+  memory: "300 MB",
+};
+
+const runtime: BreakdownRow = {
+  key: "runtime:20",
+  label: "Server + JS plugins (shared runtime)",
+  detail: "hindsight",
+  depth: 1,
+  guides: [false],
+  last: true,
+  remote: false,
+  cpu: "5.3%",
+  memory: "156 MB",
+};
+
 const opencode: BreakdownGroup = {
   id: "opencode",
   label: "OpenCode",
   cpu: "6.3%",
   memory: "456 MB",
   empty: false,
-  rows: [
-    { key: "desktop:10", label: "OpenCode.exe · pid 10", depth: 0, cpu: "1%", memory: "300 MB" },
-    {
-      key: "runtime:20",
-      label: "Server + JS plugins (shared runtime)",
-      detail: "hindsight",
-      depth: 1,
-      cpu: "5.3%",
-      memory: "156 MB",
-    },
-  ],
+  rows: [desktop, runtime],
 };
 
 const shared: BreakdownGroup = {
@@ -42,30 +58,43 @@ const shared: BreakdownGroup = {
   rows: [],
 };
 
+const remote: BreakdownRow = {
+  key: "remote:docs",
+  label: "docs",
+  depth: 0,
+  guides: [],
+  last: true,
+  remote: true,
+  cpu: "—",
+  memory: "—",
+};
+
 const mcp: BreakdownGroup = {
   id: "mcp",
   label: "MCP servers",
   cpu: "0%",
   memory: "0 B",
   empty: false,
-  rows: [
-    {
-      key: "remote:docs",
-      label: "docs (remote MCP): no local CPU/RAM",
-      depth: 0,
-      cpu: "—",
-      memory: "—",
-    },
-  ],
+  rows: [remote],
 };
 
 describe("details lines", () => {
   it("puts every number in the same fixed columns on every line", () => {
+    const postgres: BreakdownRow = {
+      key: "postgres:4120",
+      label: "postgres.exe · pid 4120",
+      depth: 1,
+      guides: [false],
+      last: true,
+      remote: false,
+      cpu: "0 B",
+      memory: "456 MB",
+    };
     const lines = [
       groupLine(opencode, false, false),
       groupLine(shared, false, false),
-      rowLine("OpenCode.exe · pid 10", "1%", "300 MB", 0),
-      rowLine("postgres.exe · pid 4120", "0 B", "456 MB", 1),
+      rowLine(desktop),
+      rowLine(postgres),
     ];
     for (const line of lines) expect(line).toHaveLength(DETAILS_WIDTH);
     const memoryColumn = lines.map((line) => line.slice(-10));
@@ -78,7 +107,7 @@ describe("details lines", () => {
     expect(groupLine(opencode, true, false).slice(0, 4)).toBe("› ▸ ");
     expect(groupLine(opencode, false, true).slice(0, 4)).toBe("  ▾ ");
     expect(groupLine(opencode, false, false).slice(0, 4)).toBe("  ▸ ");
-    expect(rowLine("OpenCode.exe · pid 10", "1%", "300 MB", 0, true)).toMatch(/^› /);
+    expect(rowLine(desktop, true)).toMatch(/^› /);
   });
 
   it("draws each disclosure glyph as one cell, so the columns never shift", () => {
@@ -97,13 +126,21 @@ describe("details lines", () => {
     expect(line.slice(-18)).toBe(groupLine(opencode, false, true).slice(-18));
     // A narrow dialog keeps every line inside its width, at the floor.
     expect(detailsWidth(40)).toBe(DETAILS_MIN_WIDTH);
-    expect(
-      rowLine("Server + JS plugins (shared runtime)", "5.3%", "156 MB", 1, false, 50),
-    ).toHaveLength(50);
+    expect(rowLine(runtime, false, 50)).toHaveLength(50);
   });
 
   it("keeps the pid when a long label has to be cut", () => {
-    const line = rowLine("Hindsight PostgreSQL worker · pid 4120", "0%", "456 MB", 0, false, 50);
+    const worker: BreakdownRow = {
+      key: "worker:4120",
+      label: "Hindsight PostgreSQL worker · pid 4120",
+      depth: 0,
+      guides: [],
+      last: true,
+      remote: false,
+      cpu: "0%",
+      memory: "456 MB",
+    };
+    const line = rowLine(worker, false, 50);
     expect(line).toHaveLength(50);
     expect(line).toContain("… · pid 4120");
     expect(line).toContain("456 MB");
@@ -117,9 +154,48 @@ describe("details lines", () => {
   });
 
   it("indents a child row under its parent", () => {
-    const parent = rowLine("desktop", "1%", "300 MB", 0);
-    const child = rowLine("runtime", "5.3%", "156 MB", 1);
-    expect(child.indexOf("runtime")).toBe(parent.indexOf("desktop") + 2);
+    const parent = rowLine(desktop);
+    const child = rowLine(runtime);
+    expect(child.indexOf(runtime.label)).toBe(parent.indexOf(desktop.label) + 2);
+  });
+
+  it("indents a two-level child by four cells under its group", () => {
+    const grandchild: BreakdownRow = {
+      key: "grandchild",
+      label: "grandchild",
+      depth: 2,
+      guides: [true, false],
+      last: false,
+      remote: false,
+      cpu: "0%",
+      memory: "1 MB",
+    };
+    expect(rowLine(grandchild).indexOf("grandchild")).toBe(
+      rowLine(desktop).indexOf(desktop.label) + 4,
+    );
+  });
+
+  it("puts remote where a remote row's numbers would be", () => {
+    const line = rowLine(remote);
+    expect(line).toHaveLength(DETAILS_WIDTH);
+    expect(line.slice(-18)).toBe(`${" ".repeat(12)}remote`);
+    expect(line).not.toContain("—");
+  });
+
+  it("caps the indent at six levels", () => {
+    const deep: BreakdownRow = {
+      key: "deep",
+      label: "deep",
+      depth: 9,
+      guides: [true, true, true, true, true, true, true, true, true],
+      last: false,
+      remote: false,
+      cpu: "0%",
+      memory: "1 MB",
+    };
+    const line = rowLine(deep);
+    expect(line.indexOf("deep")).toBe(16);
+    expect(line).toHaveLength(DETAILS_WIDTH);
   });
 
   it("expands only the groups the user opened and adds their detail line", () => {
@@ -145,6 +221,9 @@ describe("details lines", () => {
       key: `row:${index}`,
       label: `row ${index}`,
       depth: 0,
+      guides: [],
+      last: true,
+      remote: false,
       cpu: "0%",
       memory: "1 MB",
     }));
@@ -169,6 +248,9 @@ describe("details lines", () => {
       key: `row:${index}`,
       label: `row ${index}`,
       depth: 0,
+      guides: [],
+      last: true,
+      remote: false,
       cpu: "0%",
       memory: "1 MB",
     }));
@@ -213,6 +295,9 @@ describe("details lines", () => {
       key: `row:${index}`,
       label: `row ${index}`,
       depth: 0,
+      guides: [],
+      last: true,
+      remote: false,
       cpu: "0%",
       memory: "1 MB",
     }));

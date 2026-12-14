@@ -310,6 +310,7 @@
 }
 
 .bn-rm__row {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px 58px;
   column-gap: 6px;
@@ -328,6 +329,58 @@
 
 .bn-rm__pid {
   color: var(--bn-rm-faint);
+}
+
+/*
+ * The rail hangs off the row, not the label, so its vertical also crosses the
+ * detail line that follows the runtime row.
+ */
+.bn-rm__rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  padding-left: 14px;
+  color: var(--bn-rm-muted);
+}
+
+.bn-rm__rail-col {
+  position: relative;
+  width: 7px;
+}
+
+.bn-rm__rail-line::before,
+.bn-rm__rail-branch::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: currentColor;
+  content: "";
+}
+
+.bn-rm__rail-branch--last::before {
+  bottom: auto;
+  height: 10px;
+}
+
+.bn-rm__rail-branch::after {
+  position: absolute;
+  top: 10px;
+  left: 3px;
+  width: 4px;
+  height: 1px;
+  background: currentColor;
+  content: "";
+}
+
+/* A remote MCP row has no local numbers, so it says where they would be. */
+.bn-rm__remote {
+  grid-column: 2 / -1;
+  color: var(--bn-rm-faint);
+  text-align: right;
 }
 
 /* The host tooltip adds its own trigger wrapper; this slot owns the grid line. */

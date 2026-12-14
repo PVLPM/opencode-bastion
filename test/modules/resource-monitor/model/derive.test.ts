@@ -152,6 +152,30 @@ describe("deriveSample", () => {
     ]);
   });
 
+  it("keeps a larger child under its smaller parent, with siblings biggest first", () => {
+    const snapshot = rawSnapshot([
+      processRow({ pid: 1, ppid: 0, memory: 10 }),
+      processRow({ pid: 2, ppid: 1, memory: 30 }),
+      processRow({ pid: 3, ppid: 1, memory: 20 }),
+    ]);
+    const sample = deriveSample(
+      snapshot,
+      snapshot,
+      1_000,
+      8,
+      attributionOf([
+        [1, "opencode"],
+        [2, "opencode"],
+        [3, "opencode"],
+      ]),
+    );
+    expect(sample.rows?.map((row) => [row.label, row.depth])).toEqual([
+      ["node · pid 1", 0],
+      ["node · pid 2", 1],
+      ["node · pid 3", 1],
+    ]);
+  });
+
   it("labels an unnamed Electron child by its role, keeping the pid", () => {
     const snapshot = rawSnapshot([
       processRow({
@@ -228,7 +252,7 @@ describe("deriveSample", () => {
     expect(sample.rows?.[1]?.detail).toBeUndefined();
   });
 
-  it("adds a configured remote MCP as a row with no local numbers", () => {
+  it("adds a configured remote MCP as a name-only row with no local numbers", () => {
     const snapshot = rawSnapshot([processRow({ pid: 1, memory: 10 })]);
     const attribution: Attribution = {
       groups: new Map([["1:1700000000000", "mcp"]]),
@@ -236,10 +260,8 @@ describe("deriveSample", () => {
       remote: ["docs"],
     };
     const sample = deriveSample(snapshot, snapshot, 1_000, 8, attribution);
-    expect(sample.rows?.map((row) => row.label)).toEqual([
-      "playwright",
-      "docs (remote MCP): no local CPU/RAM",
-    ]);
+    expect(sample.rows?.map((row) => row.label)).toEqual(["playwright", "docs"]);
+    expect(sample.rows?.[1]?.remote).toBe(true);
     expect(sample.rows?.[1]?.memory).toBeUndefined();
     expect(sample.rows?.[1]?.cpuPct).toBeUndefined();
     // A configured remote server has no process, so it never changes the group totals.

@@ -32,7 +32,7 @@ const withRows = {
       memory: 386,
       cpuPct: 2.1,
     },
-    { key: "remote:docs", group: "mcp", label: "docs (remote MCP): no local CPU/RAM", depth: 0 },
+    { key: "remote:docs", group: "mcp", label: "docs", remote: true, depth: 0 },
   ],
 } satisfies ResourceSample;
 

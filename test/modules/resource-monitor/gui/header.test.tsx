@@ -45,7 +45,8 @@ const rows: readonly ComponentRow[] = [
   {
     key: "remote:calls",
     group: "mcp",
-    label: "calls (remote MCP): no local CPU/RAM",
+    label: "calls",
+    remote: true,
     depth: 0,
   },
 ];
@@ -290,7 +291,8 @@ describe("ResourceHeader", () => {
         {
           key: "remote:docs",
           group: "mcp",
-          label: "docs (remote MCP): no local CPU/RAM",
+          label: "docs",
+          remote: true,
           depth: 0,
         },
       ],
@@ -305,12 +307,66 @@ describe("ResourceHeader", () => {
     click(mcp);
     await Promise.resolve();
     expect(mcp?.getAttribute("aria-expanded")).toBe("true");
-    expect(popover(host).querySelector(".bn-rm__row-label")?.textContent).toBe(
-      "docs (remote MCP): no local CPU/RAM",
-    );
+    expect(popover(host).querySelector(".bn-rm__row-label")?.textContent).toBe("docs");
+    const row = popover(host).querySelector(".bn-rm__row");
+    expect(row?.querySelector(".bn-rm__remote")?.textContent).toBe("remote");
+    expect(row?.querySelectorAll(".bn-rm__num")).toHaveLength(0);
   });
 
-  it("indents a deep tree up to six levels and names the depth in the title", async () => {
+  it("draws a rail column per level with a branch at the last child", async () => {
+    const tree: ResourceSample = {
+      ...sample,
+      rows: [
+        { key: "a", group: "opencode", label: "a.exe · pid 1", depth: 0, memory: 400 * MB },
+        { key: "b", group: "opencode", label: "b.exe · pid 2", depth: 1, memory: 300 * MB },
+        { key: "c", group: "opencode", label: "c.exe · pid 3", depth: 2, memory: 200 * MB },
+        { key: "d", group: "opencode", label: "d.exe · pid 4", depth: 2, memory: 100 * MB },
+        { key: "e", group: "opencode", label: "e.exe · pid 5", depth: 1, memory: 50 * MB },
+        { key: "f", group: "opencode", label: "f.exe · pid 6", depth: 0, memory: 20 * MB },
+      ],
+    };
+    const host = mount({ value: tree });
+    open(host);
+    await Promise.resolve();
+    click(popover(host).querySelectorAll(".bn-rm__group")[0]);
+    await Promise.resolve();
+    const rows = [...popover(host).querySelectorAll<HTMLElement>(".bn-rm__row")];
+    expect(rows.map((row) => row.querySelectorAll(".bn-rm__rail-col").length)).toEqual([
+      0, 1, 2, 2, 1, 0,
+    ]);
+    const [, first, middle, last, only] = rows;
+    expect(first?.querySelector(".bn-rm__rail-branch--last")).toBeNull();
+    expect(first?.querySelector(".bn-rm__rail-branch")).not.toBeNull();
+    expect(middle?.querySelectorAll(".bn-rm__rail-line")).toHaveLength(1);
+    expect(middle?.querySelector(".bn-rm__rail-branch--last")).toBeNull();
+    expect(last?.querySelectorAll(".bn-rm__rail-line")).toHaveLength(1);
+    expect(last?.querySelector(".bn-rm__rail-branch--last")).not.toBeNull();
+    expect(only?.querySelector(".bn-rm__rail-branch--last")).not.toBeNull();
+  });
+
+  it("does not continue the root's sibling rail under a child", async () => {
+    const roots: ResourceSample = {
+      ...sample,
+      rows: [
+        { key: "a", group: "opencode", label: "a.exe · pid 1", depth: 0, memory: 400 * MB },
+        { key: "b", group: "opencode", label: "b.exe · pid 2", depth: 1, memory: 300 * MB },
+        { key: "c", group: "opencode", label: "c.exe · pid 3", depth: 2, memory: 200 * MB },
+        { key: "d", group: "opencode", label: "d.exe · pid 4", depth: 0, memory: 100 * MB },
+      ],
+    };
+    const host = mount({ value: roots });
+    open(host);
+    await Promise.resolve();
+    click(popover(host).querySelectorAll(".bn-rm__group")[0]);
+    await Promise.resolve();
+    const rows = [...popover(host).querySelectorAll<HTMLElement>(".bn-rm__row")];
+    const child = rows[2];
+    expect(child?.querySelectorAll(".bn-rm__rail-col")).toHaveLength(2);
+    expect(child?.querySelectorAll(".bn-rm__rail-line")).toHaveLength(0);
+    expect(child?.querySelector(".bn-rm__rail-branch--last")).not.toBeNull();
+  });
+
+  it("caps the rail at six columns and names the depth in the title", async () => {
     const deep: ResourceSample = {
       ...sample,
       rows: [
@@ -330,10 +386,52 @@ describe("ResourceHeader", () => {
     click(popover(host).querySelectorAll(".bn-rm__group")[0]);
     await Promise.resolve();
     const row = popover(host).querySelector<HTMLElement>(".bn-rm__row");
-    // 14px base plus six capped levels at 7px, not nine.
-    expect(row?.style.paddingLeft).toBe("56px");
+    expect(row?.querySelectorAll(".bn-rm__rail-col")).toHaveLength(6);
+    expect(row?.style.paddingLeft).toBe("");
     expect(row?.querySelector(".bn-rm__row-label")?.getAttribute("title")).toBe(
       "deep.exe · pid 1 · depth 9",
+    );
+  });
+
+  it("hides the Unattributed group while it has no rows", async () => {
+    const host = mount({ value: sample });
+    open(host);
+    await Promise.resolve();
+    const labels = [...popover(host).querySelectorAll(".bn-rm__group-label")].map(
+      (label) => label.textContent,
+    );
+    expect(labels).toEqual(["OpenCode", "Agent harnesses", "MCP servers", "Shared services"]);
+  });
+
+  it("lists the Unattributed group once it has rows", async () => {
+    const withStray: ResourceSample = {
+      ...sample,
+      groups: sample.groups.map((group) =>
+        group.id === "unattributed" ? { id: group.id, memory: MB, processes: 1 } : group,
+      ),
+      rows: [
+        ...rows,
+        {
+          key: "stray:99",
+          group: "unattributed",
+          label: "stray.exe · pid 99",
+          depth: 0,
+          memory: MB,
+        },
+      ],
+    };
+    const host = mount({ value: withStray });
+    open(host);
+    await Promise.resolve();
+    const groups = [...popover(host).querySelectorAll(".bn-rm__group")];
+    expect(groups).toHaveLength(5);
+    const unattributed = groups[4];
+    expect(unattributed?.textContent).toContain("Unattributed");
+    expect(unattributed?.hasAttribute("disabled")).toBe(false);
+    click(unattributed);
+    await Promise.resolve();
+    expect(popover(host).querySelector(".bn-rm__row-label")?.textContent).toBe(
+      "stray.exe · pid 99",
     );
   });
 
@@ -354,7 +452,7 @@ describe("ResourceHeader", () => {
     const labels = [...popover(host).querySelectorAll(".bn-rm__row-label")].map(
       (label) => label.textContent,
     );
-    expect(labels).toContain("calls (remote MCP): no local CPU/RAM");
+    expect(labels).toContain("calls");
     expect(popover(host).querySelectorAll(".bn-rm__rows")).toHaveLength(1);
   });
 

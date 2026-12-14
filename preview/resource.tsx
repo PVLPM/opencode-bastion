@@ -30,7 +30,7 @@ function groups(total: number, memoryScale: number): ResourceSample["groups"] {
     { id: "harness", cpuPct: cpu(0.26), memory: 208 * MEBIBYTE, processes: 2 },
     { id: "mcp", cpuPct: cpu(0.09), memory: 95 * MEBIBYTE, processes: 3 },
     { id: "shared", cpuPct: cpu(0.06), memory: 118 * MEBIBYTE, processes: 2 },
-    { id: "unattributed", cpuPct: cpu(0.01), memory: 22 * MEBIBYTE, processes: 1 },
+    { id: "unattributed", memory: 0, processes: 0 },
   ];
 }
 
@@ -47,7 +47,7 @@ const ROWS: readonly ComponentRow[] = [
     key: "server",
     group: "opencode",
     label: "Server + JS plugins (shared runtime)",
-    detail: "opencode-bastion, superpowers, oh-my-opencode-slim",
+    detail: "opencode-bastion, superpowers, oh-my-opencode-slim, opencode-quota-gui",
     depth: 1,
     memory: 386 * MEBIBYTE,
     cpuPct: 2.1,
@@ -100,7 +100,7 @@ const ROWS: readonly ComponentRow[] = [
     cpuPct: 0.1,
   },
   { key: "shadcn", group: "mcp", label: "shadcn", depth: 0, memory: 39 * MEBIBYTE },
-  { key: "docs", group: "mcp", label: "docs (remote MCP): no local CPU/RAM", depth: 0 },
+  { key: "docs", group: "mcp", label: "docs", remote: true, depth: 0 },
   {
     key: "hindsight",
     group: "shared",

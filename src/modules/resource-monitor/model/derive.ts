@@ -170,7 +170,8 @@ export function deriveSample(
         rows.push({
           key: `remote:${name}`,
           group: "mcp",
-          label: `${name} (remote MCP): no local CPU/RAM`,
+          label: name,
+          remote: true,
           depth: 0,
         });
       }

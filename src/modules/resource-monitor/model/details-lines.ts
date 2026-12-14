@@ -1,4 +1,4 @@
-import type { BreakdownGroup } from "./breakdown";
+import type { BreakdownGroup, BreakdownRow } from "./breakdown";
 import { splitPid } from "./format";
 import type { GroupId } from "./types";
 
@@ -11,6 +11,8 @@ const MEMORY = 10;
 const FIXED = MARK + CHEVRON + CPU + GAP + MEMORY;
 const MIN_LABEL = 16;
 const MAX_WIDTH = 96;
+/** The deepest level a rail draws; a deeper chain would eat the label column. */
+const MAX_LEVELS = 6;
 
 /** The width the dialog uses when it has no terminal to read. */
 export const DETAILS_WIDTH = FIXED + 52;
@@ -103,25 +105,26 @@ export function groupLine(
 }
 
 export function rowLine(
-  label: string,
-  cpu: string,
-  memory: string,
-  depth: number,
+  row: BreakdownRow,
   selected = false,
   width: number = DETAILS_WIDTH,
 ): string {
-  const indent = Math.min(depth, 6) * 2;
+  const indent = Math.min(row.depth, MAX_LEVELS) * 2;
   const mark = selected ? "› " : "  ";
   const prefix = `${mark}${" ".repeat(CHEVRON + indent)}`;
-  return `${prefix}${labelCell(label, width - FIXED - indent)}${right(cpu, CPU)} ${right(memory, MEMORY)}`;
+  const label = labelCell(row.label, width - FIXED - indent);
+  const numbers = row.remote
+    ? right("remote", CPU + GAP + MEMORY)
+    : `${right(row.cpu, CPU)} ${right(row.memory, MEMORY)}`;
+  return `${prefix}${label}${numbers}`;
 }
 
 function detailLine(detail: string, depth: number, width: number): string {
-  const indent = MARK + CHEVRON + Math.min(depth, 6) * 2;
+  const indent = MARK + CHEVRON + Math.min(depth, MAX_LEVELS) * 2;
   return `${" ".repeat(indent + 2)}${fit(detail, width - indent - 2)}`;
 }
 
-/** The five groups as fixed-width lines; an expanded group adds its own rows. */
+/** The groups as fixed-width lines; an expanded group adds its own rows. */
 export function detailsLines(
   groups: readonly BreakdownGroup[],
   expanded: ReadonlySet<GroupId>,
@@ -138,7 +141,7 @@ export function detailsLines(
     group.rows.forEach((row, index) => {
       const marked =
         selected !== undefined && selected.group === group.id && selected.row === index;
-      lines.push(rowLine(row.label, row.cpu, row.memory, row.depth, marked, width));
+      lines.push(rowLine(row, marked, width));
       if (row.detail !== undefined) lines.push(detailLine(row.detail, row.depth, width));
     });
   }

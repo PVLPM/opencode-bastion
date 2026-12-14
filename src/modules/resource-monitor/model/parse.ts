@@ -81,6 +81,7 @@ function parseRow(value: StoredValue | undefined): ComponentRow | undefined {
   if (value.memory !== undefined && memory === undefined) return undefined;
   const cpuPct = optionalPct(value);
   let out: ComponentRow = { key, group: id, label, depth };
+  if (value.remote === true) out = { ...out, remote: true };
   if (detail !== undefined) out = { ...out, detail };
   if (memory !== undefined) out = { ...out, memory };
   if (cpuPct !== undefined) out = { ...out, cpuPct };
