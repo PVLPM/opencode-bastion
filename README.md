@@ -37,10 +37,11 @@ opencode plugin add opencode-bastion
 - **TUI.** A CPU and RAM line in the prompt footer. `Bastion: Resource Monitor
   details` opens the same charts as text and the breakdown.
 - **Groups.** OpenCode, Agent harnesses, MCP servers, Shared services and
-  Unattributed. Each process is counted once, in one group, so totals do not
-  double-count.
-- **Remote MCP.** A configured remote server is listed with "no local CPU/RAM",
-  because nothing local runs.
+  Unattributed. Rows show which process spawned which. Each process is counted
+  once, in one group, so totals do not double-count, and Unattributed appears
+  only when it has processes.
+- **Remote MCP.** A configured remote server is one row with its name and
+  `remote` where the local CPU and RAM numbers would be.
 - **On/off.** Turning Resource Monitor off stops its collector and removes its
   readout.
 
@@ -130,9 +131,9 @@ is estimated from the host's model rates, or models.dev list prices, using that
 request's model and context tier. `~` marks a value that includes estimates.
 Cost covers the messages Bastion has loaded, so it can be incomplete.
 
-**Why does a remote MCP server show "no local CPU/RAM"?**
+**Why does a remote MCP server say "remote"?**
 Resource Monitor measures processes on this machine. A remote MCP server runs
-elsewhere, so it is listed without local numbers.
+elsewhere, so its row has no local CPU or RAM to show.
 
 **Does Bastion control agents?**
 No. It is read-only. Cards open sessions, and controls only expand details or

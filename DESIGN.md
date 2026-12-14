@@ -473,16 +473,20 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   A run of unknown samples leaves a gap; the line is never drawn through it.
   Each chart is a labelled `role="img"`, since the drawing alone conveys the
   shape.
-- The breakdown lists all five groups in the fixed order, each with its own CPU
-  and private-memory subtotal right-aligned in fixed columns. A group starts
-  **collapsed** and keeps its own chevron; its rows appear only when the user
-  opens it. Rows are one process each, ever: children indent under their parent
-  within a group, 7px per level and capped at six levels, so a deep wrapper
-  chain cannot eat the label column; the row's title names its depth. A row's
-  name is the configured name when a plugin, endpoint, MCP server or harness
-  matched. An unnamed Electron/Chromium child takes its role from flags in its
-  own command line — `--type=renderer` is `Window`, `--type=gpu-process` is
-  `GPU`, `--type=crashpad-handler` is `Crash reporter`, and a utility's
+- The breakdown lists its groups in the fixed order, skipping Unattributed while
+  it has no rows, each with its own CPU and private-memory subtotal right-aligned
+  in fixed columns. A group starts **collapsed** and keeps its own chevron; its
+  rows appear only when the user opens it. Rows are one process each, ever, and
+  every level is ordered by private memory, largest first, with a parent always
+  above its children: a larger child stays nested under its parent instead of
+  rising into a branch of its own. A child row draws a tree rail back to its
+  parent, a 14px base plus 7px per level (21px at depth 1), capped at six levels
+  so a deep wrapper chain cannot eat the label column, in the theme's muted
+  colour; the row's title names its depth. A row's name is the configured
+  name when a plugin, endpoint, MCP server or harness matched. An unnamed
+  Electron/Chromium child takes its role from flags in its own command line —
+  `--type=renderer` is `Window`, `--type=gpu-process` is `GPU`,
+  `--type=crashpad-handler` is `Crash reporter`, and a utility's
   `--utility-sub-type` names its service (`Network service`, `Audio service`,
   `Storage service`); any other utility is `Utility`, and a process with no known
   flag, including an unknown `--type`, is `exe · pid` — never a guessed owner and
@@ -494,14 +498,15 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
     plugin launched as its own row. The list is cut with an ellipsis when it
     does not fit; a host tooltip on hover or focus shows it whole.
   - Agent harnesses and MCP servers: one row per process or instance. A
-    configured remote MCP is a row reading
-    `<name> (remote MCP): no local CPU/RAM`, because there is nothing local to
+    configured remote MCP is one row with `<name>` and `remote` right-aligned
+    where the CPU and RAM numbers would be, because there is nothing local to
     measure.
   - Shared services: one row per service; the group name already says shared,
     so no row repeats a badge.
   - Unattributed.
-- An empty group shows `—` for both columns, never `0 B`, and has no chevron.
-  There are no note lines under the totals.
+- An empty group shows `—` for both columns, never `0 B`, and has no chevron: it
+  stays in the list and stays disabled. Unattributed is the one exception — it is
+  hidden while it has no rows. There are no note lines under the totals.
 - Expanded groups are remembered per device in `localStorage` under
   `bn.resource-monitor.groups` — presentation only, like the lanes zoom. Fresh
   storage means every group starts collapsed.
@@ -514,13 +519,15 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   `space` toggles the selected group (a no-op on a row) and `a` opens or closes
   every group, all named in the dialog's key hints. A TUI group starts
   collapsed too, and its open state lives in the host's durable store, so it
-  survives a restart; an empty group shows `—`. The label column is sized from
-  the dialog, which follows the terminal's columns, and a cut keeps the
-  ` · pid N`. The list keeps a fourteen-line window that follows the selected
-  row, with `…` where it is cut, so a group with dozens of rows never pushes the
-  dialog off the screen. The selection is one `›` in the mark column, for a
-  group and for a row, so a group keeps showing `▾` or `▸` whether selected or
-  not; both glyphs take one cell, so the columns never shift.
+  survives a restart; an empty group shows `—`, and Unattributed is hidden until
+  it has rows. Rows keep Desktop's order; a child is indented under its parent,
+  and a remote MCP row says `remote` in its number columns. The label
+  column is sized from the dialog, which follows the terminal's columns, and a
+  cut keeps the ` · pid N`. The list keeps a fourteen-line window that follows
+  the selected row, with `…` where it is cut, so a group with dozens of rows
+  never pushes the dialog off the screen. The selection is one `›` in the mark
+  column, for a group and for a row, so a group keeps showing `▾` or `▸` whether
+  selected or not; both glyphs take one cell, so the columns never shift.
 - Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
   fallbacks, and no rule reaches outside the widget.
 

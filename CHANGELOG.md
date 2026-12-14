@@ -2,6 +2,24 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## 0.2.2
+
+### Improved
+
+- **Which process spawned which.** Rows in the Resource Monitor breakdown now
+  draw tree lines back to their parent in OpenCode Desktop, so a process's place
+  in the tree no longer rests on counting indents. The nesting stops at six
+  levels, so a deep wrapper chain cannot eat the label column.
+- **Order at every level.** Each group keeps its parents above their children
+  and sorts each level by private memory, largest first. A large child stays
+  under its parent instead of rising into a branch of its own.
+- **No empty Unattributed group.** Unattributed appears only while it has
+  processes. The other groups still show a dash and cannot be opened while they
+  are empty.
+- **Remote MCP servers, shortened.** A configured remote server is one row with
+  its name and `remote` where the CPU and RAM numbers would be, instead of a
+  sentence saying there is nothing local to measure.
+
 ## 0.2.1
 
 ### Fixed
