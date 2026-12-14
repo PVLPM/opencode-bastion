@@ -8,7 +8,7 @@ import { readEnvironment, type Environment, type ServerIdentity } from "./enviro
 import { createSampler } from "./sampler";
 
 /** What the server entry provides; the collector factory stays lazy. */
-export interface ResourceMonitorContext {
+interface ResourceMonitorContext {
   readonly collector: () => Collector;
   readonly listeners: () => Listeners;
   readonly mcp: () => Promise<{ readonly data: readonly { readonly name: string }[] }>;
@@ -85,21 +85,31 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
   };
 }
 
-let active: ResourceMonitor | undefined;
+export interface ResourceMonitorServer {
+  readonly module: Module<ResourceMonitorContext>;
+  /** This setup's mounted monitor, or undefined while the module is disabled. */
+  readonly current: () => ResourceMonitor | undefined;
+}
 
-export const resourceMonitorServer: Module<ResourceMonitorContext> = {
-  id: "resourceMonitor",
-  setup(ctx) {
-    const monitor = createResourceMonitor(ctx);
-    active = monitor;
-    return () => {
-      active = undefined;
-      monitor.dispose();
-    };
-  },
-};
-
-/** The mounted monitor, or undefined while the module is disabled. */
-export function currentResourceMonitor(): ResourceMonitor | undefined {
-  return active;
+/**
+ * The host loads the server entry once per directory instance in one process,
+ * so a shared monitor would serve every instance's RPC handlers with whichever
+ * setup ran last and emit on that instance's events alone.
+ */
+export function createResourceMonitorServer(): ResourceMonitorServer {
+  let active: ResourceMonitor | undefined;
+  return {
+    current: () => active,
+    module: {
+      id: "resourceMonitor",
+      setup(ctx) {
+        const monitor = createResourceMonitor(ctx);
+        active = monitor;
+        return () => {
+          active = undefined;
+          monitor.dispose();
+        };
+      },
+    },
+  };
 }

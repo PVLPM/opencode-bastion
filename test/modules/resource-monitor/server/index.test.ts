@@ -4,8 +4,8 @@ import type { Collector } from "../../../../src/modules/resource-monitor/collect
 import type { ResourceSample } from "../../../../src/modules/resource-monitor/model/types";
 import {
   createResourceMonitor,
-  currentResourceMonitor,
-  resourceMonitorServer,
+  createResourceMonitorServer,
+  type ResourceMonitorServer,
 } from "../../../../src/modules/resource-monitor/server";
 import type { ServerIdentity } from "../../../../src/modules/resource-monitor/server/environment";
 import { createModuleHost } from "../../../../src/shared/module";
@@ -17,6 +17,34 @@ const collector: Collector = {
   cores: 8,
   snapshot: () => rawSnapshot([processRow({ pid: 1 })]),
 };
+
+const config = { mcp: [], endpoints: [], plugins: [] };
+
+/** Mounts one server's module the way the host does, with its own captured tick. */
+function mountServer(server: ResourceMonitorServer, emit: (sample: ResourceSample) => void) {
+  let tick: (() => void) | undefined;
+  const host = createModuleHost(
+    [server.module],
+    {
+      collector: () => collector,
+      listeners: () => new Map(),
+      mcp: async () => ({ data: [] }),
+      identity,
+      emit,
+      log: vi.fn(),
+      now: () => 1_000,
+      schedule: (run: () => void) => {
+        tick = run;
+        return () => {
+          tick = undefined;
+        };
+      },
+    },
+    vi.fn(),
+  );
+  host.apply({ agentFleet: false, resourceMonitor: true });
+  return { host, tick: () => tick?.() };
+}
 
 describe("resource monitor server", () => {
   it("logs a failing environment read and still starts sampling", async () => {
@@ -75,26 +103,45 @@ describe("resource monitor server", () => {
     }
   });
 
-  it("mounts through the module host and unmounts on disable", () => {
-    const host = createModuleHost(
-      [resourceMonitorServer],
-      {
-        collector: () => collector,
-        listeners: () => new Map(),
-        mcp: async () => ({ data: [] }),
-        identity,
-        emit: vi.fn<(sample: ResourceSample) => void>(),
-        log: vi.fn(),
-      },
-      vi.fn(),
-    );
+  it("gives each setup its own monitor and emit stream", async () => {
+    const first = createResourceMonitorServer();
+    const second = createResourceMonitorServer();
+    const firstEmit = vi.fn<(sample: ResourceSample) => void>();
+    const secondEmit = vi.fn<(sample: ResourceSample) => void>();
+    const a = mountServer(first, firstEmit);
+    const b = mountServer(second, secondEmit);
     try {
-      host.apply({ agentFleet: false, resourceMonitor: true });
-      expect(currentResourceMonitor()).toBeDefined();
-      host.apply({ agentFleet: false, resourceMonitor: false });
-      expect(currentResourceMonitor()).toBeUndefined();
+      expect(first.current()).toBeDefined();
+      expect(first.current()).not.toBe(second.current());
+      await first.current()?.subscribe("gui", config);
+      await second.current()?.subscribe("gui", config);
+      a.tick();
+      expect(firstEmit).toHaveBeenCalledTimes(1);
+      expect(secondEmit).not.toHaveBeenCalled();
+      b.tick();
+      expect(secondEmit).toHaveBeenCalledTimes(1);
     } finally {
-      host.dispose();
+      a.host.dispose();
+      b.host.dispose();
+    }
+  });
+
+  it("unmounts only its own monitor when the host disables the module", async () => {
+    const first = createResourceMonitorServer();
+    const second = createResourceMonitorServer();
+    const secondEmit = vi.fn<(sample: ResourceSample) => void>();
+    const a = mountServer(first, vi.fn());
+    const b = mountServer(second, secondEmit);
+    try {
+      await second.current()?.subscribe("gui", config);
+      a.host.apply({ agentFleet: false, resourceMonitor: false });
+      expect(first.current()).toBeUndefined();
+      expect(second.current()).toBeDefined();
+      b.tick();
+      expect(secondEmit).toHaveBeenCalledTimes(1);
+    } finally {
+      a.host.dispose();
+      b.host.dispose();
     }
   });
 });
