@@ -66,6 +66,9 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
     async subscribe(client, config) {
       // A failed collector read rejects this subscribe once; only the environment read is optional.
       const baseline = platform().snapshot(environment?.listenerPids ?? []);
+      // The host's MCP list can stay slow while servers connect; sampling must
+      // not wait for it. Early ticks attribute against `bare` until it lands.
+      sampler.subscribe(client, baseline);
       try {
         environment = await readEnvironment(
           { mcp: options.mcp, config: async () => config },
@@ -76,7 +79,6 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
       } catch (cause) {
         options.log("environment read failed", cause);
       }
-      sampler.subscribe(client, baseline);
       return answer();
     },
     ack: (client) => sampler.ack(client),

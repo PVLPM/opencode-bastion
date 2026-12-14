@@ -103,6 +103,38 @@ describe("resource monitor server", () => {
     }
   });
 
+  it("samples while the environment read is still pending", async () => {
+    const emit = vi.fn<(sample: ResourceSample) => void>();
+    let release: (() => void) | undefined;
+    let tick: (() => void) | undefined;
+    const monitor = createResourceMonitor({
+      collector: () => collector,
+      listeners: () => new Map(),
+      mcp: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ data: [] });
+        }),
+      identity,
+      emit,
+      log: vi.fn(),
+      now: () => 1_000,
+      schedule: (run: () => void) => {
+        tick = run;
+        return () => {};
+      },
+    });
+    try {
+      const pending = monitor.subscribe("gui", config);
+      expect(tick).toBeDefined();
+      tick?.();
+      expect(emit).toHaveBeenCalledTimes(1);
+      release?.();
+      await pending;
+    } finally {
+      monitor.dispose();
+    }
+  });
+
   it("gives each setup its own monitor and emit stream", async () => {
     const first = createResourceMonitorServer();
     const second = createResourceMonitorServer();
