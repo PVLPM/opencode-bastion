@@ -2,7 +2,7 @@ import type { Ui } from "@opencode/plugin/gui";
 import { Index, Show, createSignal, createUniqueId } from "solid-js";
 
 import type { ResourceSource } from "../client";
-import { breakdown, type BreakdownGroup } from "../model/breakdown";
+import { breakdown, type BreakdownGroup, type BreakdownRow } from "../model/breakdown";
 import {
   formatCpu,
   formatMemory,
@@ -27,8 +27,8 @@ interface ResourceHeaderProps {
   readonly ui: Pick<Ui, "Icon" | "Tooltip">;
 }
 
-/** A capped indent keeps a deep wrapper chain from eating the label column. */
-const MAX_INDENT = 6;
+/** A capped rail keeps a deep wrapper chain from eating the label column. */
+const MAX_DEPTH = 6;
 
 /** The pid half of a process label is secondary; the role or exe name leads. */
 function PidLabel(props: { readonly text: string }) {
@@ -45,8 +45,36 @@ function PidLabel(props: { readonly text: string }) {
   );
 }
 
-function indent(depth: number): string {
-  return `${14 + Math.min(depth, MAX_INDENT) * 7}px`;
+/** The label and its detail line start after the rail: 14px plus 7px per level. */
+function railOffset(depth: number): string {
+  return `${14 + Math.min(depth, MAX_DEPTH) * 7}px`;
+}
+
+/** The row's rail: one capped 7px column per level, with a branch at the last. */
+function TreeRail(props: { readonly row: BreakdownRow }) {
+  const columns = (): readonly string[] => {
+    const levels = Math.min(props.row.depth, MAX_DEPTH);
+    const out: string[] = [];
+    for (let level = 0; level < levels; level += 1) {
+      if (level === levels - 1) {
+        const branch = props.row.last ? "bn-rm__rail-branch--last" : "bn-rm__rail-branch";
+        out.push(`bn-rm__rail-col ${branch}`);
+        continue;
+      }
+      // Column 0 belongs to the depth-1 ancestor; the root has no drawn column.
+      out.push(
+        props.row.guides[level + 1] === true
+          ? "bn-rm__rail-col bn-rm__rail-line"
+          : "bn-rm__rail-col",
+      );
+    }
+    return out;
+  };
+  return (
+    <span class="bn-rm__rail" aria-hidden="true">
+      <Index each={columns()}>{(name) => <span class={name()} />}</Index>
+    </span>
+  );
 }
 
 /**
@@ -217,21 +245,28 @@ export function ResourceHeader(props: ResourceHeaderProps) {
                           <ul class="bn-rm__rows">
                             <Index each={group().rows}>
                               {(row) => (
-                                <li
-                                  class="bn-rm__row"
-                                  style={{ "padding-left": indent(row().depth) }}
-                                >
+                                <li class="bn-rm__row">
                                   <span
                                     class="bn-rm__row-label"
+                                    style={{ "padding-left": railOffset(row().depth) }}
                                     title={`${row().label} · depth ${row().depth}`}
                                   >
+                                    <TreeRail row={row()} />
                                     <PidLabel text={row().label} />
                                   </span>
-                                  <span class="bn-rm__num">{row().cpu}</span>
-                                  <span class="bn-rm__num bn-rm__num--dim">{row().memory}</span>
+                                  <Show
+                                    when={!row().remote}
+                                    fallback={<span class="bn-rm__remote">remote</span>}
+                                  >
+                                    <span class="bn-rm__num">{row().cpu}</span>
+                                    <span class="bn-rm__num bn-rm__num--dim">{row().memory}</span>
+                                  </Show>
                                   <Show when={row().detail}>
                                     {(detail) => (
-                                      <div class="bn-rm__row-detail-slot">
+                                      <div
+                                        class="bn-rm__row-detail-slot"
+                                        style={{ "padding-left": railOffset(row().depth) }}
+                                      >
                                         <Tooltip value={<span class="bn-rm__tip">{detail()}</span>}>
                                           <span class="bn-rm__row-detail">{detail()}</span>
                                         </Tooltip>

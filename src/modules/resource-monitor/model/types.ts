@@ -76,6 +76,8 @@ export interface ComponentRow {
   readonly detail?: string;
   /** 0 for a group root, 1 for a direct child, and so on. */
   readonly depth: number;
+  /** A configured remote MCP server: reachable, but no local process to measure. */
+  readonly remote?: true;
   readonly memory?: number;
   readonly cpuPct?: number;
 }

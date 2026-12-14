@@ -24,24 +24,18 @@ function sampleOf(rows: readonly ComponentRow[]): ResourceSample {
 }
 
 describe("breakdown", () => {
-  it("keeps the five groups in their fixed order with formatted subtotals", () => {
+  it("keeps the groups in their fixed order with formatted subtotals", () => {
     const groups = breakdown(sampleOf([]));
-    expect(groups.map((group) => group.id)).toEqual([
-      "opencode",
-      "harness",
-      "mcp",
-      "shared",
-      "unattributed",
-    ]);
+    expect(groups.map((group) => group.id)).toEqual(["opencode", "harness", "mcp", "shared"]);
     expect(groups.map((group) => group.label)).toEqual([
       "OpenCode",
       "Agent harnesses",
       "MCP servers",
       "Shared services",
-      "Unattributed",
     ]);
     expect(groups[0]?.cpu).toBe("6.3%");
     expect(groups[0]?.memory).toBe("512 MB");
+    expect(groups[1]?.empty).toBe(true);
   });
 
   it("shows a dash for a group with no processes and for a row with nothing to measure", () => {
@@ -49,7 +43,8 @@ describe("breakdown", () => {
       {
         key: "remote:docs",
         group: "mcp",
-        label: "docs (remote MCP): no local CPU/RAM",
+        label: "docs",
+        remote: true,
         depth: 0,
       },
     ]);
@@ -64,6 +59,8 @@ describe("breakdown", () => {
     expect(harness?.cpu).toBe("—");
     expect(harness?.memory).toBe("—");
     const remote = groups[2]?.rows[0];
+    expect(remote?.label).toBe("docs");
+    expect(remote?.remote).toBe(true);
     expect(remote?.cpu).toBe("—");
     expect(remote?.memory).toBe("—");
     // The group has a row to open even though there is no local number to total.
@@ -107,5 +104,52 @@ describe("breakdown", () => {
     expect(groups[0]?.rows[1]?.detail).toBe("hindsight, other");
     expect(groups[1]?.rows).toHaveLength(0);
     expect(groups[2]?.rows.map((row) => row.label)).toEqual(["postgres.exe · pid 30"]);
+  });
+
+  it("lists an unattributed group only while it has rows", () => {
+    expect(breakdown(sampleOf([])).some((group) => group.id === "unattributed")).toBe(false);
+    const listed = breakdown(
+      sampleOf([
+        {
+          key: "stray:9",
+          group: "unattributed",
+          label: "node · pid 9",
+          depth: 0,
+          cpuPct: 1,
+          memory: 8 * MB,
+        },
+      ]),
+    );
+    expect(listed.map((group) => group.id)).toEqual([
+      "opencode",
+      "harness",
+      "mcp",
+      "shared",
+      "unattributed",
+    ]);
+    expect(listed[4]?.rows.map((row) => row.key)).toEqual(["stray:9"]);
+  });
+
+  it("marks the rail of each ancestor with a later sibling and the last child", () => {
+    const groups = breakdown(
+      sampleOf([
+        { key: "a", group: "opencode", label: "a", depth: 0, memory: 70 * MB },
+        { key: "b", group: "opencode", label: "b", depth: 1, memory: 60 * MB },
+        { key: "c", group: "opencode", label: "c", depth: 2, memory: 50 * MB },
+        { key: "d", group: "opencode", label: "d", depth: 2, memory: 40 * MB },
+        { key: "e", group: "opencode", label: "e", depth: 1, memory: 30 * MB },
+        { key: "f", group: "opencode", label: "f", depth: 0, memory: 20 * MB },
+        { key: "g", group: "opencode", label: "g", depth: 1, memory: 10 * MB },
+      ]),
+    );
+    expect(groups[0]?.rows.map((row) => [row.label, row.guides, row.last])).toEqual([
+      ["a", [], true],
+      ["b", [true], false],
+      ["c", [true, true], false],
+      ["d", [true, true], true],
+      ["e", [true], true],
+      ["f", [], true],
+      ["g", [false], true],
+    ]);
   });
 });
