@@ -140,13 +140,19 @@ Run `pnpm verify` before every commit. It runs, in order:
 3. `pnpm knip` — unused files, exports and dependencies.
 4. `pnpm dup:check` — jscpd over `src`.
 5. `pnpm typecheck` — `tsc --noEmit`.
-6. `pnpm check:gui` — `tsc` over `gui/` against the vendored contract
-   declarations in `types/opencode/`.
-7. `pnpm build` — the ESM parts to `dist/*.js`, the model bundle to
-   `gui/lib/model.bundle.js`, then `scripts/check-gui-model.mjs` (every banned
-   token in the bundle; the Rune-unsafe few and the allowlisted `require`s in the
-   hand-written view) and `scripts/check-gui-folder.mjs` (the folder limits, the
-   manifest parity, and the shipped/unshipped file sets).
+6. `pnpm build` — the ESM parts to `dist/*.js`, the model bundle to
+   `gui/lib/model.bundle.js`, the bundle entry's declarations to
+   `types/generated/` (unshipped and git-ignored; `pnpm types:gui` alone), then
+   `scripts/check-gui-model.mjs` (every banned token in the bundle; the
+   Rune-unsafe few and the allowlisted `require`s in the hand-written view) and
+   `scripts/check-gui-folder.mjs` (the folder limits, the manifest parity, and
+   the shipped/unshipped file sets).
+7. `pnpm check:gui` — `tsc` over `gui/` against the vendored contract
+   declarations in `types/opencode/` and the generated model declarations, so a
+   view that requires `gui/lib/model.bundle.js` is checked against the model's
+   real types and not against generated JavaScript. It generates those
+   declarations itself, and the pointer it resolves them through never survives
+   the run.
 8. `pnpm test` — Vitest, model and DOM projects. The build comes first because a
    test loads the bundle it emits, and that bundle is not committed.
 
@@ -163,8 +169,8 @@ Targeted runs are fine while working; the full gate is required before handoff.
 - Describe behavior and intent, not the tool that produced the commit.
 - Agents must not push, publish, tag, force-push or rewrite published history.
   A human maintainer handles integration and releases.
-- Never commit build output (`dist/`, `gui/lib/model.bundle.js`), local
-  configuration, screenshots or editor scratch files.
+- Never commit build output (`dist/`, `gui/lib/model.bundle.js`,
+  `types/generated/`), local configuration, screenshots or editor scratch files.
 
 ## Security
 

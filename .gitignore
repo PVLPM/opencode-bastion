@@ -1,6 +1,8 @@
 node_modules/
 dist/
+types/generated/
 gui/lib/model.bundle.js
+gui/lib/model.bundle.d.ts
 coverage/
 *.log
 *.tgz
