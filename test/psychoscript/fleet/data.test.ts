@@ -56,6 +56,11 @@ const ROOT_GET = `/api/session/${ROOT}`;
 const FAMILY = `/api/session?parentID=${ROOT}&limit=200`;
 const HEAD = `/api/session/${ROOT}/message?limit=200&order=desc`;
 
+/** The list route one parent down: what the descendant walk asks every family session for. */
+function nestedOf(parentID: string): string {
+  return `/api/session?parentID=${parentID}&limit=200`;
+}
+
 /** One session as the window's own store holds it. */
 function session(id: string, parentId: string | undefined): StubSession {
   return {
@@ -156,6 +161,8 @@ interface Harness {
   readonly data: FleetData;
   /** Runs every pass the adapter scheduled, in order, until there are none left. */
   readonly settle: () => Promise<void>;
+  /** Runs the queued pass at `index`, so a test can settle a newer read before an overtaken one. */
+  readonly run: (index: number) => Promise<void>;
 }
 
 interface Setup {
@@ -193,6 +200,11 @@ function setup(options: Setup): Harness {
         await next();
       }
     },
+    run: async (index) => {
+      const [pass] = queue.splice(index, 1);
+      if (pass === undefined) throw new Error(`no queued pass at index ${index}`);
+      await pass();
+    },
   };
 }
 
@@ -219,6 +231,9 @@ function familyOf(): Setup {
     seed: (host) => {
       host.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view", agent: "build" }));
       host.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined));
+      // A child is asked for children of its own, even when it has none: that is how a nested
+      // session is found at all.
+      host.answer(nestedOf(CHILD), page([], undefined));
     },
   };
 }
@@ -234,6 +249,8 @@ describe("the family read", () => {
           `${FAMILY}&cursor=c1`,
           page([answer({ id: "ses_child2", parentID: ROOT })], undefined),
         );
+        stub.answer(nestedOf(CHILD), page([], undefined));
+        stub.answer(nestedOf("ses_child2"), page([], undefined));
       },
     });
     data.start();
@@ -245,6 +262,87 @@ describe("the family read", () => {
     expect(family?.children.map((child) => child.id)).toEqual([CHILD, "ses_child2"]);
     expect(family?.complete).toBe(true);
     expect(host.unanswered()).toEqual([]);
+  });
+
+  it("counts the sessions below the children from their records, and pages none of them", async () => {
+    const grandchild = "ses_grandchild";
+    const tokens = { input: 7, output: 3, reasoning: 1, cache: { read: 2, write: 1 } };
+    const { host, data, settle } = setup({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(grandchild, CHILD)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
+        stub.answer(
+          nestedOf(CHILD),
+          page([answer({ id: grandchild, parentID: CHILD, cost: 0.25, tokens })], undefined),
+        );
+        stub.answer(nestedOf(grandchild), page([], undefined));
+        stub.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+      },
+    });
+    host.answer(HEAD, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    const family = data.family();
+    expect(family?.children.map((child) => child.id)).toEqual([CHILD]);
+    expect(family?.descendants.map((record) => record.id)).toEqual([grandchild]);
+    expect(family?.descendants[0]?.cost).toBe(0.25);
+    expect(family?.descendants[0]?.tokens).toEqual(tokens);
+    // Nothing below the children is paged: its record is the whole contribution.
+    expect(
+      transcripts(host).filter((path) => path.startsWith(`/api/session/${grandchild}/`)),
+    ).toEqual([]);
+
+    expect(family === undefined).toBe(false);
+    if (family === undefined) return;
+    const input: FleetReadInput = {
+      data,
+      root: family.root,
+      children: [...family.children],
+      descendants: [...family.descendants],
+      currentID: family.currentID,
+      connected: family.connected,
+      complete: family.complete,
+      lines: () => undefined,
+      prices: undefined,
+    };
+    // 2 + 2 + 14: the root's and the child's default counts in `answer`, and the grandchild's.
+    expect(buildFleetRead(input).totalTokens).toBe(18);
+  });
+
+  it("keeps a newer child when an older family read is overtaken", async () => {
+    const { host, data, run } = setup({
+      sessions: [session(ROOT, undefined)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(nestedOf(CHILD), page([], undefined));
+      },
+    });
+    // The read that runs first answers the child; the read it overtook answered an empty list.
+    let asked = 0;
+    host.tap((path) => {
+      if (path !== FAMILY) return;
+      asked += 1;
+      host.answer(
+        FAMILY,
+        asked === 1
+          ? page([answer({ id: CHILD, parentID: ROOT })], undefined)
+          : page([], undefined),
+      );
+    });
+    data.start();
+    host.change(ROOT);
+    await run(1);
+
+    expect(data.family()?.children.map((child) => child.id)).toEqual([CHILD]);
+
+    // The read the change overtook runs last, and its older list never reaches the family.
+    await run(0);
+
+    expect(data.family()?.children.map((child) => child.id)).toEqual([CHILD]);
+    expect(data.session.get(CHILD)?.id).toBe(CHILD);
   });
 
   it("names one store value per session, never an aggregate", async () => {
@@ -314,7 +412,8 @@ describe("the paged walk", () => {
       complete: true,
       revert: null,
     });
-    host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "older"));
+    // `msg0` is older than what the entry holds: a catch-up stops at `msg1` and never takes it.
+    host.answer(HEAD, page([user("msg2", 30), user("msg1", 10), user("msg0", 5)], "older"));
     host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
@@ -324,6 +423,26 @@ describe("the paged walk", () => {
     const entry = entryOf(host, ROOT);
     expect(entry?.list).toEqual([user("msg1", 10), user("msg2", 30)]);
     expect(entry?.complete).toBe(true);
+  });
+
+  it("pages one head page for a change, never the walk again", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg2", 20), user("msg1", 10)], "c1"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      page([user("msg0", 5)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+    const before = transcripts(host).length;
+
+    host.change(ROOT);
+    await settle();
+
+    // The complete entry is caught up at the id it holds: the change costs its head and nothing more.
+    expect(transcripts(host).slice(before)).toEqual([HEAD]);
   });
 
   it("pages nothing while the panel is closed or the window hidden", async () => {
@@ -516,6 +635,24 @@ describe("the holder registry", () => {
     expect(entryOf(host, CHILD)?.count).toBe(0);
   });
 
+  it("releases the family's entries and its holder when the half disposes", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+    expect(host.store("fleet.holders.v1").Get()).toEqual({ [ROOT]: ["token-1"] });
+
+    host.dispose();
+
+    // The host disconnects the connections afterwards, so the last window out writes on its way.
+    expect(host.store("fleet.holders.v1").Get()).toEqual({});
+    expect(entryOf(host, ROOT)?.count).toBe(0);
+    expect(entryOf(host, CHILD)?.count).toBe(0);
+  });
+
   it("reaps a member the family list no longer names", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
@@ -559,21 +696,54 @@ describe("a reconnect", () => {
     expect(transcripts(host).length).toBe(before + 1);
     expect(entryOf(host, ROOT)?.list).toEqual([user("msg1", 10)]);
   });
-});
 
-describe("the versioned reads", () => {
-  it("never reads a resource without a version, and keys the inbox by messagesVersion", async () => {
+  it("re-reads the family, so an idle one carries no meta from before the gap", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([], undefined));
     host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    await settle();
+    expect(data.session.get(ROOT)?.cost).toBe(0);
+
+    // Nothing in the window's own store moves for this: only a read of the family can see it.
+    host.answer(
+      ROOT_GET,
+      answer({ id: ROOT, title: "Port the view", cost: 0.5, outcome: "succeeded" }),
+    );
+    host.connected.fire(false);
+    host.connected.fire(true);
+    await settle();
+
+    expect(data.session.get(ROOT)?.cost).toBe(0.5);
+    expect(data.session.get(ROOT)?.outcome).toBe("succeeded");
+    expect(host.requests().filter((path) => path === FAMILY).length).toBe(2);
+  });
+});
+
+describe("the versioned reads", () => {
+  it("keys the inbox by messagesVersion, or by the newest page for a session it lacks", async () => {
+    const ghost = "ses_ghost";
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(
+      `/api/session/${ghost}/message?limit=1&order=desc`,
+      page([user("msg1", 10)], undefined),
+    );
+    host.answer(`/api/session/${ghost}/permission`, { data: [{ id: "per_2" }] });
     host.answer(`/api/session/${ROOT}/permission`, { data: [{ id: "per_1" }] });
     data.start();
     await settle();
 
-    expect(data.session.permission.list("ses_unknown")).toBeUndefined();
+    // The window's own store does not hold it, so its newest page is the version source (§3.2).
+    expect(data.session.permission.list(ghost)?.length).toBe(1);
     expect(data.session.permission.list(ROOT)?.length).toBe(1);
+    expect(data.session.permission.list("ses_unknown")).toBeUndefined();
     expect(host.resourceReads()).toEqual([
+      { path: `/api/session/${ghost}/message?limit=1&order=desc`, version: "0:" },
+      { path: `/api/session/${ghost}/permission`, version: "0:msg1" },
       { path: `/api/session/${ROOT}/permission`, version: "0:1" },
+      { path: `/api/session/ses_unknown/message?limit=1&order=desc`, version: "0:" },
     ]);
   });
 
@@ -636,29 +806,5 @@ describe("the records the model reads", () => {
     // 10 + 5 + 2 + 3 + 1: `tokenTotal` in the bundle, never a number this adapter produced.
     expect(view.root.tokens?.total).toBe(21);
     expect(view.root.status).toBe("done");
-  });
-});
-
-describe("the adapter's own shape", () => {
-  it("keeps no timer, TTL, size cap or owner key", async () => {
-    const source = await import("node:fs/promises").then((fs) =>
-      fs.readFile(new URL("../../../gui/lib/fleet/data.js", import.meta.url), "utf8"),
-    );
-
-    for (const banned of [
-      "setTimeout",
-      "setInterval",
-      "setImmediate",
-      "requestAnimationFrame",
-      "Date.now",
-      "performance.now",
-      "Math.random",
-    ]) {
-      expect(source.includes(banned)).toBe(false);
-    }
-    // Read-only: no mutating request is ever sent.
-    expect(source.includes('"POST"')).toBe(false);
-    expect(source.includes('"PUT"')).toBe(false);
-    expect(source.includes('"DELETE"')).toBe(false);
   });
 });

@@ -282,6 +282,18 @@ function createFleetData(ctx, spawn) {
   /** @type {string | null} */
   let walking = null;
 
+  /**
+   * The sessions below the children, at any depth, by id. They are never cards or lanes and are
+   * never paged: a record each is what the model needs to count them in the family's usage and cost
+   * (P54). Replaced whole by each family read, so a read that is superseded leaves nothing behind.
+   *
+   * @type {Map<string, Member>}
+   */
+  let nested = new Map();
+
+  /** The family read each pass belongs to: a read overtaken by a later one never commits. */
+  let generation = 0;
+
   /** The sessions one pass has given up on, cleared by the next trigger. */
   const denied = new Set();
   /** Sessions whose head must be read again before the pass may sleep: a reconnect, a change. */
@@ -589,8 +601,13 @@ function createFleetData(ctx, spawn) {
   }
 
   /**
-   * The version a session's inbox reads with: `messagesVersion` moves when its newest messages or its
-   * waiting input do (api.md:3012), which is exactly what a count of either describes.
+   * The version a member's inbox reads with. The window's own `messagesVersion` is the cheap one: it
+   * moves when its newest messages or its waiting input do (api.md:3012), which is exactly what a
+   * count of either describes. A member the window's store does not hold has no such version, and
+   * `Sessions.Get` promises only the sessions the app knows (api.md:148-149), so its own newest page
+   * is the version source instead — the same record the family list answers, so the version still
+   * moves when a message lands (§3.2). T3b settles which branch runs on 2.6.0; until it reports, both
+   * exist.
    *
    * @param {string} sessionID
    * @returns {string | undefined}
@@ -598,8 +615,18 @@ function createFleetData(ctx, spawn) {
   function inboxVersion(sessionID) {
     const session = Sessions.Get(sessionID);
     const version = session?.messagesVersion;
-    if (version === undefined) return undefined;
-    return epoch + ":" + version;
+    if (version !== undefined) return epoch + ":" + version;
+    const path =
+      SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/message?limit=1&order=desc";
+    const held = entries.get(sessionID);
+    const answer = Server.Resource(path, epoch + ":" + (held?.newest?.id ?? ""));
+    if (answer.status !== "ready") return undefined;
+    // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`, newest first
+    // (protocol message.ts:29-31, 105-115).
+    /** @type {PageAnswer<Message>} */
+    const body = answer.json;
+    const newest = body.data[0]?.id;
+    return newest === undefined ? undefined : epoch + ":" + newest;
   }
 
   /**
@@ -619,45 +646,88 @@ function createFleetData(ctx, spawn) {
   }
 
   /**
-   * The family pass: the root's own record, then the list filtered by it, page by page. It runs
-   * whether or not the panel is open, because the composer pill reads the family, and a member the
-   * answer no longer names is released here and then (R7-4).
+   * One parent's children, every page of them: the same list route the family read uses, with its
+   * own cursor. Undefined when a page fails or the read it belongs to went stale, which leaves the
+   * family to the next trigger instead of committing half an answer.
+   *
+   * @param {string} parent
+   * @param {() => boolean} current
+   * @returns {Promise<readonly Member[] | undefined>}
+   */
+  async function readChildren(parent, current) {
+    /** @type {Member[]} */
+    const children = [];
+    /** @type {string | null} */
+    let cursor = null;
+    for (;;) {
+      const page = await readFamily(parent, cursor);
+      if (page === undefined || !current()) return undefined;
+      children.push(...page.items);
+      if (page.next === undefined) return children;
+      cursor = page.next;
+    }
+  }
+
+  /**
+   * The family pass: the root's own record, the list filtered by it, then the same list once per
+   * session below those — the nested sessions feed cost and usage, and are never cards or lanes
+   * (P54). It runs whether or not the panel is open, because the composer pill reads the family, and
+   * a member the answer no longer names is released here and then (R7-4). A pass overtaken by a
+   * later one commits nothing: two `Sessions.Changed` events must not race into `members`, where the
+   * loser's older list would shrink the family and `reap` would release a child that just arrived.
    *
    * @param {string} root
    * @returns {void}
    */
   function readFamilyOf(root) {
+    generation += 1;
+    /** This pass's number: any later read, or a route change, outdates everything this one awaited. */
+    const pass = generation;
+    /** @returns {boolean} */
+    const current = () => pass === generation && rootID === root;
     spawn(async () => {
       const answer = await Server.RequestAsync(
         "GET",
         SESSION_PREFIX + "/" + encodeURIComponent(root),
       );
-      if (rootID !== root) return;
+      if (!current()) return;
       if (!answer.ok) return;
       // SAFETY: the get route answers one `Session.Info` with a public `location`
       // (protocol session.ts:279-300).
       /** @type {SessionAnswer} */
       const info = answer.json;
       const record = memberOf(info);
-      /** @type {Member[]} */
-      const named = [record];
       meta.set(record.id, record);
-      /** @type {string | null} */
-      let cursor = null;
-      for (;;) {
-        const page = await readFamily(root, cursor);
-        if (page === undefined) return;
-        if (rootID !== root) return;
-        for (const item of page.items) {
-          meta.set(item.id, item);
-          named.push(item);
+      const children = await readChildren(root, current);
+      if (children === undefined) return;
+      /** @type {Member[]} */
+      const named = [record, ...children];
+      for (const member of children) meta.set(member.id, member);
+      /** The sessions below the children, in the order the walk reached them. */
+      /** @type {Map<string, Member>} */
+      const below = new Map();
+      /** Every id the walk already accounts for, which is what keeps it from revisiting one. */
+      const asked = new Set(named.map((member) => member.id));
+      let frontier = children.map((member) => member.id);
+      while (frontier.length > 0) {
+        /** @type {string[]} */
+        const next = [];
+        for (const parent of frontier) {
+          const found = await readChildren(parent, current);
+          if (found === undefined) return;
+          for (const member of found) {
+            if (asked.has(member.id)) continue;
+            asked.add(member.id);
+            below.set(member.id, member);
+            next.push(member.id);
+          }
         }
-        if (page.next === undefined) break;
-        cursor = page.next;
+        frontier = next;
       }
-      if (rootID !== root) return;
+      if (!current()) return;
       reap(named);
-      members = named.map((held) => held.id);
+      members = named.map((member) => member.id);
+      nested = below;
       ready = true;
       for (const sessionID of members) adopt(sessionID);
       changed.Fire();
@@ -753,8 +823,13 @@ function createFleetData(ctx, spawn) {
         // everything after it is older. The head page is the only place a newer message can be.
         newer = page.items.slice(0, at).toReversed();
       }
-      for (const message of page.items.slice(at >= 0 ? at + 1 : 0)) {
-        if (!held.has(message.id)) older.push(message);
+      // Rule 7: a complete entry is caught up at the first id it already holds, so its walk keeps
+      // only what is newer and nothing below that id; an incomplete one resumes below its oldest,
+      // which is the history the rest of the page carries.
+      if (!complete) {
+        for (const message of page.items.slice(at >= 0 ? at + 1 : 0)) {
+          if (!held.has(message.id)) older.push(message);
+        }
       }
       // The walk reads downwards, so everything it gathered is reversed to reach a chronological
       // list; the held array stays in the middle and the newer page in front of it at the end.
@@ -830,6 +905,7 @@ function createFleetData(ctx, spawn) {
     meta.clear();
     entries.clear();
     members = [];
+    nested = new Map();
     ready = false;
     walking = null;
     denied.clear();
@@ -848,8 +924,9 @@ function createFleetData(ctx, spawn) {
 
   /**
    * A connection changed. Coming back means every version is stale: the cached reads are dropped, the
-   * held history is re-validated from each head rather than resumed from a cursor (§3.4.4), and the
-   * subscription and the registry are both left alone.
+   * held history is re-validated from each head rather than resumed from a cursor (§3.4.4), the
+   * family and its nested records are read once, and the subscription and the registry are both left
+   * alone. A family sitting idle through the gap keeps nothing stale on screen that way.
    *
    * @param {boolean} up
    * @returns {void}
@@ -863,6 +940,7 @@ function createFleetData(ctx, spawn) {
       for (const [sessionID, entry] of entries) {
         if (entry.count > 0) again.add(sessionID);
       }
+      if (rootID !== null) readFamilyOf(rootID);
       pump();
     }
     changed.Fire();
@@ -898,6 +976,7 @@ function createFleetData(ctx, spawn) {
       leave(rootID);
       rootID = null;
       members = [];
+      nested = new Map();
       meta.clear();
       entries.clear();
     });
@@ -937,9 +1016,9 @@ function createFleetData(ctx, spawn) {
       return {
         root,
         children,
-        // One family level is what this adapter reads: a nested subagent's transcript is never paged,
-        // so naming one here would offer the model records it could never estimate from.
-        descendants: [],
+        // The sessions below the children feed the family's cost and usage and nothing else: no card,
+        // no lane, and no transcript of theirs is ever paged (P54).
+        descendants: [...nested.values()],
         currentID: routedID === "" ? root.id : routedID,
         complete: ready,
         connected,
