@@ -63,7 +63,9 @@ one and why.
 - [ ] Cost: OpenCode's reported value wins; estimates only for loaded zero-cost
       requests, each priced at its own route after native history pagination; `~`
       and the loaded-message caveat tooltip; no double counting; an unpriced
-      member makes the family total absent rather than understated.
+      member makes the family total absent rather than understated. The 2.6 GUI
+      is the exception: it has no price source, draws reported cost only, and
+      marks nothing (`gui/README.md`).
       Loaded-message estimates are caveated: title, generate and reverted usage
       has no message, token totals are never treated as a completeness
       certificate, and an unversioned alias uses its current listed tariff. A
