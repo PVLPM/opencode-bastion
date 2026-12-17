@@ -1,5 +1,4 @@
 import type {
-  JsonValue,
   ModelCost,
   ModelInfo,
   ModelRef,
@@ -39,6 +38,19 @@ interface MutablePriceModel {
 
 export type PriceTable = Record<string, { readonly models?: Record<string, PriceModel> }>;
 
+/**
+ * A models.dev body as its reader has it: the same values as the SDK's `JsonValue`, and read-only.
+ * The server decodes the fetch's body and a window decodes what `prices.table` served it, and
+ * neither may write to what it was given.
+ */
+export type PriceJson =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly PriceJson[]
+  | { readonly [key: string]: PriceJson };
+
 /** The rates that apply to one model route. */
 export interface ModelTariff {
   readonly base: PriceRate;
@@ -61,23 +73,25 @@ export function canonicalPriceProvider(providerID: string): string | undefined {
   }
 }
 
-function isJsonObject(value: JsonValue | undefined): value is { [key: string]: JsonValue } {
+function isJsonObject(
+  value: PriceJson | undefined,
+): value is { readonly [key: string]: PriceJson } {
   return Object.prototype.toString.call(value) === "[object Object]";
 }
 
 /** A finite, non-negative price or token count; anything else is unusable data. */
-function amount(value: JsonValue | undefined): number | undefined {
+function amount(value: PriceJson | undefined): number | undefined {
   if (Object.prototype.toString.call(value) !== "[object Number]") return undefined;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-function optionalAmount(value: JsonValue | undefined): number | undefined {
+function optionalAmount(value: PriceJson | undefined): number | undefined {
   // models.dev uses null for an unpublished cache rate; the input rate applies.
   return value === undefined || value === null ? undefined : amount(value);
 }
 
-function parseRate(value: JsonValue | undefined): PriceRate | undefined {
+function parseRate(value: PriceJson | undefined): PriceRate | undefined {
   if (!isJsonObject(value)) return undefined;
   const input = amount(value["input"]);
   const output = amount(value["output"]);
@@ -92,7 +106,7 @@ function parseRate(value: JsonValue | undefined): PriceRate | undefined {
     : { input, output, cacheRead, cacheWrite };
 }
 
-function parseTier(value: JsonValue | undefined): PriceTier | undefined {
+function parseTier(value: PriceJson | undefined): PriceTier | undefined {
   if (!isJsonObject(value)) return undefined;
   const meta = value["tier"];
   if (!isJsonObject(meta) || meta["type"] !== "context") return undefined;
@@ -109,7 +123,7 @@ function sortedTiers(tiers: readonly PriceTier[]): PriceTier[] {
     .filter((tier, index, list) => list.findIndex((entry) => entry.size === tier.size) === index);
 }
 
-function parseModel(value: JsonValue | undefined): PriceModel | undefined {
+function parseModel(value: PriceJson | undefined): PriceModel | undefined {
   if (!isJsonObject(value)) return undefined;
   const model: MutablePriceModel = {};
   const name = value["name"];
@@ -137,7 +151,7 @@ function parseModel(value: JsonValue | undefined): PriceModel | undefined {
     : model;
 }
 
-function parseModels(value: JsonValue | undefined): Record<string, PriceModel> | undefined {
+function parseModels(value: PriceJson | undefined): Record<string, PriceModel> | undefined {
   if (!isJsonObject(value)) return undefined;
   const models: Record<string, PriceModel> = {};
   for (const [modelID, raw] of Object.entries(value)) {
@@ -148,7 +162,7 @@ function parseModels(value: JsonValue | undefined): Record<string, PriceModel> |
 }
 
 /** Decode the models.dev body once; an unreadable root or provider yields no price. */
-export function parsePriceTable(value: JsonValue | undefined): PriceTable | undefined {
+export function parsePriceTable(value: PriceJson | undefined): PriceTable | undefined {
   if (!isJsonObject(value)) return undefined;
   const providers: Record<string, { models: Record<string, PriceModel> }> = {};
   for (const [providerID, raw] of Object.entries(value)) {
