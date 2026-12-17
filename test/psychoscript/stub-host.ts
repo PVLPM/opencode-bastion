@@ -256,7 +256,10 @@ export interface StubHost {
   readonly refuse: (path: string) => void;
   /** Every `Server.RequestAsync` path, in order. */
   readonly requests: () => ReadonlyArray<string>;
-  /** The method each of those requests used, in the same order: a read-only half sends only GET. */
+  /**
+   * The method each request used, in order, with one `GET` per `Server.Resource` read: a read-only
+   * half sends only GET.
+   */
   readonly requestMethods: () => ReadonlyArray<string>;
   /** Every `Server.RpcAsync` method, in order. */
   readonly rpcMethods: () => ReadonlyArray<string>;
@@ -442,6 +445,8 @@ export function createStubHost(options: StubOptions): StubHost {
       const known = cached.get(key);
       if (known !== undefined) return known;
       readLog.push({ path, version });
+      // A resource read is a GET of its path, and a cache hit made no request at all.
+      askedMethods.push("GET");
       const answer: StubResource = refusals.has(path)
         ? { status: "error", json: undefined }
         : (() => {

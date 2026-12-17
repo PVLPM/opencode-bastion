@@ -301,8 +301,6 @@ function createFleetData(ctx, spawn) {
    */
   let nested = new Map();
 
-  /** The family read each pass belongs to: a read overtaken by a later one never commits. */
-  let generation = 0;
   /** Whether a family read is on the wire. Changes while one is are one more read, not a queue. */
   let reading = false;
   /** Whether a change arrived during that read: it costs exactly one more read once it settles. */
@@ -701,11 +699,14 @@ function createFleetData(ctx, spawn) {
       return;
     }
     reading = true;
-    generation += 1;
-    /** This pass's number: any later read, or a route change, outdates everything this one awaited. */
-    const pass = generation;
-    /** @returns {boolean} */
-    const current = () => pass === generation && rootID === root;
+    /**
+     * Whether this pass still describes the family the window routes: a route change while one of its
+     * pages is on the wire outdates everything it awaited. `reading` is what keeps a second pass from
+     * starting meanwhile, so the route is the only thing that can supersede this one.
+     *
+     * @returns {boolean}
+     */
+    const current = () => rootID === root;
     spawn(async () => {
       try {
         const answer = await Server.RequestAsync(

@@ -359,11 +359,20 @@ describe("the family read", () => {
     // the wire, and none of them queues a walk of its own.
     host.change(ROOT);
     host.change(ROOT);
-    host.change(CHILD);
     await settle();
 
     expect(host.requests().filter((path) => path === ROOT_GET).length).toBe(2);
     expect(host.requests().filter((path) => path === FAMILY).length).toBe(2);
+
+    // The child is named only once that read commits, so its own changes are read from here on: three
+    // of them cost the read the first one starts and the one that absorbs the rest.
+    host.change(CHILD);
+    host.change(CHILD);
+    host.change(CHILD);
+    await settle();
+
+    expect(host.requests().filter((path) => path === ROOT_GET).length).toBe(4);
+    expect(host.requests().filter((path) => path === FAMILY).length).toBe(4);
   });
 
   it("applies a family record only when the read that carried it commits", async () => {
@@ -382,6 +391,40 @@ describe("the family read", () => {
     expect(data.session.get(ROOT)?.title).toBe("Port the view");
     expect(data.session.get(ROOT)?.cost).toBe(0);
     expect(data.family()?.children.map((child) => child.id)).toEqual([CHILD]);
+  });
+
+  it("commits nothing from a family read a route change overtook", async () => {
+    const other = "ses_other";
+    const { host, data, settle } = setup({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(other, undefined)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+        stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
+        stub.answer(nestedOf(CHILD), page([], undefined));
+        stub.answer(`/api/session/${other}`, answer({ id: other }));
+        stub.answer(nestedOf(other), page([], undefined));
+      },
+    });
+    host.answer(`/api/session/${other}/message?limit=200&order=desc`, page([], undefined));
+    // The route moves while the walk below the children is on the wire: the root's record and its
+    // list have both answered by then, so only the guard keeps them out of the records.
+    host.tap((path) => {
+      if (path === nestedOf(CHILD)) host.routeTo(other);
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // The old family's root and child were answered, and neither reached the records or the walk.
+    expect(data.session.get(ROOT)).toBeUndefined();
+    expect(data.session.get(CHILD)).toBeUndefined();
+    expect(transcripts(host)).toEqual([`/api/session/${other}/message?limit=200&order=desc`]);
+
+    // The family the window routes now was read and committed, so nothing was left half-read.
+    expect(data.family()?.root.id).toBe(other);
+    expect(data.family()?.children).toEqual([]);
+    expect(host.requests().filter((path) => path === nestedOf(other)).length).toBe(1);
+    expect(host.unanswered()).toEqual([]);
   });
 
   it("names one store value per session, never an aggregate", async () => {
@@ -879,23 +922,30 @@ describe("read-only", () => {
         stub.answer(`/api/session/${ROOT}/permission`, { data: [] });
         stub.answer(`/api/session/${ROOT}/form`, { data: [] });
         stub.answer(`/api/session/${ROOT}/diff?from=msg1&to=msg2`, { data: [] });
+        stub.answer("/api/agent?location[directory]=%2Fwork", { data: [] });
+        stub.answer("/api/model?location[directory]=%2Fwork", { data: [] });
+        stub.answer("/api/provider?location[directory]=%2Fwork", { data: [] });
       },
     });
     data.start();
     data.panel(true);
     await settle();
-    // Every read seam the adapter has, then the two triggers that re-read on their own.
+    // Every read seam the adapter has, then the two triggers that re-read on their own. The three
+    // location catalogs answer through `Server.Resource`, so each is asserted where it is read.
     data.session.permission.list(ROOT);
     data.session.form.list(ROOT);
     data.diff(ROOT, { from: "msg1", to: "msg2", at: 1 });
+    expect(data.location.agent.list({ directory: "/work" })).toEqual([]);
+    expect(data.location.model.list({ directory: "/work" })).toEqual([]);
+    expect(data.location.provider.list({ directory: "/work" })).toEqual([]);
     host.change(ROOT);
     await settle();
     host.connected.fire(false);
     host.connected.fire(true);
     await settle();
 
-    // A GET is the only method the transport ever saw, and the half has no RPC method to call: the
-    // adapter writes nothing but its own `Store.Memory` entries.
+    // A GET is the only method the transport ever saw, resource reads included, and the half has no
+    // RPC method to call: the adapter writes nothing but its own `Store.Memory` entries.
     expect(new Set(host.requestMethods())).toEqual(new Set(["GET"]));
     expect(host.rpcMethods()).toEqual([]);
   });
