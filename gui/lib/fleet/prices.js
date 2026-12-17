@@ -1,22 +1,23 @@
 // Agent Fleet's price estimate for the window half: the one place this window asks the server for
 // models.dev list prices, and the one answer it keeps. Everything the estimate is made of — whether
-// a member carries usage the host did not price, which provider prices its model, and how a
+// a member carries usage the host did not price, which providers price its model, and how a
 // models.dev body decodes — comes from the bundled model (`gui/lib/model.bundle.js`); this file
 // decides only when to ask, and where the answer lives.
 //
 // Three rules run through it (design §4.3):
 //
 // - **Asked once per provider set.** The sorted ids are the key: `Store.Memory("fleet.prices.v1", {})`
-//   holds one decoded body per set, and every window reads and writes that one value, so a redraw, a
+//   holds one entry per asked set, and every window reads and writes that one value, so a redraw, a
 //   re-mounted panel or another window reads the answer instead of asking again.
-// - **One attempt on the wire.** A set is asked only while no other attempt is out, and a failure is
-//   recorded against its set, so no render asks it a second time. The estimate is then simply
-//   absent: the card draws the host's own figure, without the "~" that marks an estimate.
+// - **One attempt on the wire, and a failure every window reads.** A set is asked only while this
+//   window has no attempt out, and a failure is filed in that same shared value, so no window asks
+//   that set again during this run. The estimate is then simply absent: the card draws the host's
+//   own figure, without the "~" that marks an estimate.
 // - **Never asked for nothing.** A family the host priced in full names no provider, and the RPC
 //   refuses an empty list (`minItems: 1`): nothing is asked, and nothing is recorded.
 //
-// An answer is filed under the exact list it answered, so a set the family has moved on from is
-// never drawn as the current one; it stays cached under its own key for whichever render wants it
+// A set's entry is filed under the exact ids it answered, so a set the family has moved on from is
+// never drawn as the current one; it stays shared under its own key for whichever render wants it
 // next.
 
 /** @typedef {typeof import("../model.bundle.js")} ModelBundle */
@@ -24,18 +25,22 @@
 /** @type {ModelBundle} */
 const model = require("../model.bundle.js");
 
-const { canonicalPriceProvider, needsEstimate, parsePriceTable } = model;
+const { modelFor, needsEstimate, parsePriceTable, tariffProviders } = model;
+
+/** The longest id one `prices.table` call may name: the RPC's own `maxLength` (`src/rpc.ts`). */
+const MAX_PROVIDER_ID_LENGTH = 64;
 
 /** The most ids one `prices.table` call may name: the RPC's own `maxItems` (`src/rpc.ts`). */
 const MAX_PROVIDERS = 32;
 
-/** The one value every window of the app shares: a decoded body per sorted provider list. */
+/** The one value every window of the app shares: one entry per asked set, keyed by its sorted ids. */
 const PRICES = "fleet.prices.v1";
 
 /**
- * What that value holds before any answer. An answer replaces it whole, so it is never written to.
+ * What that value holds before any ask: nothing. An entry is either the body that answered its set
+ * or `null` where the server could not answer it, and an ask writes only its own entry.
  *
- * @type {Record<string, PriceTable>}
+ * @type {Record<string, PriceTable | null>}
  */
 const NO_ANSWERS = {};
 
@@ -62,8 +67,8 @@ const NO_ANSWERS = {};
  */
 
 /**
- * `store` is the host's `Store` service; `onChange` is the redraw, which every settled attempt fires
- * once so a set that waited behind another gets its turn.
+ * What the window hands its one client: the host's `Store`, whose one value holds every window's
+ * answers and failures; the RPC; and the redraw every settled attempt fires.
  *
  * @typedef {Readonly<{
  *   store: StoreService,
@@ -100,9 +105,21 @@ function tableOf(answer) {
 }
 
 /**
- * The ids one call should name: every member's own provider, plus the canonical provider a billing
- * alias is billed as (`claude-agent` bills as `anthropic`), sorted so one family always asks the same
- * list, and cut at the RPC's bound — sorting before the cut is what keeps the same 32 every render.
+ * Whether one id may be named at all: the RPC refuses an empty one (`minLength`) and one past its
+ * `maxLength`, and a single refused id fails the whole call.
+ *
+ * @param {string} providerID
+ */
+function nameable(providerID) {
+  return providerID.length > 0 && providerID.length <= MAX_PROVIDER_ID_LENGTH;
+}
+
+/**
+ * The ids one call should name: for every member, exactly the providers its tariff resolution may
+ * read (`tariffProviders`) — its own, and the canonical one a billing alias or a gateway's model
+ * resolves to. An id the RPC would refuse is dropped the same honest way a member past the cap is:
+ * that member simply has no estimate. Sorted so one family always asks the same list, and cut at the
+ * RPC's bound — sorting before the cut is what keeps the same 32 every render.
  *
  * @param {FleetReadData} data
  * @param {Members} members
@@ -113,48 +130,50 @@ function wantedProviders(data, members) {
   /** @type {Set<string>} */
   const wanted = new Set();
   for (const member of members) {
-    const providerID = member.model?.providerID;
-    if (providerID === undefined) continue;
-    wanted.add(providerID);
-    const canonical = canonicalPriceProvider(providerID);
-    if (canonical !== undefined) wanted.add(canonical);
+    const ref = member.model;
+    if (ref === undefined) continue;
+    for (const providerID of tariffProviders(ref, modelFor(data, member.location, ref))) {
+      if (nameable(providerID)) wanted.add(providerID);
+    }
   }
   return [...wanted].sort().slice(0, MAX_PROVIDERS);
 }
 
 /**
+ * The window's one client, created where the window creates its view. What it shares through `store`
+ * belongs to every window, but the in-flight guard is this object's, so a client created per render
+ * would race its own asks for one set.
+ *
  * @param {FleetPricesOptions} options
  * @returns {FleetPrices}
  */
 function createFleetPrices(options) {
   const answers = options.store.Memory(PRICES, NO_ANSWERS);
-  /** The set whose call is on the wire: at most one attempt is ever out. */
+  /** The set whose call is on the wire: at most one attempt of this window's is ever out. */
   /** @type {string | undefined} */
   let asking;
-  /** The sets the server could not answer, so that a render reads this rather than asking again. */
-  /** @type {Set<string>} */
-  const failed = new Set();
 
   /**
-   * Ends the attempt for `key` with the body it decoded to, or with nothing. A decoded body is filed
-   * under the set it answered; a failure is remembered instead, and both free the wire.
+   * Ends the attempt for `key` with the body it decoded to, or with nothing. Either way the set gets
+   * its entry in the shared value — the body where the server answered, `null` where it could not —
+   * so every window reads that and none asks the set again during this run.
    *
    * @param {string} key
    * @param {PriceTable | undefined} table
    */
   function settle(key, table) {
     asking = undefined;
-    if (table === undefined) failed.add(key);
-    else answers.Set({ ...answers.Get(), [key]: table });
+    // Read the value at the write: an entry another window filed meanwhile is merged, not lost.
+    answers.Set({ ...answers.Get(), [key]: table ?? null });
     options.onChange();
   }
 
   return Object.freeze({
     /**
-     * What this family's estimate may use, asking the server for any provider set this window has not
-     * been answered about. Safe to call from a render: one attempt is on the wire at a time, an
-     * answered or failed set is never asked again, and a set that arrives while another is out is
-     * asked by the redraw the settle fires.
+     * What this family's estimate may use, asking the server for any provider set no window has an
+     * answer or a failure for. Safe to call from a render of the window that owns this client: one
+     * attempt of its own is on the wire at a time, an answered or failed set is never asked again,
+     * and a set that arrives while another is out is asked by the redraw the settle fires.
      *
      * @param {FleetReadData} data
      * @param {Members} members
@@ -166,9 +185,12 @@ function createFleetPrices(options) {
       // name: it is never asked, and nothing is recorded for it.
       if (wanted.length === 0) return undefined;
       const key = JSON.stringify(wanted);
+      // An entry is either the body that answered this set or `null` where the server could not:
+      // either way it is recorded, so no window asks again, and only a body draws an estimate.
       const known = answers.Get()[key];
+      if (known === null) return undefined;
       if (known !== undefined) return known;
-      if (asking !== undefined || failed.has(key)) return undefined;
+      if (asking !== undefined) return undefined;
       asking = key;
       void options.transport.getPrices(wanted).then(
         (answer) => settle(key, parsePriceTable(tableOf(answer))),
@@ -179,4 +201,4 @@ function createFleetPrices(options) {
   });
 }
 
-module.exports = { createFleetPrices, wantedProviders, MAX_PROVIDERS };
+module.exports = { createFleetPrices, wantedProviders, MAX_PROVIDER_ID_LENGTH, MAX_PROVIDERS };

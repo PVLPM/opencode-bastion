@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import type { FleetReadData } from "../../../src/modules/agent-fleet/data/read";
 import type { PriceTable } from "../../../src/modules/agent-fleet/model/pricing";
 import { BastionRpc } from "../../../src/rpc";
-import type { SessionInfo } from "@opencode/client/promise";
-import { makeSession, makeTokens } from "../../modules/agent-fleet/fixtures";
+import type { ModelInfo, SessionInfo } from "@opencode/client/promise";
+import { makeModel, makeSession, makeTokens } from "../../modules/agent-fleet/fixtures";
 import type { Json } from "../stub-host";
 
 // Agent Fleet's price estimate, window half: the provider set one family asks for, the one answer
@@ -15,8 +15,11 @@ import type { Json } from "../stub-host";
 
 const require = createRequire(import.meta.url);
 
-/** What the client keeps in `Store.Memory`: one decoded body per sorted provider list. */
-type Answers = Record<string, PriceTable>;
+/**
+ * What the client keeps in `Store.Memory`: one entry per asked set — the body that answered it, or
+ * `null` where the server could not answer it.
+ */
+type Entries = Record<string, PriceTable | null>;
 
 interface StoreValueStub<Value> {
   readonly Get: () => Value;
@@ -25,7 +28,7 @@ interface StoreValueStub<Value> {
 
 /** The one `Store` method this module calls, holding the same value for every window. */
 interface StoreStub {
-  readonly Memory: (name: string, initial: Answers) => StoreValueStub<Answers>;
+  readonly Memory: (name: string, initial: Entries) => StoreValueStub<Entries>;
 }
 
 interface PriceTransport {
@@ -37,6 +40,7 @@ interface FleetPrices {
 }
 
 interface PricesModule {
+  readonly MAX_PROVIDER_ID_LENGTH: number;
   readonly MAX_PROVIDERS: number;
   readonly wantedProviders: (data: FleetReadData, members: readonly SessionInfo[]) => string[];
   readonly createFleetPrices: (options: {
@@ -59,7 +63,7 @@ function settle(): Promise<void> {
 
 /** One `Store.Memory` value per name, as every window of the app shares it. */
 function fakeStore(): StoreStub {
-  const values = new Map<string, { value: Answers }>();
+  const values = new Map<string, { value: Entries }>();
   return {
     Memory: (name, initial) => {
       const slot = values.get(name) ?? { value: initial };
@@ -126,8 +130,11 @@ function fakeTransport(): FakeTransport {
   };
 }
 
-/** The read slice `needsEstimate` opens: the loaded messages, which are empty in every test here. */
-function fakeData(): FleetReadData {
+/**
+ * The read slice `needsEstimate` opens — the loaded messages, which are empty in every test here —
+ * and the location's model records, which is where a member's canonical provider comes from.
+ */
+function fakeData(models: ModelInfo[] = []): FleetReadData {
   return {
     session: {
       get: () => undefined,
@@ -141,7 +148,7 @@ function fakeData(): FleetReadData {
     },
     location: {
       agent: { list: () => undefined },
-      model: { list: () => undefined },
+      model: { list: () => models },
       provider: { list: () => undefined },
     },
   };
@@ -208,6 +215,36 @@ describe("wantedProviders and the call it decides", () => {
     expect(client.prices(fakeData(), row.members)).toBeUndefined();
     expect(network.calls()).toEqual([]);
   });
+
+  it("names the provider a gateway member's model resolves to, as the tariff reads it", () => {
+    // A zero-cost gateway route bills through the provider its model resolves to, and the estimate
+    // is that provider's list price: both ids, or the member is asked about but never priced.
+    const data = fakeData([
+      makeModel({ providerID: "openrouter", id: "model", canonical: "anthropic" }),
+    ]);
+
+    const network = fakeTransport();
+    createClient(network).prices(data, [needingEstimate("ses_root", "openrouter")]);
+
+    expect(network.calls()).toEqual([["anthropic", "openrouter"]]);
+  });
+
+  it("names no id the RPC would refuse, so the rest of the set is still priced", () => {
+    expect(prices.MAX_PROVIDER_ID_LENGTH).toBe(
+      BastionRpc.methods["prices.table"].input.properties.providers.items.maxLength,
+    );
+
+    const network = fakeTransport();
+    const family = [
+      needingEstimate("ses_long", "p".repeat(prices.MAX_PROVIDER_ID_LENGTH + 1)),
+      needingEstimate("ses_empty", ""),
+      needingEstimate("ses_openai", "openai"),
+    ];
+    createClient(network).prices(fakeData(), family);
+
+    // One id the schema rejects fails the whole call; those members simply have no estimate.
+    expect(network.calls()).toEqual([["openai"]]);
+  });
 });
 
 describe("createFleetPrices", () => {
@@ -262,6 +299,34 @@ describe("createFleetPrices", () => {
     expect(client.prices(fakeData(), family)).toBeUndefined();
     row.end(network);
     await settle();
+
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"]]);
+  });
+
+  it("records a failure where every window reads it, so no other window asks again", async () => {
+    const network = fakeTransport();
+    network.hold();
+    const store = fakeStore();
+    const client = createClient(network, store);
+    const family = [needingEstimate("ses_root", "openai")];
+
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    network.reject(0, new Error("prices.unavailable"));
+    await settle();
+
+    // A window that asks after the failure reads the shared entry and stays off the wire.
+    const other = createClient(network, store);
+    expect(other.prices(fakeData(), family)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"]]);
+  });
+
+  it("sends no second request for a set already on the wire", () => {
+    const network = fakeTransport();
+    network.hold();
+    const client = createClient(network);
+    const family = [needingEstimate("ses_root", "openai")];
 
     expect(client.prices(fakeData(), family)).toBeUndefined();
     expect(client.prices(fakeData(), family)).toBeUndefined();

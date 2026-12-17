@@ -65,8 +65,11 @@ function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-/** ModelRef.id is the host route key (ModelInfo.id), not ModelInfo.modelID. */
-function modelFor(
+/**
+ * ModelRef.id is the host route key (ModelInfo.id), not ModelInfo.modelID. Exported because the
+ * provider ids a window has to ask for are read off this same record.
+ */
+export function modelFor(
   data: FleetReadData,
   location: LocationRef,
   ref: ModelRef,

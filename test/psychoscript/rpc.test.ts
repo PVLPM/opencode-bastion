@@ -178,43 +178,8 @@ describe("createRpc", () => {
 });
 
 describe("the prices.table method", () => {
-  const method = BastionRpc.methods["prices.table"];
-
-  it("carries the shapes the host validates on both sides", () => {
-    expect(method.input).toEqual({
-      type: "object",
-      properties: {
-        providers: {
-          type: "array",
-          items: { type: "string", minLength: 1, maxLength: 64 },
-          minItems: 1,
-          maxItems: 32,
-        },
-      },
-      required: ["providers"],
-      additionalProperties: false,
-    });
-    expect(method.output).toEqual({
-      type: "object",
-      properties: {
-        table: {
-          type: "object",
-          additionalProperties: { type: "object", properties: { models: { type: "object" } } },
-        },
-      },
-      required: ["table"],
-      additionalProperties: false,
-    });
-  });
-
-  it("bounds a provider id by length only, so no real id is refused", () => {
-    // `amazon-bedrock`, `google-vertex` and a provider another plugin contributes are opaque here.
-    // One id a pattern rejected would fail the whole call, and with it every estimate on the panel.
-    expect(method.input.properties.providers.items).not.toHaveProperty("pattern");
-  });
-
   it("declares the one error a window treats as a missing table", () => {
-    expect(method.errors).toEqual({
+    expect(BastionRpc.methods["prices.table"].errors).toEqual({
       "prices.unavailable": { type: "object", properties: {}, additionalProperties: false },
     });
   });

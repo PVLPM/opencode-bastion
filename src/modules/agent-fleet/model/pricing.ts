@@ -284,6 +284,11 @@ function unversioned(modelID: string): boolean {
   return !/\d/u.test(modelID);
 }
 
+/** The provider the host's own record resolves this route to, when it names one. */
+function resolvedProvider(native: ModelInfo | undefined): string | undefined {
+  return native?.canonical === undefined || native.canonical === "" ? undefined : native.canonical;
+}
+
 /**
  * Resolve one route's tariff, strongest evidence first:
  * 1. the host's own usable rates for the exact route;
@@ -304,9 +309,7 @@ export function resolveTariff(lookup: TariffLookup): ModelTariff | undefined {
   if (direct.found) return direct.tariff;
 
   const explicitCanonical = canonicalPriceProvider(ref.providerID);
-  const nativeCanonical =
-    native?.canonical === undefined || native.canonical === "" ? undefined : native.canonical;
-  const canonical = explicitCanonical ?? nativeCanonical;
+  const canonical = explicitCanonical ?? resolvedProvider(native);
   if (canonical !== undefined && canonical !== ref.providerID) {
     const explicit = lookupCatalog(table, canonical, ref.id);
     if (explicit.found) return explicit.tariff;
@@ -321,6 +324,19 @@ export function resolveTariff(lookup: TariffLookup): ModelTariff | undefined {
     return displayNameTariff(table, explicitCanonical, native.name);
   }
   return undefined;
+}
+
+/**
+ * The provider ids `resolveTariff` may read the table for, for one route: the
+ * route's own provider, then the canonical provider it bills as. A price fetch
+ * names exactly these, so a gateway whose model resolves to a priced provider is
+ * asked for that provider's entry, and neither list can drift from the other.
+ */
+export function tariffProviders(ref: ModelRef, native: ModelInfo | undefined): readonly string[] {
+  const canonical = canonicalPriceProvider(ref.providerID) ?? resolvedProvider(native);
+  return canonical === undefined || canonical === ref.providerID
+    ? [ref.providerID]
+    : [ref.providerID, canonical];
 }
 
 function usableTokens(tokens: TokenUsageInfo): TokenUsageInfo | undefined {
