@@ -95,7 +95,7 @@ function familyTotal(
 }
 
 /** A counter that is absent or nonsensical leaves the whole stat unknown. */
-function sessionTokens(tokens: TokenUsageInfo): TokenStats | undefined {
+export function sessionTokens(tokens: TokenUsageInfo): TokenStats | undefined {
   const { input, output, reasoning } = tokens;
   const { read, write } = tokens.cache;
   const components = [input, output, reasoning, read, write];
@@ -106,7 +106,7 @@ function sessionTokens(tokens: TokenUsageInfo): TokenStats | undefined {
 }
 
 /** The family total is only claimed when every distinct member has valid usage. */
-function familyTokens(members: ReadonlyMap<string, SessionSnapshot>): number | undefined {
+export function familyTokens(members: ReadonlyMap<string, SessionSnapshot>): number | undefined {
   let total = 0;
   for (const snapshot of members.values()) {
     const tokens = sessionTokens(snapshot.info.tokens);

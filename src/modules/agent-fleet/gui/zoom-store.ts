@@ -1,4 +1,4 @@
-import { DEFAULT_DETAIL_ZOOM, DETAIL_ZOOMS } from "./lane-geometry";
+import { DEFAULT_DETAIL_ZOOM, DETAIL_ZOOMS } from "../model/lane-geometry";
 
 /**
  * Presentation-only state: the last Detail zoom the user picked. The GUI host's

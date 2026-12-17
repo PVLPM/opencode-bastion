@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
-import * as frozen from "../../../src/modules/agent-fleet/gui/lane-geometry";
+import * as frozen from "../../../src/modules/agent-fleet/model/lane-geometry";
 // SAFETY: the CommonJS module's exports are declared in fixtures.ts and checked here by behavior.
 import { MINUTE, T0, block, geometry, lane } from "./fixtures";
 

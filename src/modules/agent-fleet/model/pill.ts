@@ -1,4 +1,4 @@
-import type { AgentStatus, AgentView, FleetView } from "../model/types";
+import type { AgentStatus, AgentView, FleetView } from "./types";
 import type { ComposerPillTone, IconName } from "@opencode/plugin/gui";
 
 interface PillView {

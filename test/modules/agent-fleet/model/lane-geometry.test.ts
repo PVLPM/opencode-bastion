@@ -7,8 +7,8 @@ import {
   handoffPath,
   laneGeometry,
   stepZoom,
-} from "../../../../src/modules/agent-fleet/gui/lane-geometry";
-import { at, familyLanes, handoff, lane, lanesView } from "./lane-fixtures";
+} from "../../../../src/modules/agent-fleet/model/lane-geometry";
+import { at, familyLanes, handoff, lane, lanesView } from "../ui/lane-fixtures";
 
 /**
  * familyLanes spans 50 s at now = +50 s. At 10 px per second its content is

@@ -14,7 +14,7 @@ import { withdrawAll, type Cleanup, type Module } from "../../../shared/module";
 import { createFleetSource } from "../data/fleet-source";
 import { fetchPrices } from "../data/prices";
 import { FleetPanel } from "./fleet-panel";
-import { pillView } from "./pill";
+import { pillView } from "../model/pill";
 import radar from "./radar.css?inline";
 import styles from "./styles.css?inline";
 import { TabLabel } from "./tab-label";

@@ -1,4 +1,4 @@
-import type { AgentStatus, Handoff, LanesView } from "../model/types";
+import type { AgentStatus, Handoff, LanesView } from "./types";
 
 /** Row metrics shared by the CSS (see `.bn-lanes`) and the connector paths. */
 const AXIS_HEIGHT = 22;

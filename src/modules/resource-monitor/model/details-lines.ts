@@ -148,7 +148,7 @@ export function detailsLines(
   return lines;
 }
 
-/** A terminal dialog cannot grow past the screen; the list keeps a fixed window. */
+/** A terminal dialog cannot grow past the screen; the list keeps a fixed height. */
 const DETAILS_WINDOW = 14;
 
 function linesOfGroup(group: BreakdownGroup, open: boolean): number {

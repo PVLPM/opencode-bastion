@@ -3,8 +3,9 @@ import { Show, createSignal, type JSX } from "solid-js";
 import type { AgentView, LineStats } from "../model/types";
 import type { Ui } from "@opencode/plugin/gui";
 import { ContextRing, contextSummary } from "./context-ring";
-import { COST_EXPLANATION } from "./cost-copy";
+import { COST_EXPLANATION } from "../model/cost-copy";
 import {
+  type ClockFormatter,
   formatClock,
   formatElapsed,
   formatMoney,
@@ -14,8 +15,18 @@ import {
 import { ProviderLogo } from "./provider-logo";
 import { RollingMoney, RollingText } from "./rolling-money";
 import { StatusMark } from "./status-mark";
-import { statusLabel } from "./status";
+import { statusLabel } from "../model/status-words";
 import { ActivityTicker } from "./ticker";
+
+/**
+ * The Solid view's own clock, which the host formatter replaces in 0.3.0: `src/`
+ * may not build a locale runtime, so it writes a fixed 24-hour time.
+ */
+const solidClock: ClockFormatter = (timestamp) => {
+  const date = new Date(timestamp);
+  const hours = String(date.getHours()).padStart(2, "0");
+  return `${hours}:${String(date.getMinutes()).padStart(2, "0")}`;
+};
 
 export interface AgentCardProps {
   readonly agent: AgentView;
@@ -313,9 +324,9 @@ export function AgentCard(props: AgentCardProps) {
                     <Show when={props.agent.startedAt}>
                       {(started) => (
                         <Detail label="Time">
-                          {formatClock(started())}
+                          {formatClock(started(), solidClock)}
                           <Show when={props.agent.endedAt}>
-                            {(ended) => ` – ${formatClock(ended())}`}
+                            {(ended) => ` – ${formatClock(ended(), solidClock)}`}
                           </Show>
                           <Show when={elapsed()}>{(duration) => ` · ${duration()}`}</Show>
                         </Detail>

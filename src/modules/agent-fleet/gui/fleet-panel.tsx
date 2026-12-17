@@ -6,7 +6,7 @@ import type { Ui } from "@opencode/plugin/gui";
 import { AgentCard } from "./agent-card";
 import { AgentLanes } from "./agent-lanes";
 import { Connections } from "./connections";
-import { COST_EXPLANATION } from "./cost-copy";
+import { COST_EXPLANATION } from "../model/cost-copy";
 import { createFlip } from "./flip";
 import { createKeyed } from "./keyed";
 import { reduceMotion } from "./motion";

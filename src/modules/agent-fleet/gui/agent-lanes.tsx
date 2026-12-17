@@ -24,9 +24,9 @@ import {
   laneGeometry,
   stepZoom,
   LANE_HEIGHT,
-} from "./lane-geometry";
+} from "../model/lane-geometry";
 import { readZoom, writeZoom } from "./zoom-store";
-import { statusLabel } from "./status";
+import { statusLabel } from "../model/status-words";
 import { LaneTip } from "./lane-tip";
 
 export interface AgentLanesProps {

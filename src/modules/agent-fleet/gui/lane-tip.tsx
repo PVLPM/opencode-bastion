@@ -1,17 +1,20 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 
-import { formatDuration } from "../model/format";
+import { type ClockFormatter, formatClock, formatDuration } from "../model/format";
 import type { Handoff } from "../model/types";
-import type { BlockBox } from "./lane-geometry";
-import { statusLabel } from "./status";
+import type { BlockBox } from "../model/lane-geometry";
+import { statusLabel } from "../model/status-words";
 
 const EDGE = 8;
 const GAP = 6;
-const clock = new Intl.DateTimeFormat(undefined, {
-  hour: "numeric",
-  minute: "2-digit",
-  second: "2-digit",
-});
+
+/** The Solid view's own clock; `src/` may not build a locale runtime, so it is 24-hour. */
+const solidClock: ClockFormatter = (timestamp) => {
+  const date = new Date(timestamp);
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const seconds = String(date.getSeconds()).padStart(2, "0");
+  return `${String(date.getHours()).padStart(2, "0")}:${minutes}:${seconds}`;
+};
 
 export function LaneTip(props: {
   id: string;
@@ -153,7 +156,7 @@ export function LaneTip(props: {
           <dt>Started</dt>
           <dd>
             <time datetime={new Date(props.block.start).toISOString()}>
-              {clock.format(props.block.start)}
+              {formatClock(props.block.start, solidClock)}
             </time>
           </dd>
         </div>

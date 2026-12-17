@@ -3,7 +3,7 @@ import { Match, Switch, createEffect, createMemo, on } from "solid-js";
 import type { AgentView } from "../model/types";
 import type { Ui } from "@opencode/plugin/gui";
 import { canAnimate } from "./motion";
-import { statusTip } from "./status";
+import { statusTip } from "../model/status-words";
 
 /**
  * The status glyph OpenCode itself puts on a session tab: the Soft Radar while

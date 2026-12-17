@@ -83,6 +83,6 @@ describe("formatClock", () => {
   });
 
   it.each([Number.NaN, Number.POSITIVE_INFINITY])("writes nothing for %d", (instant) => {
-    expect(hand.formatClock(instant)).toBe(frozen.formatClock(instant));
+    expect(hand.formatClock(instant)).toBe(frozen.formatClock(instant, () => "00:00"));
   });
 });

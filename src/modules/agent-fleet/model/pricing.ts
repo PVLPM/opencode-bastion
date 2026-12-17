@@ -124,10 +124,11 @@ function parseModel(value: JsonValue | undefined): PriceModel | undefined {
   if (isJsonObject(rawCost)) {
     const rawTiers = rawCost["tiers"];
     if (Array.isArray(rawTiers)) {
-      const tiers = rawTiers.flatMap((tier) => {
+      const tiers: PriceTier[] = [];
+      for (const tier of rawTiers) {
         const parsed = parseTier(tier);
-        return parsed === undefined ? [] : [parsed];
-      });
+        if (parsed !== undefined) tiers.push(parsed);
+      }
       if (tiers.length > 0) model.tiers = sortedTiers(tiers);
     }
   }
@@ -138,25 +139,25 @@ function parseModel(value: JsonValue | undefined): PriceModel | undefined {
 
 function parseModels(value: JsonValue | undefined): Record<string, PriceModel> | undefined {
   if (!isJsonObject(value)) return undefined;
-  const models: [string, PriceModel][] = [];
+  const models: Record<string, PriceModel> = {};
   for (const [modelID, raw] of Object.entries(value)) {
     const model = parseModel(raw);
-    if (model !== undefined) models.push([modelID, model]);
+    if (model !== undefined) models[modelID] = model;
   }
-  return Object.fromEntries(models);
+  return models;
 }
 
 /** Decode the models.dev body once; an unreadable root or provider yields no price. */
 export function parsePriceTable(value: JsonValue | undefined): PriceTable | undefined {
   if (!isJsonObject(value)) return undefined;
-  const providers: [string, { models: Record<string, PriceModel> }][] = [];
+  const providers: Record<string, { models: Record<string, PriceModel> }> = {};
   for (const [providerID, raw] of Object.entries(value)) {
     if (!isJsonObject(raw)) continue;
     const models = parseModels(raw["models"]);
     if (models === undefined) continue;
-    providers.push([providerID, { models }]);
+    providers[providerID] = { models };
   }
-  return Object.fromEntries(providers);
+  return providers;
 }
 
 function allZero(rates: readonly PriceRate[]): boolean {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_DETAIL_ZOOM } from "../../../../src/modules/agent-fleet/gui/lane-geometry";
+import { DEFAULT_DETAIL_ZOOM } from "../../../../src/modules/agent-fleet/model/lane-geometry";
 import { readZoom, writeZoom } from "../../../../src/modules/agent-fleet/gui/zoom-store";
 
 const KEY = "bn.agent-fleet.lanes.zoom";

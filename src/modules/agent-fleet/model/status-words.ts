@@ -1,4 +1,4 @@
-import type { AgentStatus, AgentView } from "../model/types";
+import type { AgentStatus, AgentView } from "./types";
 
 const STATUS_LABEL = {
   running: "Running",
