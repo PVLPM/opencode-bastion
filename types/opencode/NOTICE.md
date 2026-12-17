@@ -23,11 +23,12 @@ host's own names rather than a second, hand-kept copy.
 | `plugin.d.ts`, `ui.d.ts` | The `@opencode/plugin` and `@opencode/ui` module shapes. |
 | `plugin.schema.json` | `plugin.toml`'s schema; `gui/plugin.toml` is validated against it. |
 
-- These files give the type check its contract; they are not shipped. The
-  package's `files` list in `gui/package.json` leaves this directory out, and the
-  host accepts only `plugin.toml`, `*.js`, `*.json` and `icons/*.svg` in a
-  published plugin folder, so no `.d.ts` could ship anyway.
+- These files give the type check its contract; they are not shipped. They sit
+  in `types/opencode/`, outside the `gui/` plugin folder the host walks and
+  outside the package's root `package.json` `files` list, and the host accepts
+  only `plugin.toml`, `*.js`, `*.json` and `icons/*.svg` in a published plugin
+  folder, so no `.d.ts` could ship anyway.
 - Because they are copies, they are outside the formatter and the linter
-  (`biome.json` and `.oxlintrc.json` exclude `gui/types`), the same way
+  (`biome.json` and `.oxlintrc.json` exclude `types/opencode`), the same way
   `tools/oxlint/anti-slop` is. Never edit them here: a contract change is picked
   up by copying the regenerated files over these and updating this notice.

@@ -141,9 +141,14 @@ Run `pnpm verify` before every commit. It runs, in order:
 4. `pnpm dup:check` — jscpd over `src`.
 5. `pnpm typecheck` — `tsc --noEmit`.
 6. `pnpm check:gui` — `tsc` over `gui/` against the vendored contract
-   declarations in `gui/types/`.
-7. `pnpm test` — Vitest, model and DOM projects.
-8. `pnpm build` — production bundle to `dist/gui-experimental.cjs`.
+   declarations in `types/opencode/`.
+7. `pnpm build` — the ESM parts to `dist/*.js`, the model bundle to
+   `gui/lib/model.bundle.js`, then `scripts/check-gui-model.mjs` (every banned
+   token in the bundle; the Rune-unsafe few and the allowlisted `require`s in the
+   hand-written view) and `scripts/check-gui-folder.mjs` (the folder limits, the
+   manifest parity, and the shipped/unshipped file sets).
+8. `pnpm test` — Vitest, model and DOM projects. The build comes first because a
+   test loads the bundle it emits, and that bundle is not committed.
 
 Do not weaken, skip or locally disable a check to make it pass. If a check is
 genuinely wrong, correct its configuration in the same change and say why.
@@ -158,8 +163,8 @@ Targeted runs are fine while working; the full gate is required before handoff.
 - Describe behavior and intent, not the tool that produced the commit.
 - Agents must not push, publish, tag, force-push or rewrite published history.
   A human maintainer handles integration and releases.
-- Never commit build output (`dist/`), local configuration, screenshots or
-  editor scratch files.
+- Never commit build output (`dist/`, `gui/lib/model.bundle.js`), local
+  configuration, screenshots or editor scratch files.
 
 ## Security
 

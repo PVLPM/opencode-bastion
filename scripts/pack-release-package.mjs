@@ -1,10 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  parsePackManifest,
   resolvePackageManagerInvocation,
   verifyReleaseArtifact,
   writeReleaseArtifactManifest,
@@ -33,59 +32,32 @@ if (existingFiles.length > 0) {
 }
 
 function run(command, args) {
-  const result = spawnSync(command, args, {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
+  const result = spawnSync(command, args, { cwd: repoRoot, stdio: "inherit" });
 
   if (result.error) throw result.error;
-  if (result.status !== 0) {
-    if (result.stdout) process.stdout.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
-    process.exit(result.status ?? 1);
-  }
-
-  return result.stdout;
+  if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+// Scripts stay enabled: `prepack` builds the model bundle, and the tarball is the only thing
+// that proves the git-ignored artifact really packs. No `--json`: the build writes to the same
+// stdout, so the directory's single `.tgz` is the answer, not a parsed report.
 const pnpm = resolvePackageManagerInvocation("pnpm");
-const packJson = run(pnpm.command, [
-  ...pnpm.args,
-  "--config.ignore-scripts=true",
-  "pack",
-  "--json",
-  "--pack-destination",
-  artifactDir,
-]);
-const packManifestPath = path.join(artifactDir, "pack-manifest.json");
+run(pnpm.command, [...pnpm.args, "pack", "--pack-destination", artifactDir]);
 
-try {
-  await writeFile(packManifestPath, packJson, "utf8");
-  const contentsCheck = spawnSync(
-    process.execPath,
-    ["scripts/verify-package-contents.mjs", packManifestPath],
-    { cwd: repoRoot, stdio: "inherit" },
-  );
-  if (contentsCheck.error) throw contentsCheck.error;
-  if (contentsCheck.status !== 0) process.exit(contentsCheck.status ?? 1);
-
-  const tarballs = (await readdir(artifactDir)).filter((file) => file.endsWith(".tgz"));
-  if (tarballs.length !== 1) {
-    throw new Error(`Expected exactly one release tarball; found ${tarballs.length}.`);
-  }
-
-  const packManifest = parsePackManifest(packJson);
-  const packedFilename = path.basename(packManifest.filename ?? "");
-  if (!packedFilename || packedFilename !== tarballs[0]) {
-    throw new Error(
-      `pnpm pack reported ${packManifest.filename ?? "no filename"}, but created ${tarballs[0]}.`,
-    );
-  }
-
-  const tarballPath = path.join(artifactDir, tarballs[0]);
-  await writeReleaseArtifactManifest(artifactDir, tarballPath);
-  const artifact = await verifyReleaseArtifact(artifactDir);
-  console.log(`Release artifact created once: ${artifact.filename} (sha256 ${artifact.sha256}).`);
-} finally {
-  await rm(packManifestPath, { force: true });
+const tarballs = (await readdir(artifactDir)).filter((file) => file.endsWith(".tgz"));
+if (tarballs.length !== 1) {
+  throw new Error(`Expected exactly one release tarball; found ${tarballs.length}.`);
 }
+
+const contentsCheck = spawnSync(
+  process.execPath,
+  ["scripts/verify-package-contents.mjs", path.join(artifactDir, tarballs[0])],
+  { cwd: repoRoot, stdio: "inherit" },
+);
+if (contentsCheck.error) throw contentsCheck.error;
+if (contentsCheck.status !== 0) process.exit(contentsCheck.status ?? 1);
+
+const tarballPath = path.join(artifactDir, tarballs[0]);
+await writeReleaseArtifactManifest(artifactDir, tarballPath);
+const artifact = await verifyReleaseArtifact(artifactDir);
+console.log(`Release artifact created once: ${artifact.filename} (sha256 ${artifact.sha256}).`);

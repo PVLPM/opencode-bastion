@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { resolvePackageManagerInvocation, verifyReleaseArtifact } from "./lib/release-artifact.mjs";
 
@@ -77,6 +78,18 @@ assert.ok(
   tarballSize < sizeLimit,
   `${artifact.filename} is ${tarballSize} bytes; the limit is ${sizeLimit} bytes (1 MiB).`,
 );
+
+// The shipped GUI half is a plugin folder the host loads itself, so what this can prove about it
+// is the tarball's member list — `gui/plugin.toml`, the generated bundle and the icons — which is
+// the one check that the git-ignored bundle really packs. `verify-package-contents.mjs` owns those
+// rules; the runtime loads below cover the parts that are still importable.
+const contentsCheck = spawnSync(
+  process.execPath,
+  [fileURLToPath(new URL("./verify-package-contents.mjs", import.meta.url)), artifact.tarballPath],
+  { stdio: "inherit" },
+);
+if (contentsCheck.error) throw contentsCheck.error;
+if (contentsCheck.status !== 0) process.exit(contentsCheck.status ?? 1);
 
 const rootPackage = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 const solidVersion = rootPackage.devDependencies?.["solid-js"];
@@ -186,20 +199,25 @@ export const setProp = () => {};
   const packedPackage = JSON.parse(await readFile(path.join(installedDir, "package.json"), "utf8"));
   assert.equal(packedPackage.name, "opencode-bastion");
   assert.equal(packedPackage.version, rootPackage.version);
-  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.4.0 <2.6.0");
+  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.6.0");
   assert.equal(packedPackage.engines?.node, ">=22.18.0");
   assert.deepEqual(packedPackage.exports, {
     ".": "./dist/server.js",
     "./rpc": "./dist/rpc.js",
     "./tui": "./dist/tui.js",
-    "./gui-experimental": "./dist/gui-experimental.cjs",
+    "./gui-experimental": "./gui/plugin.toml",
   });
   assert.deepEqual(packedPackage.files, [
     "dist/server.js",
     "dist/rpc.js",
     "dist/tui.js",
     "dist/shared.js",
-    "dist/gui-experimental.cjs",
+    "gui/plugin.toml",
+    "gui/init.js",
+    "gui/features",
+    "gui/lib",
+    "gui/lib/model.bundle.js",
+    "gui/icons",
     "LICENSE",
     "README.md",
   ]);
@@ -214,18 +232,6 @@ export const setProp = () => {};
     [],
     "The packed package must not contain source maps.",
   );
-
-  // This is a packaging/load smoke, not the real Desktop runtime. The host resolves solid-js to
-  // its client build and provides a DOM; Node's default "node" condition selects the server build
-  // (whose template setup throws) and Solid's compiled output touches window.document at load.
-  const loadCheck = `
-    const assert = require("node:assert/strict");
-    globalThis.window = { document: { addEventListener() {}, removeEventListener() {} } };
-    globalThis.document = globalThis.window.document;
-    const exported = require("opencode-bastion/gui-experimental");
-    assert.equal(typeof exported.default.setup, "function");
-  `;
-  run(process.execPath, ["--conditions=browser", "--eval", loadCheck], workdir);
 
   // The server, RPC and TUI parts are ESM the host loads beside the GUI bundle; the same stub
   // stands in for the host packages, so importing each one proves its export shape and id.

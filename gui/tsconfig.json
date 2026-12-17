@@ -13,5 +13,6 @@
     "types": [],
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["types/**/*.d.ts", "init.js", "lib/**/*.js", "features/**/*.js"]
+  "include": ["../types/opencode/**/*.d.ts", "init.js", "lib/**/*.js", "features/**/*.js"],
+  "exclude": ["lib/model.bundle.js"]
 }

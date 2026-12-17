@@ -1,0 +1,79 @@
+<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+  <!-- The running mark: the host's Soft Radar dot grid, its sweep written as SMIL so a host that
+       holds the animation on frame 0 under reduced motion still draws the still frame. -->
+  <rect x="1" y="1" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.138s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="4" y="1" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.346s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="7" y="1" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.554s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="10" y="1" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.762s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="13" y="1" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.969s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="1" y="4" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.346s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="4" y="4" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.554s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="7" y="4" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.762s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="10" y="4" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.969s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="13" y="4" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.177s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="1" y="7" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.554s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="4" y="7" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.762s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="7" y="7" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.969s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="10" y="7" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.177s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="13" y="7" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.385s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="1" y="10" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.762s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="4" y="10" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.969s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="7" y="10" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.177s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="10" y="10" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.385s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="13" y="10" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.592s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="1" y="13" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-0.969s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="4" y="13" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.177s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="7" y="13" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.385s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="10" y="13" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.592s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="13" y="13" width="2" height="2" rx="0.48" fill="currentColor">
+    <animate attributeName="fill-opacity" values="0.2;1;0.2" dur="1.8s" begin="-1.8s" repeatCount="indefinite"/>
+  </rect>
+</svg>
