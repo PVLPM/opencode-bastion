@@ -73,6 +73,11 @@ function createRpc(server) {
     ackResources: (/** @type {string} */ client) => call("resources.ack", { client }),
     unsubscribeResources: (/** @type {string} */ client) =>
       call("resources.unsubscribe", { client }),
+    /**
+     * The models.dev price table, pruned to `providers`. Answers `{ table }`, or the declared
+     * `prices.unavailable` error when models.dev could not be read.
+     */
+    getPrices: (/** @type {readonly string[]} */ providers) => call("prices.table", { providers }),
     /** Fires with the full settings object whenever any client changes them. */
     onSettingsChanged: (/** @type {(settings: BastionJson | undefined) => void} */ handler) =>
       server.OnEvent(EVENTS.settingsChanged).Connect((event) => handler(event.data)),
