@@ -220,6 +220,7 @@ export const setProp = () => {};
     "gui/icons",
     "LICENSE",
     "README.md",
+    "THIRD_PARTY_NOTICES.md",
   ]);
 
   const packedReadme = await readFile(path.join(installedDir, "README.md"), "utf8");

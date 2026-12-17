@@ -11,6 +11,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const guiDir = path.join(repoRoot, "gui");
 const schemaPath = "types/opencode/plugin.schema.json";
 const bundlePath = "gui/lib/model.bundle.js";
+// `gui/icons/` ships third-party MIT artwork (models.dev, OpenCode), and the folder the host walks
+// refuses prose, so the notice has to travel from the package root.
+const thirdPartyNotices = "THIRD_PARTY_NOTICES.md";
 const CONTRACT = "1.20";
 
 /** The host keeps scripts, the manifest, any `*.json` and `icons/*.svg`, nothing else. */
@@ -39,6 +42,18 @@ async function walk(directory, relativeTo) {
     }
   }
   return files;
+}
+
+/**
+ * A `files` entry that names a directory packs only the files beneath it, so it needs at least
+ * one, at any depth: an empty directory is a `files` entry that ships nothing.
+ */
+async function holdsFile(directory) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isFile()) return true;
+    if (entry.isDirectory() && (await holdsFile(path.join(directory, entry.name)))) return true;
+  }
+  return false;
 }
 
 /**
@@ -223,11 +238,18 @@ if (bundleText === undefined) {
 
 const files = packageJson.files ?? [];
 for (const entry of files) {
-  const exists = await stat(path.join(repoRoot, entry)).then(
-    () => true,
-    () => false,
+  const target = path.join(repoRoot, entry);
+  const info = await stat(target).catch(() => undefined);
+  if (info === undefined) {
+    fail(`package.json files: "${entry}" names no file in the package`);
+  } else if (info.isDirectory() && !(await holdsFile(target))) {
+    fail(`package.json files: "${entry}" is a directory holding no file, so it would pack nothing`);
+  }
+}
+if (!files.includes(thirdPartyNotices)) {
+  fail(
+    `package.json files: must name "${thirdPartyNotices}" for the third-party marks in gui/icons`,
   );
-  if (!exists) fail(`package.json files: "${entry}" names no file in the package`);
 }
 
 const guiPackageFiles = guiFiles.map((relative) => `gui/${relative}`);
@@ -247,5 +269,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `check-gui-folder: ${guiFiles.length} files, ${totalBytes} bytes; every ${files.length} package.json files entry resolves.`,
+  `check-gui-folder: ${guiFiles.length} files, ${totalBytes} bytes; every ${files.length} package.json files entry names a shipped file, and ${thirdPartyNotices} travels with them.`,
 );

@@ -18,6 +18,7 @@ const tarballArg = process.argv[2];
 const shippedFiles = [
   "LICENSE",
   "README.md",
+  "THIRD_PARTY_NOTICES.md",
   "dist/rpc.js",
   "dist/server.js",
   "dist/shared.js",

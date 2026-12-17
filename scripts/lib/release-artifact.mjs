@@ -55,25 +55,6 @@ export function resolvePackageManagerInvocation(command) {
   );
 }
 
-/** Parses `pnpm pack --json` output, which may be preceded by pnpm's own log lines. */
-export function parsePackManifest(raw) {
-  const jsonStart = Math.min(
-    ...["{", "["].map((token) => {
-      const index = raw.indexOf(token);
-      return index === -1 ? Number.POSITIVE_INFINITY : index;
-    }),
-  );
-  if (!Number.isFinite(jsonStart)) throw new Error("pnpm pack did not return JSON.");
-
-  const parsed = JSON.parse(raw.slice(jsonStart));
-  const manifest = Array.isArray(parsed) ? parsed[0] : parsed;
-  if (!manifest || !Array.isArray(manifest.files)) {
-    throw new Error("pnpm pack JSON is missing its files list.");
-  }
-
-  return manifest;
-}
-
 async function sha256(filePath) {
   const contents = await readFile(filePath);
   return createHash("sha256").update(contents).digest("hex");
