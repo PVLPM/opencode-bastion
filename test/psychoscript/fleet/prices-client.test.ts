@@ -5,8 +5,13 @@ import { describe, expect, it } from "vitest";
 import type { FleetReadData } from "../../../src/modules/agent-fleet/data/read";
 import type { PriceTable } from "../../../src/modules/agent-fleet/model/pricing";
 import { BastionRpc } from "../../../src/rpc";
-import type { ModelInfo, SessionInfo } from "@opencode/client/promise";
-import { makeModel, makeSession, makeTokens } from "../../modules/agent-fleet/fixtures";
+import type { ModelInfo, SessionInfo, SessionMessageInfo } from "@opencode/client/promise";
+import {
+  makeAssistant,
+  makeModel,
+  makeSession,
+  makeTokens,
+} from "../../modules/agent-fleet/fixtures";
 import type { Json } from "../stub-host";
 
 // Agent Fleet's price estimate, window half: the provider set one family asks for, the one answer
@@ -15,11 +20,8 @@ import type { Json } from "../stub-host";
 
 const require = createRequire(import.meta.url);
 
-/**
- * What the client keeps in `Store.Memory`: one entry per asked set — the body that answered it, or
- * `null` where the server could not answer it.
- */
-type Entries = Record<string, PriceTable | null>;
+/** What the client keeps in `Store.Memory`: the body that answered each asked set, and nothing else. */
+type Entries = Record<string, PriceTable>;
 
 interface StoreValueStub<Value> {
   readonly Get: () => Value;
@@ -131,10 +133,13 @@ function fakeTransport(): FakeTransport {
 }
 
 /**
- * The read slice `needsEstimate` opens — the loaded messages, which are empty in every test here —
- * and the location's model records, which is where a member's canonical provider comes from.
+ * The read slice `needsEstimate` opens — the loaded messages, empty unless a test switched models
+ * mid-run — and the location's model records, which is where a route's canonical provider comes from.
  */
-function fakeData(models: ModelInfo[] = []): FleetReadData {
+function fakeData(
+  models: ModelInfo[] = [],
+  messages: readonly SessionMessageInfo[] = [],
+): FleetReadData {
   return {
     session: {
       get: () => undefined,
@@ -142,7 +147,7 @@ function fakeData(models: ModelInfo[] = []): FleetReadData {
       family: () => [],
       cost: () => 0,
       status: () => "idle",
-      message: { list: () => [] },
+      message: { list: () => messages },
       permission: { list: () => undefined },
       form: { list: () => undefined },
     },
@@ -245,6 +250,28 @@ describe("wantedProviders and the call it decides", () => {
     // One id the schema rejects fails the whole call; those members simply have no estimate.
     expect(network.calls()).toEqual([["openai"]]);
   });
+
+  it("names the provider a switched session's usage records were billed on", () => {
+    // The estimate prices each record's own route, not the one the member's info names now: a
+    // family that moved to another provider is only priced if that provider is asked for too.
+    const data = fakeData(
+      [],
+      [
+        makeAssistant({
+          id: "msg_switched",
+          completed: 2,
+          cost: 0,
+          tokens: makeTokens({ input: 1_000 }),
+          model: { id: "claude", providerID: "anthropic" },
+        }),
+      ],
+    );
+
+    const network = fakeTransport();
+    createClient(network).prices(data, [needingEstimate("ses_root", "openai")]);
+
+    expect(network.calls()).toEqual([["anthropic", "openai"]]);
+  });
 });
 
 describe("createFleetPrices", () => {
@@ -305,7 +332,7 @@ describe("createFleetPrices", () => {
     expect(network.calls()).toEqual([["openai"]]);
   });
 
-  it("records a failure where every window reads it, so no other window asks again", async () => {
+  it("asks a failed set again for the next client, and not again for the same one", async () => {
     const network = fakeTransport();
     network.hold();
     const store = fakeStore();
@@ -316,10 +343,39 @@ describe("createFleetPrices", () => {
     network.reject(0, new Error("prices.unavailable"));
     await settle();
 
-    // A window that asks after the failure reads the shared entry and stays off the wire.
-    const other = createClient(network, store);
-    expect(other.prices(fakeData(), family)).toBeUndefined();
+    // This client's own redraws stay off the wire: one failed set is remembered, not re-asked.
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    expect(client.prices(fakeData(), family)).toBeUndefined();
     expect(network.calls()).toEqual([["openai"]]);
+
+    // The next mount is a new client, and it asks again, as a cleared server cache let 0.2.2 do.
+    const remounted = createClient(network, store);
+    expect(remounted.prices(fakeData(), family)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"], ["openai"]]);
+  });
+
+  it("keeps the body another window stored when this client's attempt fails later", async () => {
+    const network = fakeTransport();
+    network.hold();
+    const store = fakeStore();
+    const client = createClient(network, store);
+    const other = createClient(network, store);
+    const family = [needingEstimate("ses_root", "openai")];
+
+    // Two windows can have one set on the wire at once: the guard is per client.
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    expect(other.prices(fakeData(), family)).toBeUndefined();
+    network.resolve(1, { table: BODY });
+    await settle();
+    expect(client.prices(fakeData(), family)).toEqual(PRICED);
+
+    // The straggler's failure arrives after the body is filed, and must not erase it.
+    network.reject(0, new Error("prices.unavailable"));
+    await settle();
+
+    expect(client.prices(fakeData(), family)).toEqual(PRICED);
+    expect(other.prices(fakeData(), family)).toEqual(PRICED);
+    expect(network.calls()).toEqual([["openai"], ["openai"]]);
   });
 
   it("sends no second request for a set already on the wire", () => {

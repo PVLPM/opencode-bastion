@@ -183,4 +183,12 @@ describe("the prices.table method", () => {
       "prices.unavailable": { type: "object", properties: {}, additionalProperties: false },
     });
   });
+
+  it("bounds a provider id by length only, so no real id is refused", () => {
+    // `amazon-bedrock`, `google-vertex` and a provider another plugin contributes are opaque here.
+    // One id a pattern rejected would fail the whole call, and with it every estimate on the panel.
+    expect(BastionRpc.methods["prices.table"].input.properties.providers.items).not.toHaveProperty(
+      "pattern",
+    );
+  });
 });

@@ -298,7 +298,9 @@ function resolvedProvider(native: ModelInfo | undefined): string | undefined {
  * 5. for an unversioned alias only, an exact display-name match.
  *
  * No other provider's price is borrowed by model id alone, and an ambiguous
- * display name stays unknown.
+ * display name stays unknown. `tariffProviders` is this function's companion and
+ * has to list every provider it reads: a fetch names exactly those ids, so a
+ * lookup added here without a matching id there stays unknown.
  */
 export function resolveTariff(lookup: TariffLookup): ModelTariff | undefined {
   const { table, ref, native } = lookup;
