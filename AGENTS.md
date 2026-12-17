@@ -140,8 +140,10 @@ Run `pnpm verify` before every commit. It runs, in order:
 3. `pnpm knip` — unused files, exports and dependencies.
 4. `pnpm dup:check` — jscpd over `src`.
 5. `pnpm typecheck` — `tsc --noEmit`.
-6. `pnpm test` — Vitest, model and DOM projects.
-7. `pnpm build` — production bundle to `dist/gui-experimental.cjs`.
+6. `pnpm check:gui` — `tsc` over `gui/` against the vendored contract
+   declarations in `gui/types/`.
+7. `pnpm test` — Vitest, model and DOM projects.
+8. `pnpm build` — production bundle to `dist/gui-experimental.cjs`.
 
 Do not weaken, skip or locally disable a check to make it pass. If a check is
 genuinely wrong, correct its configuration in the same change and say why.
