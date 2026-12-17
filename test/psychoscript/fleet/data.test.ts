@@ -50,11 +50,13 @@ const { createFleetData } = require("../../../gui/lib/fleet/data.js") as FleetDa
 
 const ROOT = "ses_root";
 const CHILD = "ses_child";
+const GRANDCHILD = "ses_grandchild";
 const SERVER = "local";
 
 const ROOT_GET = `/api/session/${ROOT}`;
 const FAMILY = `/api/session?parentID=${ROOT}&limit=200`;
 const HEAD = `/api/session/${ROOT}/message?limit=200&order=desc`;
+const GRANDCHILD_HEAD = `/api/session/${GRANDCHILD}/message?limit=200&order=desc`;
 
 /** The list route one parent down: what the descendant walk asks every family session for. */
 function nestedOf(parentID: string): string {
@@ -79,29 +81,27 @@ interface AnswerValues {
   readonly title?: string;
   readonly agent?: string;
   readonly cost?: number;
-  readonly tokens?: Readonly<{
-    input: number;
-    output: number;
-    reasoning: number;
-    cache: Readonly<{ read: number; write: number }>;
-  }>;
+  readonly tokens?: Tokens;
   readonly created?: number;
   readonly idle?: number;
   readonly outcome?: "succeeded" | "failed" | "interrupted";
   readonly revert?: Readonly<{ messageID: string }>;
 }
 
+/** The usage counts a session's record or one completed turn carries. */
+type Tokens = Readonly<{
+  input: number;
+  output: number;
+  reasoning: number;
+  cache: Readonly<{ read: number; write: number }>;
+}>;
+
 /** One `Session.Info` as the list and get routes answer it: the fields this file seeds. */
 interface SessionWire {
   id: string;
   projectID: string;
   cost: number;
-  tokens: Readonly<{
-    input: number;
-    output: number;
-    reasoning: number;
-    cache: Readonly<{ read: number; write: number }>;
-  }>;
+  tokens: Tokens;
   time: { created: number; updated: number; idle?: number };
   location: { directory: string };
   parentID?: string;
@@ -143,14 +143,14 @@ function user(id: string, created: number): Json {
 }
 
 /** An assistant message; `completed` is what makes its turn finished. */
-function assistant(id: string, created: number, completed?: number): Json {
+function assistant(id: string, created: number, completed?: number, tokens?: Tokens): Json {
   const time = completed === undefined ? { created } : { created, completed };
   return {
     id,
     type: "assistant",
     time,
     model: { id: "claude", providerID: "anthropic" },
-    tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } },
+    tokens: tokens ?? { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } },
     cost: 0,
     content: [],
   };
@@ -161,8 +161,6 @@ interface Harness {
   readonly data: FleetData;
   /** Runs every pass the adapter scheduled, in order, until there are none left. */
   readonly settle: () => Promise<void>;
-  /** Runs the queued pass at `index`, so a test can settle a newer read before an overtaken one. */
-  readonly run: (index: number) => Promise<void>;
 }
 
 interface Setup {
@@ -174,9 +172,9 @@ interface Setup {
 }
 
 /**
- * One window: the stub host, the adapter it drives, and the queue its passes run from, so a test can
- * settle them one at a time or all at once. `settle` starts nothing on its own: without a call, the
- * adapter's work stays pending, which is how a page is intercepted mid-wire.
+ * One window: the stub host, the adapter it drives, and the queue its passes run from. `settle` runs
+ * every queued pass, one after another; the adapter starts nothing on its own, which is how a page is
+ * intercepted mid-wire.
  */
 function setup(options: Setup): Harness {
   const queue: Array<() => Promise<void>> = [];
@@ -199,11 +197,6 @@ function setup(options: Setup): Harness {
         if (next === undefined) return;
         await next();
       }
-    },
-    run: async (index) => {
-      const [pass] = queue.splice(index, 1);
-      if (pass === undefined) throw new Error(`no queued pass at index ${index}`);
-      await pass();
     },
   };
 }
@@ -238,6 +231,44 @@ function familyOf(): Setup {
   };
 }
 
+/** A route that priced nothing: the tokens are reported, the native cost is zero. */
+const FREE_TOKENS: Tokens = {
+  input: 1_000_000,
+  output: 0,
+  reasoning: 0,
+  cache: { read: 0, write: 0 },
+};
+
+/** A route with no usage at all, whose estimate is therefore the measured zero. */
+const NO_TOKENS: Tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+
+/**
+ * The deepest shape a family takes: a root and its child, both with no usage, and the child's own
+ * subagent, which reports a million input tokens at a native cost of zero and carries the same usage
+ * in its one completed turn. Every transcript it needs is seeded, so a test that settles pages all
+ * three.
+ */
+function grandchildFamily(): Setup {
+  return {
+    sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(GRANDCHILD, CHILD)],
+    seed: (host) => {
+      host.answer(ROOT_GET, answer({ id: ROOT, tokens: NO_TOKENS }));
+      host.answer(
+        FAMILY,
+        page([answer({ id: CHILD, parentID: ROOT, tokens: NO_TOKENS })], undefined),
+      );
+      host.answer(
+        nestedOf(CHILD),
+        page([answer({ id: GRANDCHILD, parentID: CHILD, tokens: FREE_TOKENS })], undefined),
+      );
+      host.answer(nestedOf(GRANDCHILD), page([], undefined));
+      host.answer(HEAD, page([], undefined));
+      host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+      host.answer(GRANDCHILD_HEAD, page([assistant("msg_g", 10, 11, FREE_TOKENS)], undefined));
+    },
+  };
+}
+
 describe("the family read", () => {
   it("reads the root's own record, then the list by parentID, then its cursor", async () => {
     const { host, data, settle } = setup({
@@ -264,36 +295,20 @@ describe("the family read", () => {
     expect(host.unanswered()).toEqual([]);
   });
 
-  it("counts the sessions below the children from their records, and pages none of them", async () => {
-    const grandchild = "ses_grandchild";
-    const tokens = { input: 7, output: 3, reasoning: 1, cache: { read: 2, write: 1 } };
-    const { host, data, settle } = setup({
-      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(grandchild, CHILD)],
-      seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT }));
-        stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
-        stub.answer(
-          nestedOf(CHILD),
-          page([answer({ id: grandchild, parentID: CHILD, cost: 0.25, tokens })], undefined),
-        );
-        stub.answer(nestedOf(grandchild), page([], undefined));
-        stub.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
-      },
-    });
-    host.answer(HEAD, page([], undefined));
+  it("pages a descendant's transcript once, and counts its tokens with the family's", async () => {
+    const { host, data, settle } = setup(grandchildFamily());
     data.start();
     data.panel(true);
     await settle();
 
     const family = data.family();
     expect(family?.children.map((child) => child.id)).toEqual([CHILD]);
-    expect(family?.descendants.map((record) => record.id)).toEqual([grandchild]);
-    expect(family?.descendants[0]?.cost).toBe(0.25);
-    expect(family?.descendants[0]?.tokens).toEqual(tokens);
-    // Nothing below the children is paged: its record is the whole contribution.
+    expect(family?.descendants.map((record) => record.id)).toEqual([GRANDCHILD]);
+    expect(family?.descendants[0]?.tokens).toEqual(FREE_TOKENS);
+    // One record and one transcript, both the grandchild's: it is a family session like any other.
     expect(
-      transcripts(host).filter((path) => path.startsWith(`/api/session/${grandchild}/`)),
-    ).toEqual([]);
+      transcripts(host).filter((path) => path.startsWith(`/api/session/${GRANDCHILD}/`)),
+    ).toEqual([GRANDCHILD_HEAD]);
 
     expect(family === undefined).toBe(false);
     if (family === undefined) return;
@@ -308,41 +323,65 @@ describe("the family read", () => {
       lines: () => undefined,
       prices: undefined,
     };
-    // 2 + 2 + 14: the root's and the child's default counts in `answer`, and the grandchild's.
-    expect(buildFleetRead(input).totalTokens).toBe(18);
+    // The root's and the child's zero counts, and the grandchild's million input tokens.
+    expect(buildFleetRead(input).totalTokens).toBe(1_000_000);
   });
 
-  it("keeps a newer child when an older family read is overtaken", async () => {
-    const { host, data, run } = setup({
-      sessions: [session(ROOT, undefined)],
-      seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT }));
-        stub.answer(nestedOf(CHILD), page([], undefined));
-      },
-    });
-    // The read that runs first answers the child; the read it overtook answered an empty list.
-    let asked = 0;
-    host.tap((path) => {
-      if (path !== FAMILY) return;
-      asked += 1;
-      host.answer(
-        FAMILY,
-        asked === 1
-          ? page([answer({ id: CHILD, parentID: ROOT })], undefined)
-          : page([], undefined),
-      );
-    });
+  it("prices the family from a descendant's zero-cost usage, once its transcript is paged", async () => {
+    const { data, settle } = setup(grandchildFamily());
     data.start();
+    data.panel(true);
+    await settle();
+
+    const family = data.family();
+    expect(family === undefined).toBe(false);
+    if (family === undefined) return;
+    const view = buildFleetRead({
+      data,
+      root: family.root,
+      children: [...family.children],
+      descendants: [...family.descendants],
+      currentID: family.currentID,
+      connected: family.connected,
+      complete: family.complete,
+      lines: () => undefined,
+      prices: { anthropic: { models: { claude: { cost: { input: 3, output: 15 } } } } },
+    });
+    // A million input tokens at $3/M: the grandchild's native cost is zero, so the family's total is
+    // an estimate rather than unknown (P56), and only the loaded usage is priced.
+    expect(view.totalCost).toEqual({ usd: 3, estimated: true });
+  });
+
+  it("runs one family read at a time, and one more for the changes that arrived meanwhile", async () => {
+    const { host, data, settle } = setup(familyOf());
+    data.start();
+    // A streaming turn fires one change per message: all of them land while the first read is on
+    // the wire, and none of them queues a walk of its own.
     host.change(ROOT);
-    await run(1);
+    host.change(ROOT);
+    host.change(CHILD);
+    await settle();
 
+    expect(host.requests().filter((path) => path === ROOT_GET).length).toBe(2);
+    expect(host.requests().filter((path) => path === FAMILY).length).toBe(2);
+  });
+
+  it("applies a family record only when the read that carried it commits", async () => {
+    const { host, data, settle } = setup(familyOf());
+    data.start();
+    await settle();
+    expect(data.session.get(ROOT)?.title).toBe("Port the view");
+
+    // The next read answers a newer root record, then fails on the family list below it.
+    host.answer(ROOT_GET, answer({ id: ROOT, title: "Renamed", cost: 0.5 }));
+    host.refuse(FAMILY);
+    host.change(ROOT);
+    await settle();
+
+    // Nothing of that half-read reached the records the view reads: the committed family stands.
+    expect(data.session.get(ROOT)?.title).toBe("Port the view");
+    expect(data.session.get(ROOT)?.cost).toBe(0);
     expect(data.family()?.children.map((child) => child.id)).toEqual([CHILD]);
-
-    // The read the change overtook runs last, and its older list never reaches the family.
-    await run(0);
-
-    expect(data.family()?.children.map((child) => child.id)).toEqual([CHILD]);
-    expect(data.session.get(CHILD)?.id).toBe(CHILD);
   });
 
   it("names one store value per session, never an aggregate", async () => {
@@ -670,6 +709,27 @@ describe("the holder registry", () => {
     expect(data.family()?.children).toEqual([]);
     expect(host.store(historyName(CHILD)).Get()).toMatchObject({ count: 0, complete: false });
   });
+
+  it("releases a descendant's entry with the family, though another window walked it", async () => {
+    const { host, data, settle } = setup(grandchildFamily());
+    // Another window finished that walk, so this one only adopts the entry and never writes it.
+    host.store(historyName(GRANDCHILD)).Set({
+      list: [assistant("msg_g", 10, 11, FREE_TOKENS)],
+      oldest: { id: "msg_g", time: 10 },
+      newest: { id: "msg_g", time: 10 },
+      count: 1,
+      complete: true,
+      revert: null,
+    });
+    data.start();
+    await settle();
+    expect(entryOf(host, GRANDCHILD)?.count).toBe(1);
+
+    host.dispose();
+
+    expect(host.store("fleet.holders.v1").Get()).toEqual({});
+    expect(entryOf(host, GRANDCHILD)?.count).toBe(0);
+  });
 });
 
 describe("a reconnect", () => {
@@ -806,5 +866,37 @@ describe("the records the model reads", () => {
     // 10 + 5 + 2 + 3 + 1: `tokenTotal` in the bundle, never a number this adapter produced.
     expect(view.root.tokens?.total).toBe(21);
     expect(view.root.status).toBe("done");
+  });
+});
+
+describe("read-only", () => {
+  it("reads through the transport with GET, and calls no RPC method at all", async () => {
+    const seed = grandchildFamily();
+    const { host, data, settle } = setup({
+      ...seed,
+      seed: (stub) => {
+        seed.seed?.(stub);
+        stub.answer(`/api/session/${ROOT}/permission`, { data: [] });
+        stub.answer(`/api/session/${ROOT}/form`, { data: [] });
+        stub.answer(`/api/session/${ROOT}/diff?from=msg1&to=msg2`, { data: [] });
+      },
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+    // Every read seam the adapter has, then the two triggers that re-read on their own.
+    data.session.permission.list(ROOT);
+    data.session.form.list(ROOT);
+    data.diff(ROOT, { from: "msg1", to: "msg2", at: 1 });
+    host.change(ROOT);
+    await settle();
+    host.connected.fire(false);
+    host.connected.fire(true);
+    await settle();
+
+    // A GET is the only method the transport ever saw, and the half has no RPC method to call: the
+    // adapter writes nothing but its own `Store.Memory` entries.
+    expect(new Set(host.requestMethods())).toEqual(new Set(["GET"]));
+    expect(host.rpcMethods()).toEqual([]);
   });
 });

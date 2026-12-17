@@ -276,16 +276,26 @@ function createFleetData(ctx, spawn) {
   let connected = true;
   let ready = false;
 
-  /** The ids the family list named, the root first; and the id whose walk is in flight, if any. */
+  /** The ids the family list named, the root first: the cards and the lanes. */
   /** @type {string[]} */
   let members = [];
+  /** The id whose walk is in flight, if any. */
   /** @type {string | null} */
   let walking = null;
 
   /**
-   * The sessions below the children, at any depth, by id. They are never cards or lanes and are
-   * never paged: a record each is what the model needs to count them in the family's usage and cost
-   * (P54). Replaced whole by each family read, so a read that is superseded leaves nothing behind.
+   * The ids whose transcripts this window pages: the family list's members and every session below
+   * them. A descendant is never a card or a lane, but its transcript is what carries the usage its
+   * route did not price, and the family's cost is unknown without it (P54, P56).
+   *
+   * @type {string[]}
+   */
+  let paged = [];
+
+  /**
+   * The sessions below the children, at any depth, by id: what `family()` hands the model as
+   * descendants. Replaced whole by each family read, so a read that is superseded leaves nothing
+   * behind.
    *
    * @type {Map<string, Member>}
    */
@@ -293,6 +303,10 @@ function createFleetData(ctx, spawn) {
 
   /** The family read each pass belongs to: a read overtaken by a later one never commits. */
   let generation = 0;
+  /** Whether a family read is on the wire. Changes while one is are one more read, not a queue. */
+  let reading = false;
+  /** Whether a change arrived during that read: it costs exactly one more read once it settles. */
+  let pending = false;
 
   /** The sessions one pass has given up on, cleared by the next trigger. */
   const denied = new Set();
@@ -378,7 +392,7 @@ function createFleetData(ctx, spawn) {
         value.Changed.Connect((next) => {
           // A released family's key is not this window's any more: its write must not resurrect an
           // entry the panel no longer shows.
-          if (!members.includes(sessionID)) return;
+          if (!paged.includes(sessionID)) return;
           entries.set(sessionID, next);
           changed.Fire();
         }),
@@ -507,8 +521,8 @@ function createFleetData(ctx, spawn) {
 
   /**
    * Takes this window out of a family's holders and, when it was the last one, releases that family's
-   * entries: the root, every id `Sessions.List()` names for it, and every id this window paged itself.
-   * A family nobody shows keeps no memory of its transcripts (rule 5).
+   * entries: the root, every id `Sessions.List()` names for it, every session below those, and every
+   * id this window paged itself. A family nobody shows keeps no memory of its transcripts (rule 5).
    *
    * @param {string | null} root
    * @returns {void}
@@ -516,7 +530,7 @@ function createFleetData(ctx, spawn) {
   function leave(root) {
     if (root === null) return;
     /** Every id this family's entries can be under: the root, the list's members, and ours. */
-    const named = new Set([root, ...wrote]);
+    const named = new Set([root, ...paged, ...wrote]);
     for (const session of Sessions.List()) {
       if (session.parentId === root) named.add(session.id);
     }
@@ -670,81 +684,100 @@ function createFleetData(ctx, spawn) {
 
   /**
    * The family pass: the root's own record, the list filtered by it, then the same list once per
-   * session below those — the nested sessions feed cost and usage, and are never cards or lanes
-   * (P54). It runs whether or not the panel is open, because the composer pill reads the family, and
-   * a member the answer no longer names is released here and then (R7-4). A pass overtaken by a
-   * later one commits nothing: two `Sessions.Changed` events must not race into `members`, where the
-   * loser's older list would shrink the family and `reap` would release a child that just arrived.
+   * session below those — the nested sessions feed cost and usage through their transcripts, and are
+   * never cards or lanes (P54). It runs whether or not the panel is open, because the composer pill
+   * reads the family, and a member the answer no longer names is released here and then (R7-4). One
+   * pass runs at a time: a change that arrives while one is on the wire is one more read after it
+   * settles, never a walk of its own, so a streaming turn costs one read per change batch instead of
+   * one per message. A pass overtaken by a route change commits nothing, and no record reaches
+   * `meta` before the guarded commit, so a superseded answer cannot overwrite a newer one.
    *
    * @param {string} root
    * @returns {void}
    */
   function readFamilyOf(root) {
+    if (reading) {
+      pending = true;
+      return;
+    }
+    reading = true;
     generation += 1;
     /** This pass's number: any later read, or a route change, outdates everything this one awaited. */
     const pass = generation;
     /** @returns {boolean} */
     const current = () => pass === generation && rootID === root;
     spawn(async () => {
-      const answer = await Server.RequestAsync(
-        "GET",
-        SESSION_PREFIX + "/" + encodeURIComponent(root),
-      );
-      if (!current()) return;
-      if (!answer.ok) return;
-      // SAFETY: the get route answers one `Session.Info` with a public `location`
-      // (protocol session.ts:279-300).
-      /** @type {SessionAnswer} */
-      const info = answer.json;
-      const record = memberOf(info);
-      meta.set(record.id, record);
-      const children = await readChildren(root, current);
-      if (children === undefined) return;
-      /** @type {Member[]} */
-      const named = [record, ...children];
-      for (const member of children) meta.set(member.id, member);
-      /** The sessions below the children, in the order the walk reached them. */
-      /** @type {Map<string, Member>} */
-      const below = new Map();
-      /** Every id the walk already accounts for, which is what keeps it from revisiting one. */
-      const asked = new Set(named.map((member) => member.id));
-      let frontier = children.map((member) => member.id);
-      while (frontier.length > 0) {
-        /** @type {string[]} */
-        const next = [];
-        for (const parent of frontier) {
-          const found = await readChildren(parent, current);
-          if (found === undefined) return;
-          for (const member of found) {
-            if (asked.has(member.id)) continue;
-            asked.add(member.id);
-            below.set(member.id, member);
-            next.push(member.id);
+      try {
+        const answer = await Server.RequestAsync(
+          "GET",
+          SESSION_PREFIX + "/" + encodeURIComponent(root),
+        );
+        if (!current()) return;
+        if (!answer.ok) return;
+        // SAFETY: the get route answers one `Session.Info` with a public `location`
+        // (protocol session.ts:279-300).
+        /** @type {SessionAnswer} */
+        const info = answer.json;
+        const record = memberOf(info);
+        const children = await readChildren(root, current);
+        if (children === undefined) return;
+        /** @type {Member[]} */
+        const named = [record, ...children];
+        /** The sessions below the children, in the order the walk reached them. */
+        /** @type {Map<string, Member>} */
+        const below = new Map();
+        /** Every id the walk already accounts for, which is what keeps it from revisiting one. */
+        const asked = new Set(named.map((member) => member.id));
+        let frontier = children.map((member) => member.id);
+        while (frontier.length > 0) {
+          /** @type {string[]} */
+          const next = [];
+          for (const parent of frontier) {
+            const found = await readChildren(parent, current);
+            if (found === undefined) return;
+            for (const member of found) {
+              if (asked.has(member.id)) continue;
+              asked.add(member.id);
+              below.set(member.id, member);
+              next.push(member.id);
+            }
           }
+          frontier = next;
         }
-        frontier = next;
+        if (!current()) return;
+        /** Every session the answer names: the cards' set, and the ones below it. */
+        const records = [...named, ...below.values()];
+        for (const member of records) meta.set(member.id, member);
+        reap(records);
+        members = named.map((member) => member.id);
+        nested = below;
+        paged = [...members, ...below.keys()];
+        ready = true;
+        for (const sessionID of paged) adopt(sessionID);
+        changed.Fire();
+        pump();
+      } finally {
+        reading = false;
+        // One more read covers every change that arrived meanwhile, and the route is the one to
+        // read: a trigger during a pass is never queued per event.
+        if (pending) {
+          pending = false;
+          if (rootID !== null) readFamilyOf(rootID);
+        }
       }
-      if (!current()) return;
-      reap(named);
-      members = named.map((member) => member.id);
-      nested = below;
-      ready = true;
-      for (const sessionID of members) adopt(sessionID);
-      changed.Fire();
-      pump();
     });
   }
 
   /**
-   * Releases every entry of the previous family the answer no longer names: a member that left the
-   * list is released by the read that drops it, not by a sweep.
+   * Releases every entry of the previous family the answer no longer names: a member or a descendant
+   * that left the list is released by the read that drops it, not by a sweep.
    *
-   * @param {readonly Member[]} named
+   * @param {readonly Member[]} records
    * @returns {void}
    */
-  function reap(named) {
-    const keep = new Set(named.map((record) => record.id));
-    for (const sessionID of [...members, ...wrote]) {
+  function reap(records) {
+    const keep = new Set(records.map((record) => record.id));
+    for (const sessionID of [...paged, ...wrote]) {
       if (keep.has(sessionID)) continue;
       release(sessionID);
     }
@@ -853,7 +886,7 @@ function createFleetData(ctx, spawn) {
    * @returns {string | undefined}
    */
   function nextSession() {
-    for (const sessionID of members) {
+    for (const sessionID of paged) {
       if (denied.has(sessionID)) continue;
       if (again.has(sessionID)) return sessionID;
       const entry = entries.get(sessionID);
@@ -905,6 +938,7 @@ function createFleetData(ctx, spawn) {
     meta.clear();
     entries.clear();
     members = [];
+    paged = [];
     nested = new Map();
     ready = false;
     walking = null;
@@ -955,7 +989,7 @@ function createFleetData(ctx, spawn) {
     const routed = Sessions.Routed();
     Sessions.RoutedChanged.Connect((session) => route(session));
     Sessions.Changed.Connect((session) => {
-      if (session.id !== rootID && !members.includes(session.id)) return;
+      if (session.id !== rootID && !paged.includes(session.id)) return;
       // The list answers cost, usage, status and revert, and the head page carries a new message: both
       // re-read, and neither is re-armed by a timer.
       again.add(session.id);
@@ -976,6 +1010,7 @@ function createFleetData(ctx, spawn) {
       leave(rootID);
       rootID = null;
       members = [];
+      paged = [];
       nested = new Map();
       meta.clear();
       entries.clear();
@@ -1016,8 +1051,8 @@ function createFleetData(ctx, spawn) {
       return {
         root,
         children,
-        // The sessions below the children feed the family's cost and usage and nothing else: no card,
-        // no lane, and no transcript of theirs is ever paged (P54).
+        // The sessions below the children feed the family's cost and usage and nothing else: no card
+        // and no lane of their own (P54).
         descendants: [...nested.values()],
         currentID: routedID === "" ? root.id : routedID,
         complete: ready,

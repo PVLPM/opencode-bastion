@@ -256,6 +256,10 @@ export interface StubHost {
   readonly refuse: (path: string) => void;
   /** Every `Server.RequestAsync` path, in order. */
   readonly requests: () => ReadonlyArray<string>;
+  /** The method each of those requests used, in the same order: a read-only half sends only GET. */
+  readonly requestMethods: () => ReadonlyArray<string>;
+  /** Every `Server.RpcAsync` method, in order. */
+  readonly rpcMethods: () => ReadonlyArray<string>;
   /** Every `Server.Resource` read with the version it was keyed by, in order. */
   readonly resourceReads: () => ReadonlyArray<RecordedRead>;
   /** The paths asked for that nothing seeded: a test's own list of things it did not expect. */
@@ -310,6 +314,8 @@ export function createStubHost(options: StubOptions): StubHost {
   const answers = new Map<string, Json>();
   const refusals = new Set<string>();
   const asked: string[] = [];
+  const askedMethods: string[] = [];
+  const rpcCalled: string[] = [];
   const missed: string[] = [];
   const readLog: RecordedRead[] = [];
   const invalidated: string[] = [];
@@ -417,11 +423,13 @@ export function createStubHost(options: StubOptions): StubHost {
     // instead of matching silently, so drift fails loudly. Only the settings read answers; every
     // other method is one this stub host does not have.
     RpcAsync: async (_rpcId, method) => {
+      rpcCalled.push(method);
       if (method === "settings.get") return read();
       return { ok: false, status: 404 };
     },
-    RequestAsync: async (_method, path) => {
+    RequestAsync: async (method, path) => {
       asked.push(path);
+      askedMethods.push(method);
       hook?.(path);
       if (refusals.has(path)) return { ok: false, status: 400, json: undefined };
       const seeded = answers.get(path);
@@ -571,6 +579,8 @@ export function createStubHost(options: StubOptions): StubHost {
       refusals.add(path);
     },
     requests: () => asked,
+    requestMethods: () => askedMethods,
+    rpcMethods: () => rpcCalled,
     resourceReads: () => readLog,
     unanswered: () => missed,
     invalidations: () => invalidated,
