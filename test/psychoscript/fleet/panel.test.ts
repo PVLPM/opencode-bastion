@@ -196,6 +196,10 @@ describe("the Agent Fleet panel", () => {
     expect(tokens?.props.help).toBe(
       "Known family total for its last step: 1.2k tok. Not a session total.",
     );
+    // The cost states its scope too: this half reports the host's number and never prices a step.
+    expect(ofKind(header ?? null, "metric")[1]?.props.help).toBe(
+      "Reported for the session and its subagents: $0.42",
+    );
     // Each card's own figure says the same thing about its scope, not just the header's.
     const card = cardOf(drawn, "ses_root");
     expect(ofKind(card ?? null, "metric")[0]?.props.help).toBe(
