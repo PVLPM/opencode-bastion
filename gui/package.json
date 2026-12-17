@@ -1,0 +1,33 @@
+{
+  "name": "opencode-bastion-gui",
+  "version": "0.1.0",
+  "description": "Bastion's OpenCode Desktop plugin for OpenCode 2.6 and later: the Agent Fleet panel and pill, the Resource Monitor header readout, and the module toggles.",
+  "type": "commonjs",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PVLPM/opencode-bastion.git"
+  },
+  "homepage": "https://github.com/PVLPM/opencode-bastion#readme",
+  "bugs": {
+    "url": "https://github.com/PVLPM/opencode-bastion/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "psychoscript",
+    "agents",
+    "gui"
+  ],
+  "exports": {
+    "./gui-experimental": "./plugin.toml"
+  },
+  "files": [
+    "plugin.toml",
+    "init.js",
+    "lib",
+    "features",
+    "README.md",
+    "LICENSE"
+  ]
+}
