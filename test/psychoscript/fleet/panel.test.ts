@@ -105,6 +105,14 @@ describe("the Agent Fleet panel", () => {
     expect(host.panel.title).toBe("Agent Fleet");
   });
 
+  // The `session.panel` row registers the panel's one placement, with the command's keybind. A
+  // panel launcher would offer the same panel again in the + menu and the New tab view.
+  it("offers the panel through its menu row and not through a launcher of its own", () => {
+    const host = start(root(), [root()]);
+
+    expect(host.panel.launcher).toBe(false);
+  });
+
   it("draws a finished member with its duration, its model and its lane", () => {
     const host = start(root(), [root()]);
     host.turns("ses_root", ANSWERED);
@@ -321,7 +329,7 @@ describe("the Agent Fleet panel's clock", () => {
     host.render();
     expect(host.tasks.pending()).toBe(1);
 
-    // The second passing redraws; the wake it consumed is replaced by exactly one.
+    // The second passing redraws, and that frame arms the second after it.
     host.tasks.run(1);
     host.render();
     expect(host.tasks.pending()).toBe(1);
@@ -330,6 +338,24 @@ describe("the Agent Fleet panel's clock", () => {
     host.list([root(), child("ses_child", { status: "idle" })]);
     host.render();
     expect(host.tasks.pending()).toBe(0);
+  });
+
+  // The beat only redraws; the frame the redraw builds is what arms the next second. A panel the
+  // host stops drawing must not keep re-running the plugin's script surface once a second.
+  it("arms nothing on a beat that no frame follows, and re-arms when the panel draws again", () => {
+    const host = start(root(), [root(), child("ses_child", { busy: true, status: "busy" })]);
+    host.turns("ses_child", IN_FLIGHT);
+    host.render();
+    expect(host.tasks.pending()).toBe(1);
+
+    host.tasks.run(1);
+    expect(host.tasks.pending()).toBe(0);
+
+    // The redraw the beat fired builds the panel: this frame arms the next second, and the elapsed
+    // time it draws has moved on by it.
+    host.at(T0 + 1_000);
+    expect(texts(host.render())).toContain("1s");
+    expect(host.tasks.pending()).toBe(1);
   });
 
   it("leaves no wake once the panel's tab is closed, and none on dispose", () => {
@@ -370,7 +396,7 @@ describe("the Agent Fleet panel's clock", () => {
 });
 
 describe("opening an agent", () => {
-  it("opens the member's session from its card, and only from a press", () => {
+  it("opens the member's session from a press anywhere on its card", () => {
     const host = start(root(), [root(), child("ses_child")]);
     host.render();
 
@@ -383,6 +409,22 @@ describe("opening an agent", () => {
     // SAFETY: the assertion below is this test's own contract: a card's press is a handler.
     const press = card?.props.onPress as () => void;
     press();
+    expect(host.opened()).toEqual(["ses_child"]);
+  });
+
+  // A focused card takes Enter, because `role: "button"` promises a keyboard path as well as a
+  // pointer one; the card's `keys` is where the host learns which key to hand over.
+  it("opens the member's session from the Enter key its card claims", () => {
+    const host = start(root(), [root(), child("ses_child")]);
+    host.render();
+
+    const card = cardOf(host.ui.tree()[0] ?? null, "ses_child");
+    expect(card?.props.keys).toEqual(["Enter"]);
+    expect(card?.props.onKey).toBeTypeOf("function");
+
+    // SAFETY: the assertion below is this test's own contract: a card's key handler is a handler.
+    const key = card?.props.onKey as () => void;
+    key();
     expect(host.opened()).toEqual(["ses_child"]);
   });
 });

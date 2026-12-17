@@ -121,6 +121,12 @@ function createMonitorClient(options) {
   /** One wake at a time: arming cancels the previous one. */
   /** @type {(() => void) | undefined} */
   let timer;
+  /**
+   * How many subscribes this client has started. An answer can outlive the attempt that asked for
+   * it — a reconnect and a lapsed lease both start one while an older one is in flight — and the
+   * older answer describes a server this client has already left.
+   */
+  let attempts = 0;
   /** @type {Readonly<{ Disconnect: () => void }> | undefined} */
   let connection;
   /** A failed ack is worth one console line, not one per sample. */
@@ -138,12 +144,14 @@ function createMonitorClient(options) {
   }
 
   async function connect() {
+    attempts += 1;
+    const attempt = attempts;
     // Arm before awaiting: a rejected, hung or unparsable subscribe must still reach `restart` after
     // the lease, not leave the header on dashes forever.
     arm();
     try {
       const answer = parseSubscribeResult(await options.transport.subscribe(options.client));
-      if (!running || answer === undefined) return;
+      if (!running || attempt !== attempts || answer === undefined) return;
       history = answer.history;
       if (answer.sample !== undefined) sample = answer.sample;
       connected = true;

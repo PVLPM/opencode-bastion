@@ -281,11 +281,14 @@ describe("startWindow", () => {
 
   // The window is the one place that wires the settings view's log to the host's console, and the
   // rule is one line per run of failures, however many reads that run takes.
-  it("writes one console line for a run of failed reads", async () => {
+  it("writes one console line for a run of failed reads, with the answer that failed", async () => {
     const harness = start({ settings: BOTH_ON, failReads: true });
     await flush();
     expect(harness.host.logs()).toHaveLength(1);
     expect(harness.host.logs()[0]).toContain("could not read the module settings");
+    // The line names no cause by itself: what failed is the answer the read was given, which is the
+    // error `lib/rpc.js` raises for a refused call.
+    expect(String(harness.host.causes()[0])).toContain("settings.get answered 404");
 
     harness.host.connected.fire(true);
     await flush();

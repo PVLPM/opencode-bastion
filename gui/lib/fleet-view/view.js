@@ -146,9 +146,7 @@ function familyTokensTip(total) {
  * @returns {string}
  */
 function moneyTip(money) {
-  return money.estimated
-    ? `Estimated at list price from the last step: ${formatMoney(money)}`
-    : `Reported for the session and its subagents: ${formatMoney(money)}`;
+  return `Reported for the session and its subagents: ${formatMoney(money)}`;
 }
 
 /**
@@ -232,7 +230,7 @@ function memberVersion(member, now, dark, width) {
  * @returns {string}
  */
 function moneyKey(money) {
-  return money === undefined ? "none" : `${money.usd}/${money.estimated}`;
+  return money === undefined ? "none" : String(money.usd);
 }
 
 /**

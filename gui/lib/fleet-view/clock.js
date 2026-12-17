@@ -49,8 +49,6 @@ function createFleetClock(deps) {
   /** The wake in flight, or null. Only ever one. */
   /** @type {TaskHandle | null} */
   let handle = null;
-  /** What the last frame wanted, so a beat re-arms for a rule that did not change. */
-  let wanted = false;
 
   /**
    * @returns {void}
@@ -61,14 +59,16 @@ function createFleetClock(deps) {
 
   /**
    * The wake that ran is no longer pending, so the redraw is free to stop the clock: a frame that
-   * finds nothing live any more must not be given back a wake it just cancelled.
+   * finds nothing live any more must not be given back a wake it just cancelled. Nothing is armed
+   * here: the redraw rebuilds the panel, and that frame's `sync` arms the next second only if the
+   * panel still draws a live member. A panel that is no longer drawn therefore stops ticking instead
+   * of re-running the plugin's script surface once a second.
    *
    * @returns {void}
    */
   function beat() {
     handle = null;
     deps.fire();
-    if (wanted && handle === null) arm();
   }
 
   /**
@@ -76,7 +76,6 @@ function createFleetClock(deps) {
    * @returns {void}
    */
   function sync(now) {
-    wanted = now;
     if (!now) {
       if (handle !== null) deps.stop(handle);
       handle = null;

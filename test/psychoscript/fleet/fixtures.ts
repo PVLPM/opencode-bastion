@@ -11,7 +11,6 @@ type PillTone = "warning" | "danger" | "success";
 
 interface Money {
   readonly usd: number;
-  readonly estimated: boolean;
 }
 
 export interface TokenCounts {
@@ -76,7 +75,6 @@ export interface MemberData {
   readonly model: ModelInfo | undefined;
   readonly turns: readonly Turn[];
   readonly changedFiles: ChangedFiles | undefined;
-  readonly estimate: Money | undefined;
 }
 
 /** A nested session's share of the family totals: the numbers, never a card. */
@@ -84,7 +82,6 @@ interface DescendantData {
   readonly id: string;
   readonly cost: number | undefined;
   readonly usage: TokenCounts | undefined;
-  readonly estimate: Money | undefined;
 }
 
 export interface FleetData {
@@ -309,19 +306,12 @@ export interface DiffService {
   readonly Files: (sessionId: string) => readonly HostFile[] | null | undefined;
 }
 
-export interface PriceSpec {
-  readonly providerID: string | undefined;
-  readonly modelID: string | undefined;
-  readonly usage: TokenCounts | undefined;
-}
-
 export interface FleetServices {
   readonly Sessions: SessionsService;
   readonly Models?: ModelsService;
   readonly Timeline?: TimelineService;
   readonly Diff?: DiffService;
   readonly settings?: Readonly<{ agentFleet?: boolean }>;
-  readonly price?: (spec: PriceSpec) => number | undefined;
   readonly connected?: boolean;
 }
 
@@ -425,7 +415,6 @@ export function member(overrides: Partial<MemberData> = {}): MemberData {
     model: MODEL,
     turns: [],
     changedFiles: undefined,
-    estimate: undefined,
     ...overrides,
   };
 }

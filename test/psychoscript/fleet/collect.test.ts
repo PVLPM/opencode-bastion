@@ -7,7 +7,6 @@ import type {
   HostFile,
   HostSession,
   HostTurn,
-  PriceSpec,
   TimelineService,
   Turn,
 } from "./fixtures";
@@ -170,12 +169,7 @@ describe("the family", () => {
     expect(data?.children.map((child) => child.id)).toEqual(["ses_a", "ses_b"]);
     expect(data?.descendants.map((child) => child.id)).toEqual(["ses_grandchild"]);
     // Not a card: only the numbers the totals need, and never a second read of the transcript.
-    expect(data?.descendants[0]).toEqual({
-      id: "ses_grandchild",
-      cost: 0,
-      usage: undefined,
-      estimate: undefined,
-    });
+    expect(data?.descendants[0]).toEqual({ id: "ses_grandchild", cost: 0, usage: undefined });
   });
 
   it("reaches a great-grandchild, a repeated session and its own ancestors once each", () => {
@@ -280,7 +274,7 @@ describe("the session's facts", () => {
 
   it("reports the family's cost as the root session reports it, subagents included", () => {
     const data = collect.collectFleet(services([], session({ cost: 2.5 })));
-    expect(data?.familyCost).toEqual({ usd: 2.5, estimated: false });
+    expect(data?.familyCost).toEqual({ usd: 2.5 });
     expect(data?.root.cost).toBe(2.5);
   });
 
@@ -460,28 +454,6 @@ describe("changed files", () => {
       }),
     );
     expect(data?.root.changedFiles).toBeUndefined();
-  });
-});
-
-describe("the injected price table", () => {
-  it("prices each member's last step and labels the answer an estimate", () => {
-    const asked: PriceSpec[] = [];
-    const routed = session({ usage: USAGE, usageCreated: T0 });
-    const data = collect.collectFleet(
-      services([routed], routed, {
-        price: (spec) => {
-          asked.push(spec);
-          return 0.42;
-        },
-      }),
-    );
-    expect(asked).toEqual([{ providerID: "anthropic", modelID: "claude", usage: USAGE }]);
-    expect(data?.root.estimate).toEqual({ usd: 0.42, estimated: true });
-  });
-
-  it("invents nothing without a price table", () => {
-    const routed = session({ usage: USAGE });
-    expect(collect.collectFleet(services([routed], routed))?.root.estimate).toBeUndefined();
   });
 });
 

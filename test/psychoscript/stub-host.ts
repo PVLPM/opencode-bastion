@@ -56,7 +56,8 @@ interface ServerService {
 }
 
 interface ConsoleService {
-  readonly Warn: (message: string) => void;
+  /** `Console.Warn` is variadic in the contract: a line, and the cause it was given with. */
+  readonly Warn: (message: string, cause?: unknown) => void;
   /** What a feature threw: the host's `Console.Error` writes one line and raises nothing. */
   readonly Error: (error: Error) => void;
 }
@@ -144,6 +145,8 @@ export interface StubHost {
   readonly reads: () => number;
   /** The warning lines the plugin wrote, in order. */
   readonly logs: () => ReadonlyArray<string>;
+  /** The cause each of those lines was written with, in the same order. */
+  readonly causes: () => ReadonlyArray<unknown>;
   /** The error lines the plugin wrote, in order: a feature's `register` that threw, and so on. */
   readonly errors: () => ReadonlyArray<string>;
   readonly failReads: (on: boolean) => void;
@@ -163,6 +166,7 @@ export function createStubHost(options: StubOptions): StubHost {
   const stored: Settings = options.settings;
   const contributions: RecordedContribution[] = [];
   const logs: string[] = [];
+  const causes: unknown[] = [];
   const errors: string[] = [];
   const held: HeldRead[] = [];
   const connected = stubSignal<boolean>();
@@ -255,8 +259,9 @@ export function createStubHost(options: StubOptions): StubHost {
       if (name === "Server") return server;
       if (name === "Console") {
         return {
-          Warn: (message) => {
+          Warn: (message, cause) => {
             logs.push(message);
+            causes.push(cause);
           },
           Error: (error) => {
             errors.push(String(error));
@@ -277,6 +282,7 @@ export function createStubHost(options: StubOptions): StubHost {
     menuItem: menuItemSpec,
     reads: () => reads,
     logs: () => logs,
+    causes: () => causes,
     errors: () => errors,
     failReads: (on) => {
       failing = on;

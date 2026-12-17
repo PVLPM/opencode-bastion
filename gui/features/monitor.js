@@ -24,7 +24,7 @@ const { createRpc } = require("../lib/rpc");
 
 /**
  * @typedef {import("../lib/settings.js").SettingsView} SettingsView
- * @typedef {Readonly<{ Version: () => number }>} Changed
+ * @typedef {import("../lib/window.js").Changed} Changed
  * @typedef {Readonly<{ ui: UiLibrary, settings: SettingsView, changed: Changed }>} MonitorDeps
  * @typedef {Readonly<{ sessionId?: string, active?: boolean, compact?: boolean }>} HeaderProps
  */
@@ -135,6 +135,7 @@ function register(ctx, deps) {
       : { settings: deps.settings, changed: deps.changed };
   const Console = ctx.GetService("Console");
   const Server = ctx.GetService("Server");
+  const Sessions = ctx.GetService("Sessions");
   const rpc = createRpc(Server);
   // Fired on every sample, lease change and stop: the readout rebuilds and nothing else does.
   const samples = ctx.CreateSignal();
@@ -154,19 +155,35 @@ function register(ctx, deps) {
   /** @type {TaskHandle | null} */
   let wake = null;
   /**
+   * The host has withdrawn this half. The handlers below run outside any frame, so a settings or
+   * route change can arrive after the last render: without this they would arm a wake on a window
+   * that is gone, and starting the client again would subscribe a server nothing will read.
+   */
+  let disposed = false;
+  /**
    * Where the timeline is on screen, per mounted session header. The host draws a header per session
    * it shows, so one snapshot would let the last frame written speak for every pane: an inactive one
    * would stop sampling for an active one. An entry outlives the header that wrote it — the host
    * reports no unmount — and saying "away" again is the next frame's job; the window holds one
    * subscription either way.
    *
+   * Every entry goes when the window routes no session: Home draws no header, so nothing on screen
+   * is measuring and no frame of the shown window will correct them. A header records its own entry
+   * before `sync` can run, so an empty map means no header has spoken — which `activeNow` reads as
+   * away, not as the host having said nothing.
+   *
    * @type {Map<string, boolean>}
    */
   const actives = new Map();
 
-  /** @returns {boolean | undefined} */
+  /**
+   * Whether a header has said its timeline is on screen. No entry at all is away: nothing is drawn
+   * to measure, and `wanted` reads a missing answer as on, so an emptied map would otherwise keep
+   * the lease alive for a window that shows nothing.
+   *
+   * @returns {boolean}
+   */
   function activeNow() {
-    if (actives.size === 0) return undefined;
     for (const active of actives.values()) {
       if (active) return true;
     }
@@ -189,20 +206,44 @@ function register(ctx, deps) {
   }
 
   function sync() {
+    if (disposed) return;
     if (wantedNow() === client.running()) return;
     if (wake !== null) return;
     wake = task.delay(0, apply);
   }
 
+  // A settings change is evaluated without a render. Another client can turn the module off while
+  // this window draws no header at all — Home — and a client that kept its lease would resubscribe
+  // every three seconds for a module that is off. The signal fires once the shared view holds the
+  // new values, so `sync` reads the change and not the frame before it.
+  if (shared !== undefined) {
+    shared.changed.Connect(() => sync());
+  }
+
+  // Home shows no session, so every entry a mounted header left is stale and the readout must stop:
+  // with the module on, the server would keep sampling for a window that draws nothing. A route to
+  // another session keeps them, because several tabs' headers can be mounted at once and the next
+  // frame states its own pane's answer.
+  Sessions.RoutedChanged.Connect(() => {
+    const routed = Sessions.Routed();
+    if (routed !== null && routed !== undefined) return;
+    actives.clear();
+    sync();
+  });
+
   // A new connection is a new server, as the frozen client's re-run of its effect had it: the samples
   // on screen belong to the one that is gone. Starting over here recovers at once instead of after a
   // lease of silence, and leaves no window in which another server's figures are drawn as this one's.
+  // A withdrawn half needs no check of its own: `stop` left the client not running, and `reconnect`
+  // returns early for a client that is not running.
   Server.Connected.Connect((connected) => {
     if (connected) client.reconnect();
   });
 
   // A withdrawn half keeps neither a wake nor a lease: the server stops sampling for this client.
+  // The flag comes first, so a change that lands on the same turn finds the half closed.
   ctx.Disposing.Connect(() => {
+    disposed = true;
     if (wake !== null) task.cancel(wake);
     wake = null;
     client.stop();
@@ -218,13 +259,16 @@ function register(ctx, deps) {
       // still says whether its timeline is on screen.
       actives.set(props.sessionId ?? "", props.active !== false);
       if (ui === undefined || shared === undefined) return null;
+      // Outside the memo on purpose: the host rebuilds one only when its version changes, and the
+      // signal handlers above can change what this frame wants without touching anything the
+      // version carries. Whether a node is rebuilt and what the frame wants are separate questions.
+      sync();
       const version = `${shared.changed.Version()}:${samples.Version()}:${props.compact === true ? "compact" : "wide"}:${props.active === false ? "away" : "on"}`;
       // One key per session: a second mounted header is a second subtree, and the contract asks for
       // a key unique within the render it belongs to.
-      return view.Memo(`${MEMO_KEY}:${props.sessionId ?? ""}`, version, () => {
-        sync();
-        return header(ui, client, props);
-      });
+      return view.Memo(`${MEMO_KEY}:${props.sessionId ?? ""}`, version, () =>
+        header(ui, client, props),
+      );
     },
   });
 }

@@ -10,14 +10,9 @@ import { format as hand } from "./fixtures";
 
 const durations = [0, 1, 999, 1_000, 59_999, 60_000, 61_500, 3_599_999, 3_600_000, 86_400_000];
 const tokens = [0, 1, 42, 999, 1_000, 1_500, 999_949, 999_950, 1_000_000, 1_234_567];
-const monies = [
-  { usd: 0, estimated: false },
-  { usd: 0.004, estimated: false },
-  { usd: 0.004, estimated: true },
-  { usd: 0.01, estimated: false },
-  { usd: 1.234, estimated: false },
-  { usd: 12, estimated: true },
-];
+// Reported money only: the frozen original can also prefix a figure it estimated, and this half has
+// no price source, so an estimate is not a state it can be given.
+const monies = [0, 0.004, 0.01, 1.234, 12];
 
 describe("formatDuration", () => {
   it.each(durations)("matches the frozen form for %d ms", (milliseconds) => {
@@ -55,8 +50,8 @@ describe("formatElapsed", () => {
 });
 
 describe("formatMoney", () => {
-  it.each(monies)("matches the frozen form for %j", (money) => {
-    expect(hand.formatMoney(money)).toBe(frozen.formatMoney(money));
+  it.each(monies)("matches the frozen form for %d USD reported", (usd) => {
+    expect(hand.formatMoney({ usd })).toBe(frozen.formatMoney({ usd, estimated: false }));
   });
 });
 

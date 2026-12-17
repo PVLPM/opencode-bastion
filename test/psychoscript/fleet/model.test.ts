@@ -133,7 +133,7 @@ describe("usage", () => {
       data({
         root: member({ usage: USAGE }),
         children: [member({ id: "ses_child", usage: USAGE })],
-        descendants: [{ id: "ses_grandchild", cost: 0, usage: USAGE, estimate: undefined }],
+        descendants: [{ id: "ses_grandchild", cost: 0, usage: USAGE }],
         hasSubagents: true,
       }),
     );
@@ -145,7 +145,7 @@ describe("usage", () => {
       data({ root: member({ usage: USAGE }), children: [member({ id: "ses_child" })] }),
       data({
         root: member({ usage: USAGE }),
-        descendants: [{ id: "ses_grandchild", cost: 0, usage: undefined, estimate: undefined }],
+        descendants: [{ id: "ses_grandchild", cost: 0, usage: undefined }],
       }),
     ]) {
       expect(model.buildFleet(missing).latestStepTokens).toBeUndefined();
@@ -155,12 +155,7 @@ describe("usage", () => {
 
 describe("cost", () => {
   it("shows the root's reported cost when the host reports it for the root alone", () => {
-    expect(rootOf({ cost: 1.5 }).cost).toEqual({ usd: 1.5, estimated: false });
-  });
-
-  it("never lets an injected estimate outrank the member's own reported cost", () => {
-    const root = rootOf({ cost: 1.5, estimate: { usd: 0.25, estimated: true } });
-    expect(root.cost).toEqual({ usd: 1.5, estimated: false });
+    expect(rootOf({ cost: 1.5 }).cost).toEqual({ usd: 1.5 });
   });
 
   it("leaves the root's cost absent once subagents are inside that number", () => {
@@ -175,105 +170,25 @@ describe("cost", () => {
     expect(fleet.inactive[0]?.cost).toBeUndefined();
   });
 
-  it("shows an injected price table's answer as the estimate it is, on any member", () => {
-    const fleet = model.buildFleet(
-      data({
-        root: member({ cost: 1.5 }),
-        children: [member({ id: "ses_child", estimate: { usd: 0.25, estimated: true } })],
-        hasSubagents: true,
-      }),
-    );
-    expect(fleet.inactive[0]?.cost).toEqual({ usd: 0.25, estimated: true });
-  });
-
-  it("shows no estimate where a reported family total stands beside it", () => {
-    const fleet = model.buildFleet(
-      data({
-        root: member({ cost: 1.5, estimate: { usd: 0.25, estimated: true } }),
-        children: [member({ id: "ses_child" })],
-        hasSubagents: true,
-        familyCost: { usd: 1.5, estimated: false },
-      }),
-    );
-    expect(fleet.root.cost).toBeUndefined();
-    expect(fleet.totalCost).toEqual({ usd: 1.5, estimated: false });
-  });
-
-  it("shows the root's own estimate where no reported total stands beside it", () => {
-    const fleet = model.buildFleet(
-      data({
-        root: member({ estimate: { usd: 0.25, estimated: true } }),
-        children: [member({ id: "ses_child" })],
-        hasSubagents: true,
-      }),
-    );
-    expect(fleet.root.cost).toEqual({ usd: 0.25, estimated: true });
-  });
-
   it("takes the family total from the root's reported cost, subagents included", () => {
     const fleet = model.buildFleet(
       data({
         root: member({ cost: 2.5 }),
         children: [member({ id: "ses_child", cost: 1 })],
         hasSubagents: true,
-        familyCost: { usd: 2.5, estimated: false },
+        familyCost: { usd: 2.5 },
       }),
     );
-    expect(fleet.totalCost).toEqual({ usd: 2.5, estimated: false });
+    expect(fleet.totalCost).toEqual({ usd: 2.5 });
   });
 
-  it("sums the members' estimates only when no reported total exists", () => {
-    const fleet = model.buildFleet(
-      data({
-        root: member({ estimate: { usd: 0.25, estimated: true } }),
-        children: [
-          member({ id: "ses_a", estimate: { usd: 0.25, estimated: true } }),
-          member({ id: "ses_b", estimate: { usd: 0.5, estimated: true } }),
-        ],
-        hasSubagents: true,
-      }),
-    );
-    expect(fleet.totalCost).toEqual({ usd: 1, estimated: true });
-  });
+  // Nothing stands in for a total the host did not report: no member's number is added up, because a
+  // member's share of the family is not something the host tells this half.
+  it("leaves the family total absent when the host reports none", () => {
+    const fleet = model.buildFleet(data({ root: member({ cost: 2.5 }) }));
 
-  it("counts every nested descendant in the estimate total", () => {
-    const fleet = model.buildFleet(
-      data({
-        root: member({ estimate: { usd: 0.25, estimated: true } }),
-        children: [member({ id: "ses_child", estimate: { usd: 0.5, estimated: true } })],
-        descendants: [
-          {
-            id: "ses_grandchild",
-            cost: 0,
-            usage: undefined,
-            estimate: { usd: 0.25, estimated: true },
-          },
-        ],
-        hasSubagents: true,
-      }),
-    );
-    expect(fleet.totalCost).toEqual({ usd: 1, estimated: true });
-  });
-
-  it("leaves the family total absent when a nested descendant cannot be priced", () => {
-    const fleet = model.buildFleet(
-      data({
-        root: member({ estimate: { usd: 0.25, estimated: true } }),
-        descendants: [{ id: "ses_grandchild", cost: 0, usage: undefined, estimate: undefined }],
-        hasSubagents: true,
-      }),
-    );
     expect(fleet.totalCost).toBeUndefined();
-  });
-
-  it("leaves the family total absent when one member cannot be priced", () => {
-    const fleet = model.buildFleet(
-      data({
-        children: [member({ id: "ses_a", estimate: { usd: 0.25, estimated: true } })],
-        hasSubagents: true,
-      }),
-    );
-    expect(fleet.totalCost).toBeUndefined();
+    expect(fleet.root.cost).toEqual({ usd: 2.5 });
   });
 });
 
@@ -579,25 +494,10 @@ describe("a dropped host", () => {
   });
 
   it("keeps the recorded numbers, the task and the timeline", () => {
-    const root = down(
-      member({
-        state: "busy",
-        usage: USAGE,
-        cost: 2,
-        estimate: { usd: 0.1, estimated: true },
-        turns: runningTurns,
-      }),
-    ).root;
+    const root = down(member({ state: "busy", usage: USAGE, cost: 2, turns: runningTurns })).root;
     expect(root.usage?.total).toBe(1_175);
-    expect(root.cost).toEqual({ usd: 2, estimated: false });
+    expect(root.cost).toEqual({ usd: 2 });
     expect(root.lastPrompt).toEqual({ text: "Do the thing", line: "Do the thing", at: T0 });
-  });
-
-  it("keeps an estimate only where the host reported no cost", () => {
-    const root = down(
-      member({ state: "busy", estimate: { usd: 0.1, estimated: true }, turns: runningTurns }),
-    ).root;
-    expect(root.cost).toEqual({ usd: 0.1, estimated: true });
   });
 
   it("turns a wait into Unknown too", () => {

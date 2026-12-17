@@ -88,6 +88,10 @@ interface FakeTransport {
   readonly attached: () => boolean;
   readonly deliver: (sample: BastionJson | undefined) => void;
   readonly answer: (value: BastionJson | undefined) => void;
+  /** Holds every subscribe until `resolveSubscribe` names its index, oldest first. */
+  readonly holdSubscribes: () => void;
+  /** Answers the held subscribe at `index`, oldest first, with what that attempt's server sent. */
+  readonly resolveSubscribe: (index: number, value: BastionJson | undefined) => void;
   readonly failSubscribe: () => void;
   readonly failAck: () => void;
 }
@@ -96,15 +100,20 @@ function fakeTransport(reply: BastionJson = { history: [] }): FakeTransport {
   const subscribes: SubscribeCall[] = [];
   const acks: string[] = [];
   const unsubscribes: string[] = [];
+  const held: Array<(value: BastionJson | undefined) => void> = [];
   let handler: ((sample: BastionJson | undefined) => void) | undefined;
   let answer: BastionJson | undefined = reply;
+  let holding = false;
   let subscribeFailure: Error | undefined;
   let ackFailure: Error | undefined;
   const transport: MonitorTransport = {
     subscribe: async (client, config) => {
       subscribes.push({ client, config });
       if (subscribeFailure !== undefined) throw subscribeFailure;
-      return answer;
+      if (!holding) return answer;
+      return new Promise<BastionJson | undefined>((resolve) => {
+        held.push(resolve);
+      });
     },
     ack: async (client) => {
       acks.push(client);
@@ -135,6 +144,15 @@ function fakeTransport(reply: BastionJson = { history: [] }): FakeTransport {
     },
     answer: (value) => {
       answer = value;
+    },
+    holdSubscribes: () => {
+      holding = true;
+    },
+    resolveSubscribe: (index, value) => {
+      const settle = held[index];
+      if (settle === undefined) throw new Error(`no subscribe is held at index ${index}`);
+      held.splice(index, 1);
+      settle(value);
     },
     failSubscribe: () => {
       subscribeFailure = new Error("the server did not answer");
@@ -325,6 +343,39 @@ describe("createMonitorClient", () => {
     await settle();
     expect(mounted.client.sample()?.time).toBe(5);
     expect(mounted.transport.acks).toEqual(["gui-1"]);
+  });
+
+  // A reconnect and a lapsed lease both start a subscribe while an older one is still in flight. The
+  // older answer describes the server this client has already left, so it may not be drawn as this
+  // one's.
+  it("drops a subscribe answer that a newer attempt has replaced", async () => {
+    const mounted = mount();
+    mounted.transport.holdSubscribes();
+    mounted.client.start();
+    mounted.client.reconnect();
+    expect(mounted.transport.subscribes).toHaveLength(2);
+
+    // The replaced attempt answers last, with the figures of the server that is gone.
+    mounted.transport.resolveSubscribe(0, {
+      history: [wireSample(1, 6)],
+      sample: wireSample(2, 8),
+    });
+    await settle();
+
+    expect(mounted.client.sample()).toBeUndefined();
+    expect(mounted.client.history()).toEqual([]);
+    expect(mounted.client.connected()).toBe(false);
+
+    // The attempt the client is waiting on now is the one whose answer it adopts.
+    mounted.transport.resolveSubscribe(0, {
+      history: [wireSample(3, 6)],
+      sample: wireSample(4, 8),
+    });
+    await settle();
+
+    expect(mounted.client.history().map((sample) => sample.time)).toEqual([3]);
+    expect(mounted.client.sample()?.time).toBe(4);
+    expect(mounted.client.connected()).toBe(true);
   });
 
   it("calls the stream stale the moment it reconnects, before the new answer lands", async () => {

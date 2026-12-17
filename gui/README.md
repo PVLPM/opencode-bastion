@@ -52,7 +52,9 @@ The package is not published yet. Today it runs from a folder, for one launch:
 opencode-desktop --plugin-dir /absolute/path/to/gui
 ```
 
-or from a local path in the plugins config.
+That flag is the route for this half, because the GUI host loads plugin folders and this package is
+one. The `plugins` list in the OpenCode config is read by the server and core loader instead: keep
+`opencode-bastion` there for the server part, since that list does not load this package's GUI half.
 
 Installing it by name is the intended route once it is published. The host resolves
 `opencode-bastion-gui/gui-experimental` through the package's `exports` field to `plugin.toml`.
@@ -96,8 +98,10 @@ tsconfig.json      the JS type check: allowJs, checkJs, strict, no emit
 - **Tokens.** The per-agent figure is that agent's last step, labelled `last step`, and the family
   figure is the sum of those steps. OpenCode keeps no cumulative count, so no session total is
   shown.
-- **Cost.** A member shows a cost only when the host reports that number as its own, or when a price
-  source is injected. A figure built from a price table is marked as an estimate.
+- **Cost.** A member shows a cost only when the host reports that number as its own. A session's
+  `cost` covers the session and its subagents, so a child's share stays absent rather than being
+  derived from it, and no figure is estimated: pricing a step would need a price source, which means
+  a network request this half does not make.
 - **Agent names.** The display name is the agent id with its first letter capitalized, because 2.6
   exposes no agent catalogue. No name is invented when the id is missing.
 - **One set of contributions.** With both packages installed on 2.6, only this GUI registers

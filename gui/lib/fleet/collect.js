@@ -26,10 +26,10 @@
 //   session total, and paging every message of every agent on every refresh is not something a
 //   read-only panel should do. The numbers therefore say what they are (`scope: "last-step"`) and
 //   the collector calls no bridge path.
-// - Cost: `Session.cost` is USD for a session *and its subagents*, with no per-agent split. The one
-//   outside source is a price table, which is an injected fetcher (`services.price`) and not wired
-//   here: enabling it means an `Http.FetchAsync` capability and the maintainer's decision to add a
-//   network request, so this module takes the answer if it is given one and invents nothing if not.
+// - Cost: `Session.cost` is USD for a session *and its subagents*, with no per-agent split. This
+//   module reads that number and nothing else. Turning it into a per-agent estimate would need a
+//   price table, which means a network request (`Http.FetchAsync`) and the maintainer's decision to
+//   make one, so no estimate is produced here and nothing invents a share the host did not report.
 
 /** @type {ReadonlyArray<SessionState>} */
 const STATES = Object.freeze(["idle", "busy", "waiting-permission", "waiting-question", "error"]);
@@ -44,9 +44,6 @@ const STATES = Object.freeze(["idle", "busy", "waiting-permission", "waiting-que
  * @typedef {import("./model.js").SessionState} SessionState
  * @typedef {import("./model.js").TokenCounts} TokenCounts
  * @typedef {import("./model.js").Turn} Turn
- * @typedef {Readonly<{ providerID: string | undefined, modelID: string | undefined,
- *   usage: TokenCounts | undefined }>} PriceSpec
- * @typedef {(spec: PriceSpec) => number | undefined} PriceLookup
  * @typedef {Readonly<{
  *   Routed: () => unknown,
  *   List: () => unknown,
@@ -65,7 +62,6 @@ const STATES = Object.freeze(["idle", "busy", "waiting-permission", "waiting-que
  *   Timeline?: TimelineService,
  *   Diff?: DiffService,
  *   settings?: Readonly<{ agentFleet?: boolean }>,
- *   price?: PriceLookup,
  *   connected?: boolean,
  * }>} FleetServices
  */
@@ -276,19 +272,6 @@ function changedFilesOf(Diff, sessionID) {
 }
 
 /**
- * The injected price table's answer for one member's last step, labelled as the estimate it is.
- *
- * @param {PriceLookup | undefined} price
- * @param {PriceSpec} spec
- * @returns {Money | undefined}
- */
-function estimateOf(price, spec) {
-  if (price === undefined || spec.usage === undefined) return undefined;
-  const usd = asCount(price(spec));
-  return usd === undefined ? undefined : { usd, estimated: true };
-}
-
-/**
  * @param {FleetServices} services
  * @param {{ [key: string]: unknown }} record
  * @param {string} id
@@ -321,7 +304,6 @@ function memberData(services, record, id) {
     model: modelInfo(services.Models, providerID, modelID),
     turns: turnsOf(services.Timeline, id),
     changedFiles: changedFilesOf(services.Diff, id),
-    estimate: estimateOf(services.price, { providerID, modelID, usage }),
   };
 }
 
@@ -329,20 +311,15 @@ function memberData(services, record, id) {
  * One nested session's share of the family totals. It is not a card: no transcript, model or diff is
  * read for it, so a deep family costs the same host reads as a flat one.
  *
- * @param {FleetServices} services
  * @param {{ [key: string]: unknown }} record
  * @param {string} id
  * @returns {DescendantData}
  */
-function descendantData(services, record, id) {
-  const providerID = asText(record.usageProviderId) ?? asText(record.providerId);
-  const modelID = asText(record.usageModelId) ?? asText(record.modelId);
-  const usage = tokenCounts(record.usage);
+function descendantData(record, id) {
   return {
     id,
     cost: asCount(record.cost),
-    usage,
-    estimate: estimateOf(services.price, { providerID, modelID, usage }),
+    usage: tokenCounts(record.usage),
   };
 }
 
@@ -401,7 +378,7 @@ function familyOf(listed, root, rootID) {
  */
 function familyCostOf(root) {
   if (root.cost === undefined) return undefined;
-  return { usd: root.cost, estimated: false };
+  return { usd: root.cost };
 }
 
 /**
@@ -432,7 +409,6 @@ function emptyFleet(connected) {
     model: undefined,
     turns: [],
     changedFiles: undefined,
-    estimate: undefined,
   };
   return {
     root,
@@ -480,7 +456,7 @@ function collectFleet(services) {
     memberData(services, record, asText(record.id) ?? rootID),
   );
   const descendants = family.descendants.map((record) =>
-    descendantData(services, record, asText(record.id) ?? rootID),
+    descendantData(record, asText(record.id) ?? rootID),
   );
   return {
     root: rootData,

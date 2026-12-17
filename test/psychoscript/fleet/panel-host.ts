@@ -265,6 +265,8 @@ interface PanelSpec {
   readonly id: string;
   readonly title: string;
   readonly description: string;
+  /** Offered in the + menu and the New tab view; the contract defaults it to true. */
+  readonly launcher?: boolean;
   readonly enabled: () => boolean;
   /** A narrow window's view; this panel registers none, which is what the pill's tests read. */
   readonly mobile?: unknown;

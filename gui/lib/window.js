@@ -23,9 +23,10 @@ const { createSettingsView } = require("./settings");
  * @typedef {import("./settings.js").SettingsView} SettingsView
  *
  * The redraw signal: fires after every change this half shows, and its version is what a page
- * keys its memo on.
+ * keys its memo on. `Connect` is for a feature that must act on a change no frame of its own
+ * follows, such as a module another client turns off while this window draws nothing of it.
  *
- * @typedef {Readonly<{ Version: () => number }>} Changed
+ * @typedef {Pick<ScriptSignal, "Version" | "Connect">} Changed
  *
  * What every feature is handed. One shape for all of them, so the wiring has one call to make and
  * no feature falls back to a host module of its own. `ui` is the host's `@opencode/ui` module,

@@ -9,9 +9,8 @@
 //   (`usage.scope`, and the family's `usageScope`). 1.21 keeps no cumulative count anywhere, so the
 //   family field is `latestStepTokens`: the sum of those steps, named for what it is.
 // - No per-agent cost exists: `Session.cost` is USD for the session *and its subagents*. A member
-//   shows its cost only when that number is its own (the root of a family without subagents) or an
-//   injected price table priced it, and a reported number always outranks an estimate; an estimate
-//   never stands beside a reported family total, where it would read as that member's share.
+//   shows its cost only when that number is its own (the root of a family without subagents), so a
+//   child's share stays absent rather than being derived from a total that covers more than it.
 // - `SessionStatus.idle` means no active run and no pending prompt or failure, not success. The
 //   newest reply having finished is the only outcome evidence 1.21 keeps, so an idle session
 //   without it is Unknown (DESIGN.md:207).
@@ -26,7 +25,7 @@
  * @typedef {"running" | "waiting" | "done" | "failed" | "unknown"} AgentStatus
  * @typedef {"aborted" | "authentication" | "context limit" | "output limit" | "rate limit"
  *   | "provider error" | "error"} ErrorKind
- * @typedef {Readonly<{ usd: number, estimated: boolean }>} Money
+ * @typedef {Readonly<{ usd: number }>} Money
  * @typedef {Readonly<{ input: number, output: number, reasoning: number, cacheRead: number,
  *   cacheWrite: number }>} TokenCounts
  * @typedef {Readonly<{ input: number, output: number, reasoning: number, cacheRead: number,
@@ -44,10 +43,9 @@
  *   created: number | undefined, updated: number | undefined, version: number | undefined,
  *   messagesVersion: number | undefined, providerID: string | undefined,
  *   modelID: string | undefined, variant: string | undefined, model: ModelInfo | undefined,
- *   turns: readonly Turn[], changedFiles: ChangedFiles | undefined,
- *   estimate: Money | undefined }>} MemberData
- * @typedef {Readonly<{ id: string, cost: number | undefined, usage: TokenCounts | undefined,
- *   estimate: Money | undefined }>} DescendantData
+ *   turns: readonly Turn[], changedFiles: ChangedFiles | undefined }>} MemberData
+ * @typedef {Readonly<{ id: string, cost: number | undefined,
+ *   usage: TokenCounts | undefined }>} DescendantData
  * @typedef {Readonly<{ root: MemberData, children: readonly MemberData[],
  *   descendants: readonly DescendantData[], currentID: string, hasSubagents: boolean,
  *   familyCost: Money | undefined, connected: boolean }>} FleetData
@@ -268,10 +266,8 @@ function agentName(agentID) {
 
 /**
  * A member's cost is its own only when the reported number covers nothing else. The root of a
- * family with subagents reports their cost too, and no service splits it, so the split stays
- * absent; an injected price table's estimate is this member's alone and says it is an estimate.
- * A reported number always outranks an estimate for the member it reports on, and an estimate never
- * stands beside a reported family total, where it would read as that member's share of the sum.
+ * family with subagents reports their cost too, and no service splits it, so the split stays absent:
+ * no cost is drawn for a member the host did not report one for.
  *
  * @param {FleetData} data
  * @param {MemberData} member
@@ -282,10 +278,9 @@ function memberCost(data, member, root) {
   const reported = member.cost;
   const own = root && !data.hasSubagents;
   if (own && reported !== undefined && Number.isFinite(reported) && reported >= 0) {
-    return { usd: reported, estimated: false };
+    return { usd: reported };
   }
-  if (root && data.familyCost !== undefined) return undefined;
-  return member.estimate;
+  return undefined;
 }
 
 /**
@@ -509,25 +504,6 @@ function familyMembers(data) {
 }
 
 /**
- * The family total is the reported cost of the root, which the host already sums over subagents at
- * every depth. Only when that number does not exist does the sum of every member's estimate stand
- * in, and then it is labelled an estimate.
- *
- * @param {FleetData} data
- * @returns {Money | undefined}
- */
-function familyTotalCost(data) {
-  const reported = data.familyCost;
-  if (reported !== undefined) return reported;
-  let usd = 0;
-  for (const member of familyMembers(data)) {
-    if (member.estimate === undefined) return undefined;
-    usd += member.estimate.usd;
-  }
-  return { usd, estimated: true };
-}
-
-/**
  * The sum of every member's latest step, over the same members. It is not a session total and is
  * named for what it is: 1.21 keeps no cumulative token count, so adding last steps is all that is
  * available. Absent if any member's usage is invalid.
@@ -564,7 +540,9 @@ function buildFleet(data) {
     root,
     active,
     inactive,
-    totalCost: familyTotalCost(data),
+    // The family total is the reported cost of the root, which the host already sums over subagents
+    // at every depth; nothing here adds members up, because a member's share is not reported.
+    totalCost: data.familyCost,
     latestStepTokens: latestStepTokens(data),
     usageScope: "last-step",
     lanes: buildLanes(data, root.status, childStatuses),

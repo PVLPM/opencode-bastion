@@ -103,10 +103,21 @@ function stubSignal<Arg>(): StubSignal<Arg> {
 }
 
 interface ConsoleService {
-  readonly Warn: (message: string) => void;
+  readonly Warn: (message: string, cause?: unknown) => void;
 }
 
-type Service = ServerService | ConsoleService;
+/** A routed session, as far as the slot's stop decision reads one: whether any is shown. */
+interface HostSession {
+  readonly id: string;
+}
+
+/** The two members of the host's `Sessions` service the slot reads. */
+interface SessionsService {
+  readonly Routed: () => HostSession | null;
+  readonly RoutedChanged: StubSignal<HostSession | undefined>;
+}
+
+type Service = ServerService | ConsoleService | SessionsService;
 
 interface StubContext {
   readonly CreateSignal: () => ScriptSignal;
@@ -118,7 +129,11 @@ interface StubContext {
 interface SlotDeps {
   readonly ui?: RecordedUi;
   readonly settings?: SettingsView;
-  readonly changed?: { readonly Version: () => number };
+  /** The window's redraw signal: a version to key a memo on, and a fire to answer without one. */
+  readonly changed?: Readonly<{
+    Version: () => number;
+    Connect: (callback: () => void) => Connection;
+  }>;
 }
 
 interface SlotModule {
@@ -267,6 +282,8 @@ interface Harness {
   readonly emit: (sample: BastionJson) => void;
   /** The host's connection signal, as a server switch or a restart would fire it. */
   readonly connected: (on: boolean) => void;
+  /** Routes another session, or none, as the window does: `RoutedChanged` fires with the same. */
+  readonly routeTo: (session: HostSession | null) => void;
   readonly render: (props: SlotProps) => Node | null;
   readonly failSubscribe: () => void;
   readonly dispose: () => void;
@@ -294,6 +311,8 @@ function harness(options: HarnessOptions = {}): Harness {
   let subscribes = 0;
   let unsubscribes = 0;
   const connection = stubSignal<boolean>();
+  const routedChanged = stubSignal<HostSession | undefined>();
+  let routed: HostSession | null = { id: "ses_root" };
 
   const server = {
     Connected: connection,
@@ -319,6 +338,10 @@ function harness(options: HarnessOptions = {}): Harness {
       },
     }),
   };
+  const sessions: SessionsService = {
+    Routed: () => routed,
+    RoutedChanged: routedChanged,
+  };
   const ctx: StubContext & { AddSlot: (spec: SlotSpec) => { Withdraw: () => void } } = {
     CreateSignal: () => {
       let version = 0;
@@ -329,14 +352,17 @@ function harness(options: HarnessOptions = {}): Harness {
         Version: () => version,
       };
     },
-    GetService: (name: string) =>
-      name === "Console"
-        ? {
-            Warn: (message: string) => {
-              logs.push(message);
-            },
-          }
-        : server,
+    GetService: (name: string) => {
+      if (name === "Console") {
+        return {
+          Warn: (message: string) => {
+            logs.push(message);
+          },
+        };
+      }
+      if (name === "Sessions") return sessions;
+      return server;
+    },
     Disposing: {
       Connect: (callback: () => void) => {
         disposers.push(callback);
@@ -350,23 +376,29 @@ function harness(options: HarnessOptions = {}): Harness {
   };
 
   let changedVersion = 0;
+  /** What `shared.changed` fires: the wiring's own signal is a script signal the page can connect. */
+  const changedCallbacks: Array<() => void> = [];
+  const changed: SlotDeps["changed"] = {
+    Version: () => changedVersion,
+    Connect: (callback) => {
+      changedCallbacks.push(callback);
+      return { Connected: true, Disconnect: () => undefined };
+    },
+  };
   const stored = options.settings ?? BOTH_ON;
   // The real settings model, committed by an answer as the window wiring commits it after a read.
   const settings = settingsModule.createSettingsView(
     { get: async () => stored, set: async () => stored },
     () => {
       changedVersion += 1;
+      for (const callback of changedCallbacks) callback();
     },
   );
   // A read that has not answered yet is the state every frame before it sees, and one the harness
   // has to be able to model: the wiring applies the answer, a test that skips it never does.
   if (options.settingsAnswered !== false) settings.apply(stored);
 
-  monitor.register(ctx, {
-    ui: recordingUi(),
-    settings,
-    changed: { Version: () => changedVersion },
-  } as SlotDeps);
+  monitor.register(ctx, { ui: recordingUi(), settings, changed } as SlotDeps);
   const spec = slots[0];
   if (spec === undefined) throw new Error("the slot was not registered");
   // The stub always builds: these tests read what a draw produces, not when the host skips one.
@@ -382,6 +414,10 @@ function harness(options: HarnessOptions = {}): Harness {
     },
     connected: (on) => {
       connection.fire(on);
+    },
+    routeTo: (session) => {
+      routed = session;
+      routedChanged.fire(session ?? undefined);
     },
     render: (props) => spec.render(view, props),
     failSubscribe: () => {
@@ -527,6 +563,27 @@ describe("the session header slot", () => {
     expect(page.tasks.pending()).toBe(0);
   });
 
+  // The settings and route handlers run outside any frame, so a withdrawn half must close itself to
+  // them as it does to a late frame: starting again would subscribe a server nothing reads.
+  it("keeps a withdrawn half closed when the settings change afterwards", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+    expect(page.subscribes()).toBe(1);
+
+    page.dispose();
+    expect(page.unsubscribes()).toBe(1);
+
+    page.settings.apply(BOTH_ON);
+    page.tasks.run(0);
+    await flush();
+
+    expect(page.subscribes()).toBe(1);
+    expect(page.tasks.pending()).toBe(0);
+  });
+
   it("keeps sampling while any mounted header's timeline is on screen", async () => {
     const page = harness({ history: [wireSample(1, 8)] });
     mounted = page.tasks;
@@ -551,6 +608,68 @@ describe("the session header slot", () => {
     page.render({ sessionId: "ses_b", active: false });
     page.tasks.run(0);
     expect(page.unsubscribes()).toBe(1);
+  });
+
+  // The module can be turned off from the TUI while this window draws no header at all, so no frame
+  // follows the change. Without an answer for that, the lease would resubscribe forever for a module
+  // that is off: the server answers `{history: []}` and sends no sample to renew it.
+  it("stops its lease for a settings change that no frame follows", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+    expect(page.subscribes()).toBe(1);
+
+    // Nothing renders after this: the window shows no header to render.
+    page.settings.apply(ONLY_FLEET);
+    page.tasks.run(0);
+    await flush();
+
+    expect(page.unsubscribes()).toBe(1);
+    expect(page.tasks.pending()).toBe(0);
+    expect(page.subscribes()).toBe(1);
+  });
+
+  // Home draws no header, so the entry the mounted one wrote is stale and no frame will say so.
+  it("stops sampling when the window routes no session", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ sessionId: "ses_a", active: true });
+    page.tasks.run(0);
+    await flush();
+    expect(page.subscribes()).toBe(1);
+
+    // Another session's route keeps every entry: several tabs' headers can be mounted at once, and
+    // one of them is still on screen.
+    page.routeTo({ id: "ses_b" });
+    page.tasks.run(0);
+    expect(page.unsubscribes()).toBe(0);
+
+    page.routeTo(null);
+    page.tasks.run(0);
+    await flush();
+
+    expect(page.unsubscribes()).toBe(1);
+    expect(page.tasks.pending()).toBe(0);
+  });
+
+  // The control for both: an answer with nothing to change leaves the subscription and its lease.
+  it("keeps sampling for a settings answer while the module is on and a session is shown", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+    expect(page.subscribes()).toBe(1);
+
+    page.settings.apply(BOTH_ON);
+    page.tasks.run(0);
+    await flush();
+
+    expect(page.subscribes()).toBe(1);
+    expect(page.unsubscribes()).toBe(0);
+    expect(page.tasks.pending()).toBe(1);
   });
 
   it("starts over at once when the host reports a new connection", async () => {
@@ -605,18 +724,21 @@ describe("the session header slot", () => {
     const specs: SlotSpec[] = [];
     const ctx: StubContext = {
       CreateSignal: () => ({ Fire: () => undefined, Version: () => 0 }),
-      GetService: (name: string) =>
-        name === "Console"
-          ? { Warn: () => undefined }
-          : {
-              Connected: stubSignal<boolean>(),
-              RpcAsync: async () => {
-                throw new Error("an inert slot must not call the server");
-              },
-              OnEvent: () => ({
-                Connect: () => ({ Connected: true, Disconnect: () => undefined }),
-              }),
-            },
+      GetService: (name: string) => {
+        if (name === "Console") return { Warn: () => undefined };
+        if (name === "Sessions") {
+          return { Routed: () => null, RoutedChanged: stubSignal<HostSession | undefined>() };
+        }
+        return {
+          Connected: stubSignal<boolean>(),
+          RpcAsync: async () => {
+            throw new Error("an inert slot must not call the server");
+          },
+          OnEvent: () => ({
+            Connect: () => ({ Connected: true, Disconnect: () => undefined }),
+          }),
+        };
+      },
       Disposing: { Connect: () => ({ Connected: true }) },
       AddSlot: (spec) => {
         specs.push(spec);
@@ -634,7 +756,13 @@ describe("the session header slot", () => {
     // require a host module, call the server, or read a version off a view it was not handed.
     const partials: ReadonlyArray<SlotDeps> = [
       { ui: recordingUi() },
-      { settings: shared, changed: { Version: () => 0 } },
+      {
+        settings: shared,
+        changed: {
+          Version: () => 0,
+          Connect: () => ({ Connected: true, Disconnect: () => undefined }),
+        },
+      },
     ];
 
     for (const deps of partials) {

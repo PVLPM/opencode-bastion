@@ -163,8 +163,9 @@ function createSettingsView(transport, notify, log) {
   let readFailed = false;
   let saveFailed = false;
   /**
-   * One line per run of failures: a read or a change that answers clears it, so a later outage is
-   * news again.
+   * One line per run of failures: a read that answers and an announcement that answers clear it, so
+   * a later outage is news again. A write that lands does not, because its answer reports the patch
+   * and not the settings read the failure came from.
    */
   let reported = false;
   /** How many answers have landed: a change during a read is newer than that read's answer. */

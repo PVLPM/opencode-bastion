@@ -725,6 +725,10 @@ function register(ctx, deps) {
     id: PANEL_ID,
     title: "Agent Fleet",
     description: "The routed session's agents, their usage and their lanes",
+    // The `session.panel` row is this port's placement, and it carries the command's keybind. A
+    // launcher defaults to true, so leaving it set would list the same panel a second time in the +
+    // menu and the New tab view.
+    launcher: false,
     // The panel is a side pane, and this repository's command and menu row already treat a narrow
     // window as offering no side pane (features/command.js, features/menu-item.js): a `mobile` view
     // here would put a panel where those two deliberately show nothing.

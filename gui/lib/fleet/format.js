@@ -9,7 +9,7 @@
 // form, which the parity test pins against a fixed-locale reference.
 
 /**
- * @typedef {Readonly<{ usd: number, estimated: boolean }>} Money
+ * @typedef {Readonly<{ usd: number }>} Money
  */
 
 /**
@@ -55,15 +55,14 @@ function formatElapsed(startedAt, endedAt, now, active) {
 }
 
 /**
- * Report money as reported, and an estimate with a leading `~`; under a cent keeps its sign.
+ * Report money as the host reported it; under a cent keeps its sign.
  *
  * @param {Money} money
  * @returns {string}
  */
 function formatMoney(money) {
-  const prefix = money.estimated ? "~" : "";
-  if (money.usd > 0 && money.usd < 0.01) return `${prefix}<$0.01`;
-  return `${prefix}$${money.usd.toFixed(2)}`;
+  if (money.usd > 0 && money.usd < 0.01) return "<$0.01";
+  return `$${money.usd.toFixed(2)}`;
 }
 
 /**
