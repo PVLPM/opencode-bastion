@@ -3,7 +3,13 @@
 // `Server.Connected` and `Disposing` are signals read through `Connect` (api.md:375, 328, 184, 92).
 // gui/ is plain CommonJS, so a test drives it with these instead of mocking the host modules.
 
-type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+export type Json =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly Json[]
+  | { readonly [key: string]: Json };
 
 export type Settings = Readonly<{ agentFleet: boolean; resourceMonitor: boolean }>;
 
@@ -11,6 +17,7 @@ type Platform = "macos" | "windows" | "linux";
 
 interface Connection {
   readonly Connected: boolean;
+  readonly Disconnect: () => void;
 }
 
 interface StubSignal<Arg> {
@@ -23,7 +30,13 @@ function stubSignal<Arg>(): StubSignal<Arg> {
   return {
     Connect: (callback) => {
       callbacks.push(callback);
-      return { Connected: true };
+      return {
+        Connected: true,
+        Disconnect: () => {
+          const at = callbacks.indexOf(callback);
+          if (at >= 0) callbacks.splice(at, 1);
+        },
+      };
     },
     fire: (arg) => {
       for (const callback of callbacks) callback(arg);
@@ -49,10 +62,77 @@ interface RpcAnswer {
   readonly json?: Json;
 }
 
+/** A read's answer, as `Server.RequestAsync` and `Server.Resource` hand one back. */
+interface StubResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly json: Json | undefined;
+}
+
+/** One `Server.Resource` call and the version it was keyed by. */
+interface RecordedRead {
+  readonly path: string;
+  readonly version: string | number | boolean | null | undefined;
+}
+
+/**
+ * One session as this window's own store holds it (`Sessions.Get`), trimmed to the fields gui/ reads.
+ * The server's list answer is seeded separately, because the two describe the same session from
+ * different sides and a test that mixes them up should say so.
+ */
+export interface StubSession {
+  readonly id: string;
+  readonly parentId: string | undefined;
+  readonly serverId: string;
+  readonly directory: string;
+  readonly busy: boolean;
+  readonly messagesVersion: number;
+}
+
+/** A host value, as `Store.Memory` hands one out. */
+interface StoreValueStub<Value> {
+  readonly Get: () => Value;
+  readonly Set: (value: Value) => void;
+  readonly Version: () => number;
+  readonly Changed: StubSignal<Value>;
+}
+
+interface SessionsService {
+  readonly Get: (sessionId: string) => StubSession | null;
+  readonly List: () => ReadonlyArray<StubSession>;
+  readonly Routed: () => StubSession | null;
+  readonly Changed: StubSignal<StubSession | null>;
+  readonly RoutedChanged: StubSignal<StubSession | null>;
+}
+
+interface ModelsService {
+  readonly Changed: StubSignal<undefined>;
+}
+
+interface StoreService {
+  readonly Memory: <Value>(name: string, initial: Value) => StoreValueStub<Value>;
+}
+
+interface SystemService {
+  readonly RandomId: () => string;
+}
+
 interface ServerService {
   readonly Connected: StubSignal<boolean>;
   readonly OnEvent: (prefix: string) => StubSignal<ServerEvent>;
   readonly RpcAsync: (rpcId: string, method: string, input?: Json) => Promise<RpcAnswer>;
+  readonly RequestAsync: (method: string, path: string) => Promise<StubResponse>;
+  readonly Resource: (
+    path: string,
+    version: string | number | boolean | null | undefined,
+  ) => StubResource;
+  readonly Invalidate: (prefix: string) => void;
+}
+
+/** What one `Server.Resource` call answers: an answer once it is there, a state before it is. */
+interface StubResource {
+  readonly status: "loading" | "ready" | "error";
+  readonly json: Json | undefined;
 }
 
 interface ConsoleService {
@@ -69,9 +149,20 @@ interface LayoutService {
 
 interface AppService {
   readonly Platform: Platform;
+  readonly VisibilityChanged: StubSignal<boolean>;
+  readonly HostWindowClosed: StubSignal<number>;
+  readonly HostWindowCount: () => number;
 }
 
-type Service = ServerService | ConsoleService | LayoutService | AppService;
+type Service =
+  | ServerService
+  | ConsoleService
+  | LayoutService
+  | AppService
+  | SessionsService
+  | ModelsService
+  | StoreService
+  | SystemService;
 
 interface ScriptSignal {
   readonly Fire: () => void;
@@ -124,6 +215,14 @@ export interface StubOptions {
   readonly holdReads?: boolean;
   /** Answers every `settings.get` with a 404, as a server part that is not there does. */
   readonly failReads?: boolean;
+  /** The sessions this window's store holds; `Sessions.List()` answers exactly these. */
+  readonly sessions?: ReadonlyArray<StubSession>;
+  /** The session the window routes, by id. */
+  readonly routed?: string;
+  /** Whether the host window is visible, as `App.VisibilityChanged` last reported it. */
+  readonly visible?: boolean;
+  /** The host's count of open main windows. */
+  readonly hostWindows?: number;
 }
 
 /** A held `settings.get`: it answers when the test says how it ends, and only then. */
@@ -151,6 +250,34 @@ export interface StubHost {
   readonly errors: () => ReadonlyArray<string>;
   readonly failReads: (on: boolean) => void;
   readonly holdReads: (on: boolean) => void;
+  /** Seeds one exact path's answer: a paged route, a transcript page, a model catalog. */
+  readonly answer: (path: string, json: Json) => void;
+  /** Makes one path refuse its read, as a rejected range or an unknown session does. */
+  readonly refuse: (path: string) => void;
+  /** Every `Server.RequestAsync` path, in order. */
+  readonly requests: () => ReadonlyArray<string>;
+  /** Every `Server.Resource` read with the version it was keyed by, in order. */
+  readonly resourceReads: () => ReadonlyArray<RecordedRead>;
+  /** The paths asked for that nothing seeded: a test's own list of things it did not expect. */
+  readonly unanswered: () => ReadonlyArray<string>;
+  /** Every prefix `Server.Invalidate` dropped, in order. */
+  readonly invalidations: () => ReadonlyArray<string>;
+  /** Every `Store.Memory` name this test has touched: one per session, never an aggregate. */
+  readonly values: () => ReadonlyArray<string>;
+  /** Watches each `RequestAsync` path before it answers, so a test can act while one is on the wire. */
+  readonly tap: (hook: (path: string) => void) => void;
+  /** Routes another session, firing `RoutedChanged` as the host does. */
+  readonly routeTo: (sessionId: string | undefined) => void;
+  /** Fires `Sessions.Changed` with a session's current record. */
+  readonly change: (sessionId: string) => void;
+  /** Replaces one session's record, e.g. to move its `messagesVersion` on. */
+  readonly setSession: (session: StubSession) => void;
+  /** One shared store value, so a test can write what another window would. */
+  readonly store: (name: string) => StoreValueStub<Json | undefined>;
+  /** Shows or hides the window, as `App.VisibilityChanged` reports it. */
+  readonly show: (visible: boolean) => void;
+  /** Sets the host's open-window count and fires `HostWindowClosed` with what remains. */
+  readonly closeWindow: (remaining: number) => void;
   /** Answers the held read at `index`, oldest first, with the settings the server stores. */
   readonly answerRead: (index: number) => void;
   /** Rejects the held read at `index`, oldest first: the server stopped before it answered. */
@@ -175,6 +302,75 @@ export function createStubHost(options: StubOptions): StubHost {
   let failing = options.failReads ?? false;
   let holding = options.holdReads ?? false;
   let reads = 0;
+  /** The sessions this window holds, by id, and the one it routes. */
+  const sessions = new Map<string, StubSession>();
+  for (const session of options.sessions ?? []) sessions.set(session.id, session);
+  let routed = options.routed;
+  /** The server's seeded answers and refusals, by exact path. */
+  const answers = new Map<string, Json>();
+  const refusals = new Set<string>();
+  const asked: string[] = [];
+  const missed: string[] = [];
+  const readLog: RecordedRead[] = [];
+  const invalidated: string[] = [];
+  /** One shared value per name, with its version: what every window of the app would see. */
+  const stored2 = new Map<string, { value: Json; version: number; signal: StubSignal<Json> }>();
+  /** The host caches a read until its version moves, so a second identical read costs nothing. */
+  const cached = new Map<string, StubResource>();
+  let shown = options.visible ?? true;
+  let windows = options.hostWindows ?? 1;
+  let serial = 0;
+  /** What a test wants to do while a request is in flight. */
+  let hook: ((path: string) => void) | undefined;
+  const routedChanged = stubSignal<StubSession | null>();
+  const sessionChanged = stubSignal<StubSession | null>();
+  const modelsChanged = stubSignal<undefined>();
+  const visibility = stubSignal<boolean>();
+  const windowClosed = stubSignal<number>();
+
+  function sessionRecord(sessionId: string | undefined): StubSession | null {
+    if (sessionId === undefined) return null;
+    return sessions.get(sessionId) ?? null;
+  }
+
+  /**
+   * One value the way `Store.Memory` hands it out: a `Set` of a value it already holds writes
+   * nothing and moves no version, which is what makes "one write per page" countable here.
+   */
+  function memory<Value>(name: string, initial: Value): StoreValueStub<Value> {
+    const known = stored2.get(name);
+    if (known === undefined) {
+      stored2.set(name, {
+        value: initial as Json,
+        version: 0,
+        signal: stubSignal<Json>(),
+      });
+    }
+    const slot = stored2.get(name);
+    if (slot === undefined) throw new Error(`the stub host lost the value ${name}`);
+    return {
+      Get: () => slot.value as Value,
+      Set: (value) => {
+        const next = value as Json;
+        if (JSON.stringify(next) === JSON.stringify(slot.value)) return;
+        slot.value = next;
+        slot.version += 1;
+        slot.signal.fire(next);
+      },
+      Version: () => slot.version,
+      Changed: {
+        Connect: (callback) => slot.signal.Connect((next) => callback(next as Value)),
+        fire: (value) => {
+          slot.signal.fire(value as Json);
+        },
+      },
+    };
+  }
+
+  /** The value a name holds, for a test standing in for another window. */
+  function store(name: string): StoreValueStub<Json | undefined> {
+    return memory<Json | undefined>(name, undefined);
+  }
 
   function read(): Promise<RpcAnswer> {
     reads += 1;
@@ -224,6 +420,57 @@ export function createStubHost(options: StubOptions): StubHost {
       if (method === "settings.get") return read();
       return { ok: false, status: 404 };
     },
+    RequestAsync: async (_method, path) => {
+      asked.push(path);
+      hook?.(path);
+      if (refusals.has(path)) return { ok: false, status: 400, json: undefined };
+      const seeded = answers.get(path);
+      if (seeded !== undefined) return { ok: true, status: 200, json: seeded };
+      missed.push(path);
+      return { ok: false, status: 404, json: undefined };
+    },
+    Resource: (path, version) => {
+      const key = `${path}|${String(version)}`;
+      const known = cached.get(key);
+      if (known !== undefined) return known;
+      readLog.push({ path, version });
+      const answer: StubResource = refusals.has(path)
+        ? { status: "error", json: undefined }
+        : (() => {
+            const seeded = answers.get(path);
+            if (seeded !== undefined) return { status: "ready", json: seeded };
+            missed.push(path);
+            return { status: "error", json: undefined };
+          })();
+      cached.set(key, answer);
+      return answer;
+    },
+    Invalidate: (prefix) => {
+      invalidated.push(prefix);
+    },
+  };
+
+  const SessionsService: SessionsService = {
+    Get: (sessionId) => sessionRecord(sessionId),
+    List: () => [...sessions.values()],
+    Routed: () => sessionRecord(routed),
+    Changed: sessionChanged,
+    RoutedChanged: routedChanged,
+  };
+
+  const ModelsService: ModelsService = {
+    Changed: modelsChanged,
+  };
+
+  const StoreService: StoreService = {
+    Memory: memory,
+  };
+
+  const SystemService: SystemService = {
+    RandomId: () => {
+      serial += 1;
+      return `token-${serial}`;
+    },
   };
 
   const ctx: StubContext = {
@@ -269,7 +516,18 @@ export function createStubHost(options: StubOptions): StubHost {
         };
       }
       if (name === "Layout") return { Narrow: () => narrow, OpenPanel: () => undefined };
-      if (name === "App") return { Platform: platform };
+      if (name === "App") {
+        return {
+          Platform: platform,
+          VisibilityChanged: visibility,
+          HostWindowClosed: windowClosed,
+          HostWindowCount: () => windows,
+        };
+      }
+      if (name === "Sessions") return SessionsService;
+      if (name === "Models") return ModelsService;
+      if (name === "Store") return StoreService;
+      if (name === "System") return SystemService;
       throw new Error(`the stub host has no ${name} service`);
     },
   };
@@ -305,6 +563,42 @@ export function createStubHost(options: StubOptions): StubHost {
           ? { type: SETTINGS_CHANGED }
           : { type: SETTINGS_CHANGED, data: settings },
       );
+    },
+    answer: (path, json) => {
+      answers.set(path, json);
+    },
+    refuse: (path) => {
+      refusals.add(path);
+    },
+    requests: () => asked,
+    resourceReads: () => readLog,
+    unanswered: () => missed,
+    invalidations: () => invalidated,
+    values: () => [...stored2.keys()],
+    tap: (watched) => {
+      hook = watched;
+    },
+    routeTo: (sessionId) => {
+      routed = sessionId;
+      routedChanged.fire(sessionRecord(sessionId));
+    },
+    change: (sessionId) => {
+      const session = sessionRecord(sessionId);
+      if (session === null) throw new Error(`the stub host has no session ${sessionId}`);
+      sessionChanged.fire(session);
+    },
+    setSession: (session) => {
+      sessions.set(session.id, session);
+    },
+    store,
+    show: (visible) => {
+      if (shown === visible) return;
+      shown = visible;
+      visibility.fire(visible);
+    },
+    closeWindow: (remaining) => {
+      windows = remaining;
+      windowClosed.fire(remaining);
     },
     dispose: () => {
       disposing.fire("disable");

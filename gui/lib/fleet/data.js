@@ -1,0 +1,1052 @@
+// Agent Fleet's data adapter for the window half: the one place this window reads the routed
+// family from the server, and the one copy of what it read. The bundled model derives every value
+// the panel shows from these records (`buildFleetRead`/`buildLanesRead`); nothing here derives a
+// view value, sums a token or words a status.
+//
+// Three rules shape this file (design §3.4.3, U1 and U6):
+//
+// - **The gate.** Only a window whose panel tab is selected and whose window is visible pages a
+//   transcript. A window that is hidden, or has the panel closed, keeps what it already holds and
+//   redraws it from memory.
+// - **One paged walk, no cursor latch.** A session's history is read newest-first, a page at a time;
+//   the walk stops at the first message id it already holds, or at the session's start. `order` is
+//   legal on the first page only and never with a cursor, so nothing can ask for "the page below
+//   message X": what a session holds is described by `oldest`/`newest`/`count`/`complete`, and a
+//   resumed walk re-reads the pages it already holds instead of storing a position.
+// - **One shared entry per session.** `Store.Memory("fleet.history.v1.<server>|<session>")` holds
+//   `{list, oldest, newest, count, complete, revert}`; every window of the app reads and writes the
+//   same one, `Changed` reports another window's write, and one complete page is written once and
+//   whole. The last window to leave a family releases its entries, and every registry write prunes
+//   the holders to the host's own count of open windows. There is no owner key, heartbeat, timer, TTL
+//   or size cap here: a walk ends at the gate, at the route or at the session's start, and an entry
+//   ends when the last window showing that family goes away.
+//
+// Read order (§3.4): the route is read from the host before any listener is attached, and the passes
+// start after them, so a `Sessions.Changed` that fires while the first page is on the wire re-reads
+// instead of vanishing. Every read that answers "the newest state of X" is a `Server.Resource` keyed
+// by a version; only the two paged walks use `Server.RequestAsync`, because a cursor cannot be spelled
+// as one path.
+
+/** The message route's page-size ceiling, which is what every page asks for (message.ts:25). */
+const PAGE = 200;
+
+/** The family list's page size: its own default is the newest 50, which is not every family. */
+const FAMILY_PAGE = 200;
+
+/** One key per session, never a fleet-wide aggregate (R2-M3). */
+const HISTORY = "fleet.history.v1.";
+
+/** One registry of the windows showing each family (rule 5). */
+const HOLDERS = "fleet.holders.v1";
+
+/** What `Server.Invalidate` drops on a reconnect: the family list and every session read (§3.3). */
+const SESSION_PREFIX = "/api/session";
+
+/**
+ * @typedef {Readonly<{ directory: string }>} PublicLocation
+ * @typedef {Readonly<{ id: string, providerID: string, variant: string | undefined }>} ModelRef
+ * @typedef {Readonly<{ input: number, output: number, reasoning: number,
+ *   cache: Readonly<{ read: number, write: number }> }>} TokenCounts
+ * @typedef {Readonly<{ id: string, time: number }>} Stamp
+ * @typedef {Readonly<{ messageID: string }>} RevertMark
+ * @typedef {Readonly<{ from: string, to: string, at: number }>} DiffRange
+ * @typedef {Readonly<{ id: string }>} PendingInput
+ * @typedef {Readonly<{ file: string, additions: number, deletions: number,
+ *   more: boolean | undefined }>} ChangedFile
+ * @typedef {Readonly<{ id: string, name: string }>} AgentRecord
+ * @typedef {Readonly<{ id: string, providerID: string, name: string,
+ *   limit: Readonly<{ context: number }> }>} ModelRecord
+ * @typedef {Readonly<{ id: string, name: string }>} ProviderRecord
+ */
+
+/**
+ * One item of the session list or the session get route: `Session.Info` with a public `location`.
+ *
+ * @typedef {Readonly<{
+ *   id: string,
+ *   parentID: string | undefined,
+ *   title: string | undefined,
+ *   agent: string | undefined,
+ *   model: ModelRef | undefined,
+ *   location: PublicLocation,
+ *   cost: number,
+ *   tokens: TokenCounts,
+ *   time: Readonly<{ created: number, updated: number, idle: number | undefined }>,
+ *   outcome: "succeeded" | "failed" | "interrupted" | undefined,
+ *   revert: RevertMark | undefined,
+ * }>} SessionAnswer
+ */
+
+/**
+ * A paged route's answer: its items and the cursor that reaches the next page.
+ *
+ * @template T
+ * @typedef {Readonly<{ data: readonly T[], cursor: Readonly<{ next: string | undefined }> }>} PageAnswer
+ */
+
+/**
+ * A message as the transcript route returns it. This file reads `id` and `time`; every other field
+ * travels to the model untouched, which is what keeps the adapter from describing a message twice.
+ *
+ * @typedef {Readonly<{ id: string, type: string,
+ *   time: Readonly<{ created: number, completed: number | undefined }> | undefined }>} Message
+ */
+
+/**
+ * A member's record in the shape the bundled model reads: the server's `Session.Info` with `location`
+ * as the public ref the list route returns. `revert` is kept because it is what tells this window its
+ * held transcript was rewritten (rule 6).
+ *
+ * @typedef {Readonly<{
+ *   id: string,
+ *   parentID: string | undefined,
+ *   title: string | undefined,
+ *   agent: string | undefined,
+ *   model: ModelRef | undefined,
+ *   location: PublicLocation,
+ *   cost: number,
+ *   tokens: TokenCounts,
+ *   time: Readonly<{ created: number, updated: number, idle: number | undefined }>,
+ *   outcome: "succeeded" | "failed" | "interrupted" | undefined,
+ *   revert: RevertMark | null,
+ * }>} Member
+ */
+
+/**
+ * What one session's shared entry holds: `list` chronological, the ids and times at its two ends,
+ * whether the walk reached the session's start, and the staged revert the walk ran against.
+ *
+ * @typedef {Readonly<{
+ *   list: readonly Message[],
+ *   oldest: Stamp | null,
+ *   newest: Stamp | null,
+ *   count: number,
+ *   complete: boolean,
+ *   revert: RevertMark | null,
+ * }>} HistoryEntry
+ */
+
+/**
+ * The routed family, in the shape `buildFleetRead` takes as its input, minus the two the view
+ * supplies (`lines`, `prices`).
+ *
+ * @typedef {Readonly<{
+ *   root: Member,
+ *   children: readonly Member[],
+ *   descendants: readonly Member[],
+ *   currentID: string,
+ *   complete: boolean,
+ *   connected: boolean,
+ * }>} Family
+ */
+
+/**
+ * The routed family's data adapter: the read seam the bundled assembly takes (`FleetReadData`), plus
+ * the wiring the panel and its own passes need.
+ *
+ * @typedef {Readonly<{
+ *   start: () => void,
+ *   changed: Redraw,
+ *   panel: (active: boolean) => void,
+ *   family: () => Family | undefined,
+ *   diff: (sessionID: string, range: DiffRange | undefined) => readonly ChangedFile[] | undefined,
+ *   session: Readonly<{
+ *     get: (sessionID: string) => Member | undefined,
+ *     root: (sessionID: string) => string,
+ *     family: (sessionID: string) => readonly string[],
+ *     cost: (sessionID: string) => number,
+ *     status: (sessionID: string) => "idle" | "running",
+ *     message: Readonly<{ list: (sessionID: string) => readonly Message[] }>,
+ *     permission: Readonly<{ list: (sessionID: string) => readonly PendingInput[] | undefined }>,
+ *     form: Readonly<{ list: (sessionID: string) => readonly PendingInput[] | undefined }>,
+ *   }>,
+ *   location: Readonly<{
+ *     agent: Readonly<{ list: (location: PublicLocation | undefined) => readonly AgentRecord[] | undefined }>,
+ *     model: Readonly<{ list: (location: PublicLocation | undefined) => readonly ModelRecord[] | undefined }>,
+ *     provider: Readonly<{ list: (location: PublicLocation | undefined) => readonly ProviderRecord[] | undefined }>,
+ *   }>,
+ * }>} FleetData
+ */
+
+/** The redraw and version signal: a view memo keys its version on it. */
+/** @typedef {Readonly<{ Fire: () => void, Version: () => number }>} Redraw */
+
+/** Runs one pass on the host's own scheduler: `features/fleet.js` hands in `task.spawn`. */
+/** @typedef {(run: () => Promise<void>) => void} Spawn */
+
+/** The value a released entry holds: present, and describing nothing. */
+/** @type {HistoryEntry} */
+const EMPTY = Object.freeze({
+  list: Object.freeze([]),
+  oldest: null,
+  newest: null,
+  count: 0,
+  complete: false,
+  revert: null,
+});
+
+/**
+ * The staged revert a member carries, or null: an applied revert leaves no mark.
+ *
+ * @param {Member | undefined} member
+ * @returns {RevertMark | null}
+ */
+function markOf(member) {
+  if (member === undefined) return null;
+  return member.revert;
+}
+
+/**
+ * Whether two staged reverts are the same one. A revert's `messageID` is what it is staged on, and a
+ * rewrite moves it, so the rest of the mark adds nothing to the comparison.
+ *
+ * @param {RevertMark | null} a
+ * @param {RevertMark | null} b
+ * @returns {boolean}
+ */
+function sameMark(a, b) {
+  return (a?.messageID ?? "") === (b?.messageID ?? "");
+}
+
+/**
+ * The stamp one end of a list is described by.
+ *
+ * @param {Message | undefined} message
+ * @returns {Stamp | null}
+ */
+function stampOf(message) {
+  if (message === undefined) return null;
+  return { id: message.id, time: message.time?.created ?? 0 };
+}
+
+/**
+ * One session's record from a `Session.Info` answer: the same fields, with the location narrowed to
+ * the folder and the revert mark normalised to "none" when the server leaves it out.
+ *
+ * @param {SessionAnswer} info
+ * @returns {Member}
+ */
+function memberOf(info) {
+  return {
+    id: info.id,
+    parentID: info.parentID,
+    title: info.title,
+    agent: info.agent,
+    model: info.model,
+    location: { directory: info.location.directory },
+    cost: info.cost,
+    tokens: info.tokens,
+    time: { created: info.time.created, updated: info.time.updated, idle: info.time.idle },
+    outcome: info.outcome,
+    revert: info.revert ?? null,
+  };
+}
+
+/**
+ * @param {WindowContext} ctx
+ * @param {Spawn} spawn
+ * @returns {FleetData}
+ */
+function createFleetData(ctx, spawn) {
+  const Sessions = ctx.GetService("Sessions");
+  const Models = ctx.GetService("Models");
+  const Server = ctx.GetService("Server");
+  const Store = ctx.GetService("Store");
+  const App = ctx.GetService("App");
+  const System = ctx.GetService("System");
+
+  /** The redraw and version signal every view memo reads. */
+  const changed = ctx.CreateSignal();
+  /** This window's token in the holder registry: minted once, for the life of the half. */
+  const token = System.RandomId();
+
+  /** The routed family's identity. */
+  /** @type {string | null} */
+  let rootID = null;
+  let routedID = "";
+  let serverID = "";
+
+  /** Versions folded into every resource key: a reconnect and a catalog change move them (§3.3). */
+  let epoch = 0;
+  let catalogVersion = 0;
+
+  /** The gate's own two inputs, and the connection the reads need (rule 1). */
+  let panelActive = false;
+  let visible = true;
+  let connected = true;
+  let ready = false;
+
+  /** The ids the family list named, the root first; and the id whose walk is in flight, if any. */
+  /** @type {string[]} */
+  let members = [];
+  /** @type {string | null} */
+  let walking = null;
+
+  /** The sessions one pass has given up on, cleared by the next trigger. */
+  const denied = new Set();
+  /** Sessions whose head must be read again before the pass may sleep: a reconnect, a change. */
+  const again = new Set();
+
+  /** @type {Map<string, Member>} */
+  const meta = new Map();
+  /** @type {Map<string, HistoryEntry>} */
+  const entries = new Map();
+  /** One `StoreValue` per key and one subscription per session, for this half's life. */
+  const values = new Map();
+  const followed = new Map();
+  /** The ids this window wrote a page for: release names them as well as the family's members. */
+  const wrote = new Set();
+
+  const registry = /** @type {StoreValue<Record<string, string[]>>} */ (Store.Memory(HOLDERS, {}));
+
+  /**
+   * Whether a page may be read right now: the panel is selected, the window is visible, the server is
+   * up and a family is routed (rule 1).
+   *
+   * @returns {boolean}
+   */
+  function gateOpen() {
+    return panelActive && visible && connected && rootID !== null;
+  }
+
+  /**
+   * The family root of a session, by walking `parentId` up through the sessions this window has
+   * loaded. A parent the window has not loaded ends the walk: the furthest ancestor it knows is a
+   * truthful answer, and guessing past it would root the family on nothing.
+   *
+   * @param {Session} session
+   * @returns {Session}
+   */
+  function rootOf(session) {
+    let current = session;
+    for (;;) {
+      const parentID = current.parentId;
+      if (parentID === undefined) return current;
+      const parent = Sessions.Get(parentID);
+      if (parent === null || parent === undefined) return current;
+      current = parent;
+    }
+  }
+
+  /**
+   * One session's shared entry, created empty on first use. The name carries the server because two
+   * servers can know the same session id.
+   *
+   * @param {string} sessionID
+   * @returns {StoreValue<HistoryEntry>}
+   */
+  function entryValue(sessionID) {
+    const name = HISTORY + serverID + "|" + sessionID;
+    const known = values.get(name);
+    if (known !== undefined) return known;
+    const value = Store.Memory(name, EMPTY);
+    values.set(name, value);
+    return value;
+  }
+
+  /**
+   * Keeps one session's entry and starts following it. `Get()` is called here and never near a render:
+   * the array is O(history) to materialise, and the host hands it back whole.
+   *
+   * @param {string} sessionID
+   * @returns {HistoryEntry}
+   */
+  function adopt(sessionID) {
+    const held = entries.get(sessionID);
+    if (held !== undefined) return held;
+    const value = entryValue(sessionID);
+    const entry = value.Get();
+    entries.set(sessionID, entry);
+    // A complete entry already describes a walk another window finished, so this one paints it and
+    // catches up from `newest` instead of walking the history again.
+    if (entry.complete) again.add(sessionID);
+    if (!followed.has(sessionID)) {
+      followed.set(
+        sessionID,
+        value.Changed.Connect((next) => {
+          // A released family's key is not this window's any more: its write must not resurrect an
+          // entry the panel no longer shows.
+          if (!members.includes(sessionID)) return;
+          entries.set(sessionID, next);
+          changed.Fire();
+        }),
+      );
+    }
+    return entry;
+  }
+
+  /**
+   * Stops following one session: its record, its entry and its subscription, all of them this
+   * window's own.
+   *
+   * @param {string} sessionID
+   * @returns {void}
+   */
+  function forget(sessionID) {
+    entries.delete(sessionID);
+    meta.delete(sessionID);
+    wrote.delete(sessionID);
+    const connection = followed.get(sessionID);
+    if (connection !== undefined) {
+      connection.Disconnect();
+      followed.delete(sessionID);
+    }
+  }
+
+  /**
+   * Forgets one session and releases its entry: the value stays, describing nothing, because
+   * `StoreValue` has no delete and no key listing (api.md:3286-3295).
+   *
+   * @param {string} sessionID
+   * @returns {void}
+   */
+  function release(sessionID) {
+    forget(sessionID);
+    entryValue(sessionID).Set(EMPTY);
+  }
+
+  /**
+   * Writes one page's worth of history: the whole value, once, with the ends and the count that
+   * describe it. A value the entry already holds writes nothing, because the host compares it.
+   *
+   * @param {string} sessionID
+   * @param {readonly Message[]} list
+   * @param {boolean} complete
+   * @returns {void}
+   */
+  function write(sessionID, list, complete) {
+    /** @type {HistoryEntry} */
+    const entry = {
+      list,
+      oldest: stampOf(list[0]),
+      newest: stampOf(list[list.length - 1]),
+      count: list.length,
+      complete,
+      revert: markOf(meta.get(sessionID)),
+    };
+    entries.set(sessionID, entry);
+    wrote.add(sessionID);
+    entryValue(sessionID).Set(entry);
+    changed.Fire();
+  }
+
+  /**
+   * The holder registry as plain data. It is this plugin's own value, written by windows running this
+   * same code, so it is read as the shape it is.
+   *
+   * @returns {Record<string, string[]>}
+   */
+  function holdings() {
+    return { ...registry.Get() };
+  }
+
+  /**
+   * Drops the tokens the host's own count of open windows says cannot all be live, keeping this
+   * window's and then the earliest others, because append order is the only order the set has. When
+   * the count is 1 the prune is exact: no other window exists (R7-5).
+   *
+   * @param {string[]} tokens
+   * @returns {string[]}
+   */
+  function prune(tokens) {
+    const live = Math.max(1, App.HostWindowCount());
+    if (tokens.length <= live) return tokens;
+    const kept = [];
+    if (tokens.includes(token)) kept.push(token);
+    for (const held of tokens) {
+      if (kept.length >= live) break;
+      if (held === token) continue;
+      kept.push(held);
+    }
+    return kept;
+  }
+
+  /**
+   * Read, merge and write in one synchronous block: `Set` is whole-value with no compare-and-set, so
+   * two windows mounting in one tick can lose one update, which costs that window a re-page and never
+   * a corrupt view (rule 5). Every write prunes first.
+   *
+   * @param {Record<string, string[]>} next
+   * @returns {void}
+   */
+  function commit(next) {
+    /** @type {Record<string, string[]>} */
+    const pruned = {};
+    for (const [root, tokens] of Object.entries(next)) {
+      const kept = prune(tokens);
+      if (kept.length > 0) pruned[root] = kept;
+    }
+    registry.Set(pruned);
+  }
+
+  /**
+   * Adds this window to a family's holders.
+   *
+   * @param {string} root
+   * @returns {void}
+   */
+  function join(root) {
+    const next = holdings();
+    const tokens = next[root] ?? [];
+    if (!tokens.includes(token)) tokens.push(token);
+    next[root] = tokens;
+    commit(next);
+  }
+
+  /**
+   * Takes this window out of a family's holders and, when it was the last one, releases that family's
+   * entries: the root, every id `Sessions.List()` names for it, and every id this window paged itself.
+   * A family nobody shows keeps no memory of its transcripts (rule 5).
+   *
+   * @param {string | null} root
+   * @returns {void}
+   */
+  function leave(root) {
+    if (root === null) return;
+    /** Every id this family's entries can be under: the root, the list's members, and ours. */
+    const named = new Set([root, ...wrote]);
+    for (const session of Sessions.List()) {
+      if (session.parentId === root) named.add(session.id);
+    }
+    const next = holdings();
+    const tokens = next[root];
+    const remaining = tokens === undefined ? [] : tokens.filter((held) => held !== token);
+    if (remaining.length > 0) {
+      next[root] = remaining;
+      commit(next);
+    } else {
+      delete next[root];
+      commit(next);
+    }
+    // The last window out releases the entries; while another window still shows the family, it
+    // keeps them and this one only stops following them.
+    for (const sessionID of named) {
+      if (remaining.length > 0) forget(sessionID);
+      else release(sessionID);
+    }
+  }
+
+  /**
+   * One page of the transcript route: `order` on the first page only, `cursor` after it, both at the
+   * documented ceiling. A failed read is no page: the walk stops and the next trigger tries again.
+   *
+   * @param {string} sessionID
+   * @param {string | null} cursor
+   * @returns {Promise<Readonly<{ items: readonly Message[], next: string | undefined }> | undefined>}
+   */
+  async function readPage(sessionID, cursor) {
+    const base = SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/message?limit=" + PAGE;
+    const path =
+      cursor === null ? base + "&order=desc" : base + "&cursor=" + encodeURIComponent(cursor);
+    const answer = await Server.RequestAsync("GET", path);
+    if (!answer.ok) return undefined;
+    // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`
+    // (protocol message.ts:105-115) and every item is one of the session's messages.
+    /** @type {PageAnswer<Message>} */
+    const body = answer.json;
+    return { items: body.data, next: body.cursor.next };
+  }
+
+  /**
+   * One page of the family list. `limit` is always passed: omitted, the route answers the newest 50
+   * (session.ts:117-120), which is not every family.
+   *
+   * @param {string} root
+   * @param {string | null} cursor
+   * @returns {Promise<Readonly<{ items: readonly Member[], next: string | undefined }> | undefined>}
+   */
+  async function readFamily(root, cursor) {
+    const base = SESSION_PREFIX + "?parentID=" + encodeURIComponent(root) + "&limit=" + FAMILY_PAGE;
+    const path = cursor === null ? base : base + "&cursor=" + encodeURIComponent(cursor);
+    const answer = await Server.RequestAsync("GET", path);
+    if (!answer.ok) return undefined;
+    // SAFETY: the list route answers `{ data, cursor: { next?, previous? } }` (protocol
+    // session.ts:147-165), each item a `Session.Info` with a public `location`.
+    /** @type {PageAnswer<SessionAnswer>} */
+    const body = answer.json;
+    return { items: body.data.map(memberOf), next: body.cursor.next };
+  }
+
+  /**
+   * One `{data: [...]}` read keyed by a version, or undefined while it loads or when the server
+   * refused it. No version, no call: a read without one would be cached for the window's life.
+   *
+   * @template T
+   * @param {string} path
+   * @param {MemoVersion} version
+   * @returns {readonly T[] | undefined}
+   */
+  function listAt(path, version) {
+    if (version === undefined || version === null) return undefined;
+    const answer = Server.Resource(path, version);
+    if (answer.status !== "ready") return undefined;
+    // SAFETY: every list route read through here answers `{ data: [...] }`: permissions
+    // (permission.ts:118-121), forms (session.ts:901-904), diffs (session.ts:683-697) and the
+    // location-scoped catalogs (location.ts:34-36).
+    /** @type {Readonly<{ data: readonly T[] }> | undefined} */
+    const body = answer.json;
+    return body === undefined ? undefined : body.data;
+  }
+
+  /**
+   * The version a session's inbox reads with: `messagesVersion` moves when its newest messages or its
+   * waiting input do (api.md:3012), which is exactly what a count of either describes.
+   *
+   * @param {string} sessionID
+   * @returns {string | undefined}
+   */
+  function inboxVersion(sessionID) {
+    const session = Sessions.Get(sessionID);
+    const version = session?.messagesVersion;
+    if (version === undefined) return undefined;
+    return epoch + ":" + version;
+  }
+
+  /**
+   * One location-scoped catalog read, keyed by the catalog's own version. Those groups answer
+   * `{location, data}` and select the location through the query, which is the one selector the
+   * contract's resource options do not carry (§3.2).
+   *
+   * @template T
+   * @param {string} path
+   * @param {PublicLocation | undefined} location
+   * @returns {readonly T[] | undefined}
+   */
+  function catalogOf(path, location) {
+    if (location === undefined) return undefined;
+    const query = "?location[directory]=" + encodeURIComponent(location.directory);
+    return listAt(path + query, epoch + ":catalog:" + catalogVersion);
+  }
+
+  /**
+   * The family pass: the root's own record, then the list filtered by it, page by page. It runs
+   * whether or not the panel is open, because the composer pill reads the family, and a member the
+   * answer no longer names is released here and then (R7-4).
+   *
+   * @param {string} root
+   * @returns {void}
+   */
+  function readFamilyOf(root) {
+    spawn(async () => {
+      const answer = await Server.RequestAsync(
+        "GET",
+        SESSION_PREFIX + "/" + encodeURIComponent(root),
+      );
+      if (rootID !== root) return;
+      if (!answer.ok) return;
+      // SAFETY: the get route answers one `Session.Info` with a public `location`
+      // (protocol session.ts:279-300).
+      /** @type {SessionAnswer} */
+      const info = answer.json;
+      const record = memberOf(info);
+      /** @type {Member[]} */
+      const named = [record];
+      meta.set(record.id, record);
+      /** @type {string | null} */
+      let cursor = null;
+      for (;;) {
+        const page = await readFamily(root, cursor);
+        if (page === undefined) return;
+        if (rootID !== root) return;
+        for (const item of page.items) {
+          meta.set(item.id, item);
+          named.push(item);
+        }
+        if (page.next === undefined) break;
+        cursor = page.next;
+      }
+      if (rootID !== root) return;
+      reap(named);
+      members = named.map((held) => held.id);
+      ready = true;
+      for (const sessionID of members) adopt(sessionID);
+      changed.Fire();
+      pump();
+    });
+  }
+
+  /**
+   * Releases every entry of the previous family the answer no longer names: a member that left the
+   * list is released by the read that drops it, not by a sweep.
+   *
+   * @param {readonly Member[]} named
+   * @returns {void}
+   */
+  function reap(named) {
+    const keep = new Set(named.map((record) => record.id));
+    for (const sessionID of [...members, ...wrote]) {
+      if (keep.has(sessionID)) continue;
+      release(sessionID);
+    }
+  }
+
+  /**
+   * Rule 6: a staged revert that changed, or a head that no longer carries the message we hold newest,
+   * describes a history that no longer exists. A revert can rewrite a message's text, so an id match
+   * is not proof of equality: the entry is dropped and the walk starts over from the head.
+   *
+   * @param {string} sessionID
+   * @param {HistoryEntry} prior
+   * @param {readonly Message[]} head
+   * @returns {HistoryEntry}
+   */
+  function validate(sessionID, prior, head) {
+    const newest = prior.newest?.id;
+    const dropped =
+      (prior.count > 0 && !sameMark(prior.revert, markOf(meta.get(sessionID)))) ||
+      (newest !== undefined && !head.some((message) => message.id === newest));
+    if (!dropped) return prior;
+    entries.set(sessionID, EMPTY);
+    entryValue(sessionID).Set(EMPTY);
+    changed.Fire();
+    return EMPTY;
+  }
+
+  /**
+   * One session's history, from the head down, writing a complete page at a time. The walk stops at
+   * the session's start, at the gate closing, at a route change, or when the shared entry moved past
+   * it — never on anything timed.
+   *
+   * @param {string} sessionID
+   * @param {string} root
+   * @returns {Promise<void>}
+   */
+  async function walk(sessionID, root) {
+    const prior = adopt(sessionID);
+    /** The base the walk extends: the prior entry, or the empty one a revert replaced it with. */
+    let base = prior;
+    /** @type {Message[]} The messages older than what is held, in walk order: the newest first. */
+    const older = [];
+    /** @type {Message[]} The messages newer than what is held, in chronological order. */
+    let newer = [];
+    let first = true;
+    let complete = prior.complete;
+    /** The oldest id this walk last wrote: where it stands, for the rule-4 comparison below. */
+    let written = "";
+    /** @type {string | null} */
+    let cursor = null;
+    for (;;) {
+      const page = await readPage(sessionID, cursor);
+      if (page === undefined) {
+        denied.add(sessionID);
+        return;
+      }
+      if (rootID !== root) return;
+      if (first) {
+        base = validate(sessionID, prior, page.items);
+        complete = base.complete;
+        first = false;
+      } else {
+        // Rule 4: the entry moved past this pager while its page was on the wire, so another window
+        // is ahead. It stops and re-adopts rather than writing a value that would roll that back.
+        const shared = entries.get(sessionID);
+        if (shared !== undefined && (shared.oldest?.id ?? "") !== written) {
+          denied.add(sessionID);
+          return;
+        }
+      }
+      const held = new Set(base.list.map((message) => message.id));
+      const newest = base.newest?.id;
+      const at = newest === undefined ? -1 : page.items.findIndex((item) => item.id === newest);
+      if (at >= 0) {
+        // In a newest-first page, everything before the held newest is newer than what we hold and
+        // everything after it is older. The head page is the only place a newer message can be.
+        newer = page.items.slice(0, at).toReversed();
+      }
+      for (const message of page.items.slice(at >= 0 ? at + 1 : 0)) {
+        if (!held.has(message.id)) older.push(message);
+      }
+      // The walk reads downwards, so everything it gathered is reversed to reach a chronological
+      // list; the held array stays in the middle and the newer page in front of it at the end.
+      const list = [...older.toReversed(), ...base.list, ...newer];
+      const reached = page.next === undefined;
+      write(sessionID, list, complete || reached);
+      written = list[0]?.id ?? "";
+      if (reached || complete) {
+        again.delete(sessionID);
+        return;
+      }
+      if (!gateOpen() || rootID !== root) return;
+      cursor = page.next;
+    }
+  }
+
+  /**
+   * The next session of the family with something left to read, or undefined. A complete entry asks
+   * for nothing; a reconnect or a change asks once more for the head of an entry it names.
+   *
+   * @returns {string | undefined}
+   */
+  function nextSession() {
+    for (const sessionID of members) {
+      if (denied.has(sessionID)) continue;
+      if (again.has(sessionID)) return sessionID;
+      const entry = entries.get(sessionID);
+      if (entry === undefined || !entry.complete) return sessionID;
+    }
+    return undefined;
+  }
+
+  /**
+   * Advances the history pass: one session at a time, on the host's scheduler, only while the gate is
+   * open. A pass that gave up on a session leaves it to the next trigger, never to a timer.
+   *
+   * @returns {void}
+   */
+  function step() {
+    if (walking !== null || !gateOpen()) return;
+    const sessionID = nextSession();
+    const root = rootID;
+    if (sessionID === undefined || root === null) return;
+    walking = sessionID;
+    spawn(async () => {
+      try {
+        await walk(sessionID, root);
+      } finally {
+        walking = null;
+      }
+      step();
+    });
+  }
+
+  /** Starts a pass, forgetting what the previous one gave up on. */
+  function pump() {
+    denied.clear();
+    step();
+  }
+
+  /**
+   * The route changed: leave the family the window showed and adopt the one it shows now. Both are the
+   * host's own reads, so this is the one part of `start` that runs before the listeners.
+   *
+   * @param {Session | null | undefined} session
+   * @returns {void}
+   */
+  function route(session) {
+    const routed = session ?? Sessions.Routed();
+    const root = routed === null || routed === undefined ? null : rootOf(routed).id;
+    if (root === rootID && (routed?.id ?? "") === routedID) return;
+    leave(rootID);
+    meta.clear();
+    entries.clear();
+    members = [];
+    ready = false;
+    walking = null;
+    denied.clear();
+    again.clear();
+    rootID = root;
+    routedID = routed?.id ?? "";
+    serverID = routed?.serverId ?? "";
+    if (root === null) {
+      changed.Fire();
+      return;
+    }
+    join(root);
+    readFamilyOf(root);
+    changed.Fire();
+  }
+
+  /**
+   * A connection changed. Coming back means every version is stale: the cached reads are dropped, the
+   * held history is re-validated from each head rather than resumed from a cursor (§3.4.4), and the
+   * subscription and the registry are both left alone.
+   *
+   * @param {boolean} up
+   * @returns {void}
+   */
+  function reconnect(up) {
+    if (up === connected) return;
+    connected = up;
+    if (up) {
+      Server.Invalidate(SESSION_PREFIX);
+      epoch += 1;
+      for (const [sessionID, entry] of entries) {
+        if (entry.count > 0) again.add(sessionID);
+      }
+      pump();
+    }
+    changed.Fire();
+  }
+
+  /**
+   * Reads the route, subscribes once for the half's life, then starts the passes (§3.4).
+   *
+   * @returns {void}
+   */
+  function start() {
+    const routed = Sessions.Routed();
+    Sessions.RoutedChanged.Connect((session) => route(session));
+    Sessions.Changed.Connect((session) => {
+      if (session.id !== rootID && !members.includes(session.id)) return;
+      // The list answers cost, usage, status and revert, and the head page carries a new message: both
+      // re-read, and neither is re-armed by a timer.
+      again.add(session.id);
+      if (rootID !== null) readFamilyOf(rootID);
+      pump();
+    });
+    Models.Changed.Connect(() => {
+      catalogVersion += 1;
+      changed.Fire();
+    });
+    Server.Connected.Connect((up) => reconnect(up));
+    App.VisibilityChanged.Connect((shown) => {
+      visible = shown;
+      if (shown) pump();
+    });
+    App.HostWindowClosed.Connect(() => commit(holdings()));
+    ctx.Disposing.Connect(() => {
+      leave(rootID);
+      rootID = null;
+      members = [];
+      meta.clear();
+      entries.clear();
+    });
+    route(routed);
+    pump();
+  }
+
+  return {
+    start,
+    changed,
+    /**
+     * The panel's own `PanelProps.active`: the tab is selected, which is one of the gate's two inputs.
+     *
+     * @param {boolean} active
+     * @returns {void}
+     */
+    panel(active) {
+      if (panelActive === active) return;
+      panelActive = active;
+      changed.Fire();
+      if (active) pump();
+    },
+    /**
+     * The routed family, or undefined until its root's own record has landed.
+     *
+     * @returns {Family | undefined}
+     */
+    family() {
+      const root = rootID === null ? undefined : meta.get(rootID);
+      if (root === undefined) return undefined;
+      const children = [];
+      for (const sessionID of members) {
+        if (sessionID === root.id) continue;
+        const record = meta.get(sessionID);
+        if (record !== undefined) children.push(record);
+      }
+      return {
+        root,
+        children,
+        // One family level is what this adapter reads: a nested subagent's transcript is never paged,
+        // so naming one here would offer the model records it could never estimate from.
+        descendants: [],
+        currentID: routedID === "" ? root.id : routedID,
+        complete: ready,
+        connected,
+      };
+    },
+    /**
+     * The files one range changed, read once per range and keyed by it. A range that spans a location
+     * change is rejected by the server, and a rejected range reads as unknown — never as no files.
+     *
+     * @param {string} sessionID
+     * @param {DiffRange | undefined} range
+     * @returns {readonly ChangedFile[] | undefined}
+     */
+    diff(sessionID, range) {
+      if (range === undefined) return undefined;
+      const path =
+        SESSION_PREFIX +
+        "/" +
+        encodeURIComponent(sessionID) +
+        "/diff?from=" +
+        encodeURIComponent(range.from) +
+        "&to=" +
+        encodeURIComponent(range.to);
+      return listAt(path, epoch + ":" + range.at);
+    },
+    session: {
+      /**
+       * @param {string} sessionID
+       * @returns {Member | undefined}
+       */
+      get: (sessionID) => meta.get(sessionID),
+      /**
+       * @param {string} sessionID
+       * @returns {string}
+       */
+      root: (sessionID) => rootID ?? sessionID,
+      /**
+       * @param {string} sessionID
+       * @returns {readonly string[]}
+       */
+      family: (sessionID) => members.filter((held) => held !== sessionID),
+      /**
+       * @param {string} sessionID
+       * @returns {number}
+       */
+      cost: (sessionID) => meta.get(sessionID)?.cost ?? 0,
+      /**
+       * `running` is the host's own busy flag: a turn is running, not a reply streaming.
+       *
+       * @param {string} sessionID
+       * @returns {"idle" | "running"}
+       */
+      status: (sessionID) => (Sessions.Get(sessionID)?.busy === true ? "running" : "idle"),
+      message: {
+        /**
+         * @param {string} sessionID
+         * @returns {readonly Message[]}
+         */
+        list: (sessionID) => entries.get(sessionID)?.list ?? EMPTY.list,
+      },
+      permission: {
+        /**
+         * @param {string} sessionID
+         * @returns {readonly PendingInput[] | undefined}
+         */
+        list: (sessionID) =>
+          listAt(
+            SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/permission",
+            inboxVersion(sessionID),
+          ),
+      },
+      form: {
+        /**
+         * @param {string} sessionID
+         * @returns {readonly PendingInput[] | undefined}
+         */
+        list: (sessionID) =>
+          listAt(
+            SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/form",
+            inboxVersion(sessionID),
+          ),
+      },
+    },
+    location: {
+      agent: {
+        /**
+         * @param {PublicLocation | undefined} location
+         * @returns {readonly AgentRecord[] | undefined}
+         */
+        list: (location) => catalogOf("/api/agent", location),
+      },
+      model: {
+        /**
+         * @param {PublicLocation | undefined} location
+         * @returns {readonly ModelRecord[] | undefined}
+         */
+        list: (location) => catalogOf("/api/model", location),
+      },
+      provider: {
+        /**
+         * @param {PublicLocation | undefined} location
+         * @returns {readonly ProviderRecord[] | undefined}
+         */
+        list: (location) => catalogOf("/api/provider", location),
+      },
+    },
+  };
+}
+
+module.exports = { createFleetData };

@@ -1,0 +1,664 @@
+import { createRequire } from "node:module";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  type FleetReadData,
+  type FleetReadInput,
+  buildFleetRead,
+} from "../../../src/modules/agent-fleet/data/read";
+import type { SessionInfo } from "@opencode/client/promise";
+import { createStubHost, type Json, type StubHost, type StubSession } from "../stub-host";
+
+// The GUI data adapter's own contract, driven through the stub host: one shared entry per session,
+// one paged walk with no cursor latch, the gate, the holder registry, a revert's re-page, and the
+// reads that must carry a version. No DOM, no rendering, no timer: the adapter's passes are handed a
+// queue, so a test settles exactly as many as it wants and sees every request in order.
+
+const require = createRequire(import.meta.url);
+
+/** The adapter's surface, as far as this file drives it. */
+interface FleetData extends FleetReadData {
+  readonly start: () => void;
+  readonly panel: (active: boolean) => void;
+  readonly family: () =>
+    | Readonly<{
+        root: SessionInfo;
+        children: ReadonlyArray<SessionInfo>;
+        descendants: ReadonlyArray<SessionInfo>;
+        currentID: string;
+        complete: boolean;
+        connected: boolean;
+      }>
+    | undefined;
+  readonly diff: (
+    sessionID: string,
+    range: Readonly<{ from: string; to: string; at: number }> | undefined,
+  ) => ReadonlyArray<Json> | undefined;
+}
+
+interface FleetDataModule {
+  readonly createFleetData: (
+    ctx: StubHost["ctx"],
+    spawn: (run: () => Promise<void>) => void,
+  ) => FleetData;
+}
+
+// SAFETY: gui/lib/fleet/data.js is plain CommonJS, so a runtime require is the only loader; the
+// declared shape repeats its `module.exports`, and every test below checks it by behavior.
+const { createFleetData } = require("../../../gui/lib/fleet/data.js") as FleetDataModule;
+
+const ROOT = "ses_root";
+const CHILD = "ses_child";
+const SERVER = "local";
+
+const ROOT_GET = `/api/session/${ROOT}`;
+const FAMILY = `/api/session?parentID=${ROOT}&limit=200`;
+const HEAD = `/api/session/${ROOT}/message?limit=200&order=desc`;
+
+/** One session as the window's own store holds it. */
+function session(id: string, parentId: string | undefined): StubSession {
+  return {
+    id,
+    parentId,
+    serverId: SERVER,
+    directory: "/work",
+    busy: false,
+    messagesVersion: 1,
+  };
+}
+
+interface AnswerValues {
+  readonly id: string;
+  readonly parentID?: string;
+  readonly title?: string;
+  readonly agent?: string;
+  readonly cost?: number;
+  readonly tokens?: Readonly<{
+    input: number;
+    output: number;
+    reasoning: number;
+    cache: Readonly<{ read: number; write: number }>;
+  }>;
+  readonly created?: number;
+  readonly idle?: number;
+  readonly outcome?: "succeeded" | "failed" | "interrupted";
+  readonly revert?: Readonly<{ messageID: string }>;
+}
+
+/** One `Session.Info` as the list and get routes answer it: the fields this file seeds. */
+interface SessionWire {
+  id: string;
+  projectID: string;
+  cost: number;
+  tokens: Readonly<{
+    input: number;
+    output: number;
+    reasoning: number;
+    cache: Readonly<{ read: number; write: number }>;
+  }>;
+  time: { created: number; updated: number; idle?: number };
+  location: { directory: string };
+  parentID?: string;
+  title?: string;
+  agent?: string;
+  outcome?: "succeeded" | "failed" | "interrupted";
+  revert?: { messageID: string };
+}
+
+/** One `Session.Info` as the list and get routes answer it: the server's own fields. */
+function answer(values: AnswerValues): Json {
+  const created = values.created ?? 1_000;
+  const info: SessionWire = {
+    id: values.id,
+    projectID: "project",
+    cost: values.cost ?? 0,
+    tokens: values.tokens ?? { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created, updated: created },
+    location: { directory: "/work" },
+  };
+  if (values.parentID !== undefined) info.parentID = values.parentID;
+  if (values.title !== undefined) info.title = values.title;
+  if (values.agent !== undefined) info.agent = values.agent;
+  if (values.idle !== undefined) info.time = { created, updated: created, idle: values.idle };
+  if (values.outcome !== undefined) info.outcome = values.outcome;
+  if (values.revert !== undefined) info.revert = { messageID: values.revert.messageID };
+  // SAFETY: the wire answer is this file's own synthetic `Session.Info`, so its plain data is JSON.
+  return info as unknown as Json;
+}
+
+/** One transcript page: newest first, as `order=desc` and a cursor both answer it. */
+function page(items: ReadonlyArray<Json>, next: string | undefined): Json {
+  return next === undefined ? { data: items, cursor: {} } : { data: items, cursor: { next } };
+}
+
+/** A user message, the id a diff range and a turn anchor both use. */
+function user(id: string, created: number): Json {
+  return { id, type: "user", time: { created }, text: `prompt ${id}` };
+}
+
+/** An assistant message; `completed` is what makes its turn finished. */
+function assistant(id: string, created: number, completed?: number): Json {
+  const time = completed === undefined ? { created } : { created, completed };
+  return {
+    id,
+    type: "assistant",
+    time,
+    model: { id: "claude", providerID: "anthropic" },
+    tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } },
+    cost: 0,
+    content: [],
+  };
+}
+
+interface Harness {
+  readonly host: StubHost;
+  readonly data: FleetData;
+  /** Runs every pass the adapter scheduled, in order, until there are none left. */
+  readonly settle: () => Promise<void>;
+}
+
+interface Setup {
+  readonly sessions?: ReadonlyArray<StubSession>;
+  readonly routed?: string;
+  readonly hostWindows?: number;
+  /** Seeds the server's answers through the stub, before the adapter starts. */
+  readonly seed?: (host: StubHost) => void;
+}
+
+/**
+ * One window: the stub host, the adapter it drives, and the queue its passes run from, so a test can
+ * settle them one at a time or all at once. `settle` starts nothing on its own: without a call, the
+ * adapter's work stays pending, which is how a page is intercepted mid-wire.
+ */
+function setup(options: Setup): Harness {
+  const queue: Array<() => Promise<void>> = [];
+  const host = createStubHost({
+    settings: { agentFleet: true, resourceMonitor: false },
+    sessions: options.sessions ?? [session(ROOT, undefined)],
+    routed: options.routed ?? ROOT,
+    hostWindows: options.hostWindows ?? 1,
+  });
+  const data = createFleetData(host.ctx, (run) => {
+    queue.push(run);
+  });
+  options.seed?.(host);
+  return {
+    host,
+    data,
+    settle: async () => {
+      for (;;) {
+        const next = queue.shift();
+        if (next === undefined) return;
+        await next();
+      }
+    },
+  };
+}
+
+/** The names the adapter wrote: `fleet.history.v1.<server>|<session>`, one per session. */
+function historyName(sessionID: string): string {
+  return `fleet.history.v1.${SERVER}|${sessionID}`;
+}
+
+/** One session's shared entry, as another window would read it. */
+function entryOf(host: StubHost, sessionID: string): Record<string, Json> | undefined {
+  const held = host.store(historyName(sessionID)).Get();
+  return held === undefined ? undefined : (held as Record<string, Json>);
+}
+
+/** The transcript paths a test asked for, in order: the family pass reads other routes. */
+function transcripts(host: StubHost): ReadonlyArray<string> {
+  return host.requests().filter((path) => path.includes("/message?"));
+}
+
+/** One family of a root and two children, seeded on the wire and in the store. */
+function familyOf(): Setup {
+  return {
+    sessions: [session(ROOT, undefined), session(CHILD, ROOT)],
+    seed: (host) => {
+      host.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view", agent: "build" }));
+      host.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined));
+    },
+  };
+}
+
+describe("the family read", () => {
+  it("reads the root's own record, then the list by parentID, then its cursor", async () => {
+    const { host, data, settle } = setup({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+        stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], "c1"));
+        stub.answer(
+          `${FAMILY}&cursor=c1`,
+          page([answer({ id: "ses_child2", parentID: ROOT })], undefined),
+        );
+      },
+    });
+    data.start();
+    await settle();
+
+    expect(host.requests().slice(0, 3)).toEqual([ROOT_GET, FAMILY, `${FAMILY}&cursor=c1`]);
+    const family = data.family();
+    expect(family?.root.id).toBe(ROOT);
+    expect(family?.children.map((child) => child.id)).toEqual([CHILD, "ses_child2"]);
+    expect(family?.complete).toBe(true);
+    expect(host.unanswered()).toEqual([]);
+  });
+
+  it("names one store value per session, never an aggregate", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 1)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(host.values().toSorted()).toEqual(
+      [historyName(ROOT), historyName(CHILD), "fleet.holders.v1"].toSorted(),
+    );
+  });
+});
+
+describe("the paged walk", () => {
+  it("writes one complete page per Set, with the ends and the count that describe it", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([assistant("msg2", 20, 21), user("msg1", 10)], "c1"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      page([user("msg0", 5)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    const entry = entryOf(host, ROOT);
+    expect(entry?.list).toEqual([user("msg0", 5), user("msg1", 10), assistant("msg2", 20, 21)]);
+    expect(entry?.oldest).toEqual({ id: "msg0", time: 5 });
+    expect(entry?.newest).toEqual({ id: "msg2", time: 20 });
+    expect(entry?.count).toBe(3);
+    expect(entry?.complete).toBe(true);
+    expect(entry?.revert).toBe(null);
+    // Two pages, two writes, and the child's empty page is its own single write.
+    expect(host.store(historyName(ROOT)).Version()).toBe(2);
+  });
+
+  it("asks for the transcript newest-first, with order on the first page only", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], "c1"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      page([user("msg0", 5)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(transcripts(host)).toEqual([
+      HEAD,
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      `/api/session/${CHILD}/message?limit=200&order=desc`,
+    ]);
+  });
+
+  it("adopts a complete entry and fetches only what is newer than its newest", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg1", 10)],
+      oldest: { id: "msg1", time: 10 },
+      newest: { id: "msg1", time: 10 },
+      count: 1,
+      complete: true,
+      revert: null,
+    });
+    host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "older"));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(transcripts(host)).toEqual([HEAD, `/api/session/${CHILD}/message?limit=200&order=desc`]);
+    const entry = entryOf(host, ROOT);
+    expect(entry?.list).toEqual([user("msg1", 10), user("msg2", 30)]);
+    expect(entry?.complete).toBe(true);
+  });
+
+  it("pages nothing while the panel is closed or the window hidden", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    await settle();
+
+    expect(transcripts(host)).toEqual([]);
+    expect(entryOf(host, ROOT)?.count).toBe(0);
+
+    host.show(false);
+    data.panel(true);
+    await settle();
+    expect(transcripts(host)).toEqual([]);
+
+    host.show(true);
+    await settle();
+    expect(transcripts(host)).toEqual([HEAD, `/api/session/${CHILD}/message?limit=200&order=desc`]);
+  });
+
+  it("drops a held entry whose revert changed, and pages it again", async () => {
+    const seed = familyOf();
+    const { host, data, settle } = setup({
+      ...seed,
+      seed: (stub) => {
+        seed.seed?.(stub);
+        stub.answer(ROOT_GET, answer({ id: ROOT, revert: { messageID: "msg9" } }));
+      },
+    });
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg1", 10)],
+      oldest: { id: "msg1", time: 10 },
+      newest: { id: "msg1", time: 10 },
+      count: 1,
+      complete: true,
+      revert: { messageID: "msg1" },
+    });
+    const seeded = host.store(historyName(ROOT)).Version();
+    host.answer(HEAD, page([user("msg2", 30)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // The entry was released to empty and then written again from the head, and the old array was
+    // never merged into the new one.
+    expect(host.store(historyName(ROOT)).Version()).toBe(seeded + 2);
+    expect(entryOf(host, ROOT)?.list).toEqual([user("msg2", 30)]);
+    expect(entryOf(host, ROOT)?.revert).toEqual({ messageID: "msg9" });
+  });
+
+  it("drops a held entry whose head no longer carries its newest message", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg0", 5), user("msg1", 10)],
+      oldest: { id: "msg0", time: 5 },
+      newest: { id: "msg1", time: 10 },
+      count: 2,
+      complete: true,
+      revert: null,
+    });
+    host.answer(HEAD, page([user("msg2", 30)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(entryOf(host, ROOT)?.list).toEqual([user("msg2", 30)]);
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+  });
+
+  it("stops the pager whose entry another window moved while its page was on the wire", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([assistant("msg2", 20, 21), user("msg1", 10)], "c1"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      page([user("msg0", 5)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    let moved = false;
+    host.tap((path) => {
+      if (moved || !path.includes("cursor=c1")) return;
+      moved = true;
+      // Another window finished the walk while this page was in flight.
+      host.store(historyName(ROOT)).Set({
+        list: [user("msg0", 5), user("msg1", 10), assistant("msg2", 20, 21)],
+        oldest: { id: "msg0", time: 5 },
+        newest: { id: "msg2", time: 20 },
+        count: 3,
+        complete: true,
+        revert: null,
+      });
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(moved).toBe(true);
+    expect(entryOf(host, ROOT)?.oldest).toEqual({ id: "msg0", time: 5 });
+    expect(entryOf(host, ROOT)?.count).toBe(3);
+  });
+
+  it("drops a page whose family changed while it was on the wire", async () => {
+    const other = "ses_other";
+    const { host, data, settle } = setup({
+      sessions: [session(ROOT, undefined), session(other, undefined)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(FAMILY, page([], undefined));
+        stub.answer(`/api/session/${other}`, answer({ id: other }));
+        stub.answer(`/api/session?parentID=${other}&limit=200`, page([], undefined));
+      },
+    });
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.tap((path) => {
+      if (path === HEAD) host.routeTo(other);
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(entryOf(host, ROOT)?.count).toBe(0);
+    expect(data.family()?.root.id).toBe(other);
+  });
+});
+
+describe("the holder registry", () => {
+  it("adds this window's token on mount and keeps the family's window out of the entry", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    await settle();
+
+    expect(host.store("fleet.holders.v1").Get()).toEqual({ [ROOT]: ["token-1"] });
+  });
+
+  it("prunes the tokens the host's window count says cannot all be live", async () => {
+    const { host, data, settle } = setup({ ...familyOf(), hostWindows: 2 });
+    host.answer(HEAD, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    await settle();
+
+    // A window that died without disposing left its token behind.
+    host.store("fleet.holders.v1").Set({ [ROOT]: ["dead", "token-1", "dead2"] });
+    host.closeWindow(1);
+
+    expect(host.store("fleet.holders.v1").Get()).toEqual({ [ROOT]: ["token-1"] });
+  });
+
+  it("releases the family's entries when the last window leaves, naming its members", async () => {
+    const watcher = "ses_watcher";
+    const { host, data, settle } = setup({
+      ...familyOf(),
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(watcher, undefined)],
+      routed: ROOT,
+    });
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session?parentID=${watcher}&limit=200`, page([], undefined));
+    host.answer(`/api/session/${watcher}`, answer({ id: watcher }));
+    host.answer(
+      `/api/session?parentID=${ROOT}&limit=200`,
+      page([answer({ id: CHILD, parentID: ROOT })], undefined),
+    );
+    data.start();
+    data.panel(true);
+    await settle();
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+
+    // Another window shows the family, so this one only takes its token out.
+    host.store("fleet.holders.v1").Set({ [ROOT]: ["token-1", "other"] });
+    host.routeTo(watcher);
+    await settle();
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+
+    // Now it is the last one: the root and the child the list names are released.
+    host.routeTo(ROOT);
+    await settle();
+    host.store("fleet.holders.v1").Set({ [ROOT]: ["token-1"] });
+    host.routeTo(watcher);
+    await settle();
+
+    // This window now shows the watcher's family, and its own token went with it.
+    expect(host.store("fleet.holders.v1").Get()).toEqual({ [watcher]: ["token-1"] });
+    expect(entryOf(host, ROOT)?.count).toBe(0);
+    expect(entryOf(host, CHILD)?.count).toBe(0);
+  });
+
+  it("reaps a member the family list no longer names", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+    expect(entryOf(host, CHILD)?.count).toBe(0);
+
+    // The child leaves the list: the next read of the family drops its entry.
+    host.answer(FAMILY, page([], undefined));
+    host.change(ROOT);
+    await settle();
+
+    expect(data.family()?.children).toEqual([]);
+    expect(host.store(historyName(CHILD)).Get()).toMatchObject({ count: 0, complete: false });
+  });
+});
+
+describe("a reconnect", () => {
+  it("invalidates the reads and re-validates every held head once", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+    const before = transcripts(host).length;
+
+    host.connected.fire(false);
+    host.connected.fire(true);
+    await settle();
+
+    expect(host.invalidations()).toEqual(["/api/session"]);
+    // Only the root's entry holds messages, so only its head is read again.
+    expect(transcripts(host)).toEqual([
+      HEAD,
+      `/api/session/${CHILD}/message?limit=200&order=desc`,
+      HEAD,
+    ]);
+    expect(transcripts(host).length).toBe(before + 1);
+    expect(entryOf(host, ROOT)?.list).toEqual([user("msg1", 10)]);
+  });
+});
+
+describe("the versioned reads", () => {
+  it("never reads a resource without a version, and keys the inbox by messagesVersion", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${ROOT}/permission`, { data: [{ id: "per_1" }] });
+    data.start();
+    await settle();
+
+    expect(data.session.permission.list("ses_unknown")).toBeUndefined();
+    expect(data.session.permission.list(ROOT)?.length).toBe(1);
+    expect(host.resourceReads()).toEqual([
+      { path: `/api/session/${ROOT}/permission`, version: "0:1" },
+    ]);
+  });
+
+  it("reads a diff once per range, and reads a rejected range as unknown", async () => {
+    const { host, data } = setup(familyOf());
+    const path = `/api/session/${ROOT}/diff?from=msg1&to=msg3`;
+    host.answer(path, { data: [{ file: "a.ts", additions: 2, deletions: 1 }] });
+
+    expect(data.diff(ROOT, { from: "msg1", to: "msg3", at: 7 })?.length).toBe(1);
+    expect(data.diff(ROOT, { from: "msg1", to: "msg3", at: 7 })?.length).toBe(1);
+    expect(host.resourceReads()).toEqual([{ path, version: "0:7" }]);
+
+    // The range spans a location change: the server refuses it, and unknown is not "no files".
+    host.refuse(`/api/session/${ROOT}/diff?from=msg1&to=msg9`);
+    expect(data.diff(ROOT, { from: "msg1", to: "msg9", at: 9 })).toBeUndefined();
+  });
+});
+
+describe("the records the model reads", () => {
+  it("hands the bundle the raw token counts, and sums nothing itself", async () => {
+    const tokens = { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } };
+    const { host, data, settle } = setup({
+      sessions: [session(ROOT, undefined)],
+      seed: (stub) => {
+        stub.answer(
+          ROOT_GET,
+          answer({
+            id: ROOT,
+            agent: "build",
+            title: "Port",
+            tokens,
+            idle: 500,
+            outcome: "succeeded",
+          }),
+        );
+        stub.answer(FAMILY, page([], undefined));
+      },
+    });
+    host.answer(HEAD, page([user("msg1", 10), assistant("msg2", 20, 21)], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    const family = data.family();
+    expect(family === undefined).toBe(false);
+    if (family === undefined) return;
+    expect(data.session.get(ROOT)?.tokens).toEqual(tokens);
+    const input: FleetReadInput = {
+      data,
+      root: family.root,
+      children: [...family.children],
+      descendants: [...family.descendants],
+      currentID: family.currentID,
+      connected: family.connected,
+      complete: family.complete,
+      lines: () => undefined,
+      prices: undefined,
+    };
+    const view = buildFleetRead(input);
+    // 10 + 5 + 2 + 3 + 1: `tokenTotal` in the bundle, never a number this adapter produced.
+    expect(view.root.tokens?.total).toBe(21);
+    expect(view.root.status).toBe("done");
+  });
+});
+
+describe("the adapter's own shape", () => {
+  it("keeps no timer, TTL, size cap or owner key", async () => {
+    const source = await import("node:fs/promises").then((fs) =>
+      fs.readFile(new URL("../../../gui/lib/fleet/data.js", import.meta.url), "utf8"),
+    );
+
+    for (const banned of [
+      "setTimeout",
+      "setInterval",
+      "setImmediate",
+      "requestAnimationFrame",
+      "Date.now",
+      "performance.now",
+      "Math.random",
+    ]) {
+      expect(source.includes(banned)).toBe(false);
+    }
+    // Read-only: no mutating request is ever sent.
+    expect(source.includes('"POST"')).toBe(false);
+    expect(source.includes('"PUT"')).toBe(false);
+    expect(source.includes('"DELETE"')).toBe(false);
+  });
+});
