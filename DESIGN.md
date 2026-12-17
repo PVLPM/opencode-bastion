@@ -641,7 +641,9 @@ labels and axis, which is why the panel is usable at 320px.
   OpenCode's recorded cost wins; a zero-cost request is estimated from the host's
   own model rates, else models.dev list prices, applying the request's own
   context tier. The session total is the reported cumulative cost plus estimates
-  for its loaded zero-cost requests. `~` marks a value with estimates. The cost
+  for its loaded zero-cost requests. `~` marks a value with estimates; the 2.6
+  GUI has no price source and draws only a cost the host reported, so it marks
+  nothing. The cost
   tooltip says the value covers loaded messages and may be incomplete: title,
   generate and reverted usage has no message, so token totals are not a
   completeness proof. If a zero-cost request cannot be priced, cost is absent

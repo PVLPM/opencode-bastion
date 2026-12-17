@@ -29,6 +29,7 @@ them globally or substitute newer `npx` copies.
 | --- | --- |
 | `pnpm build` | Vite bundles: the Desktop GUI bundle plus the server, RPC and TUI parts |
 | `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm check:gui` | `tsc --noEmit` over `gui/`, against the vendored contract declarations |
 | `pnpm test` | Vitest: model (node) and DOM (happy-dom) projects |
 | `pnpm test:watch` | Vitest in watch mode |
 | `pnpm lint` | Oxlint with `.oxlintrc.json` and the vendored anti-slop plugin |
@@ -36,7 +37,7 @@ them globally or substitute newer `npx` copies.
 | `pnpm format:check` | Biome format check |
 | `pnpm knip` | Unused files, exports and dependencies |
 | `pnpm dup:check` | jscpd over `src` |
-| `pnpm verify` | The full gate: format check, lint, Knip, jscpd, typecheck, tests, build |
+| `pnpm verify` | The full gate: format check, lint, Knip, jscpd, typecheck, `check:gui`, tests, build |
 
 Run `pnpm verify` before a commit. During work, targeted runs are fine:
 `pnpm exec vitest run test/modules/agent-fleet/model/lanes.test.ts`,
@@ -139,6 +140,56 @@ For a manual Desktop check of a packed tarball instead of this folder, run
 `opencode.jsonc` before rewriting the plugin entry. `pwsh
 scripts/desktop-dev-restore.ps1` restores that backup and removes the extracted
 package; restart Desktop after either.
+
+## OpenCode 2.6 and later: the `gui/` folder
+
+Desktop 2.6 dropped the Solid GUI API that `dist/gui-experimental.cjs` is built
+on and loads desktop plugins as a Psychoscript folder instead, so on 2.6 the
+Desktop half is `gui/`: `plugin.toml` plus plain CommonJS, run by the host's Rune
+interpreter. It is a second package (`opencode-bastion-gui`); the root package
+keeps the server part, the TUI and the stored settings, so a 2.6 window wants
+both.
+
+```sh
+pnpm check:gui                     # tsc over gui/ against gui/types/*.d.ts
+opencode-desktop --plugin-dir /absolute/path/to/repo/gui
+```
+
+A folder install runs at the host's trusted Dev tier, so it is enabled without a
+prompt and receives the `server-write` capability its manifest declares. Its
+type check is the contract, not a guess: `gui/types/` holds the host's own
+declarations (see `gui/types/NOTICE.md`).
+
+### Smoke it without a window
+
+The windowed launch cannot be scripted while an instance is already open: the
+second process hands its arguments to the first and prints nothing. Do not kill
+that instance. The app's Rune tooling runs headlessly instead, and a headless run
+boots the plugin:
+
+```sh
+"$LOCALAPPDATA/Programs/@opencode-aidesktop/opencode-desktop.exe" \
+  --snap D:/tmp/bastion.png --scene session \
+  --user-data-dir D:/tmp/bastion-appdata \
+  --plugin-dir D:/path/to/repo/gui --plugin-index
+```
+
+`--plugin-index` writes to stderr. A load that worked reads:
+
+- `plugin index: plugin: opencode-bastion-gui 0.1.0 (contract 1.20, Dev, On) from <the folder>` —
+  the manifest was accepted, the folder is a Dev-tier plugin and it is on.
+- `plugin index: settings search: Bastion › opencode-bastion-gui.bastion › Agent Fleet ...` and the
+  same line for Resource Monitor — the settings page and its two rows registered. The page itself
+  is in the settings nav under **Bastion** (`--scene plugin-inspector` shows it).
+- `plugin opencode-bastion-gui: Bastion could not read the module settings ... answered 0` — the
+  expected line in a scene, which has no server: the panel, pill, command, menu row and header
+  slot wait for the first settings answer, so a scene never registers them. Anything else on that
+  line, or any unknown-prop, missing-capability or manifest error, is a real failure.
+- No other line means the plugin loaded and every prop it drew with was accepted.
+
+To see the five contributions that wait for the settings, load the folder in a
+real 2.6 window with `opencode-bastion` installed in its `plugins` list, so the
+server part answers the RPC.
 
 ## Adding a host capability
 
