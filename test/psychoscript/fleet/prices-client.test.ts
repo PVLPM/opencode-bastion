@@ -311,7 +311,7 @@ describe("createFleetPrices", () => {
     expect(network.calls()).toEqual([["openai"]]);
   });
 
-  it("asks only for the providers another family's answer left out", async () => {
+  it("asks only for the missing provider, and draws nothing until it answers", async () => {
     const network = fakeTransport();
     network.answer(answerFor(["anthropic", "openai"]));
     const client = createClient(network);
@@ -328,13 +328,14 @@ describe("createFleetPrices", () => {
     });
 
     // A family that overlaps in one provider asks for the entry it is missing, not for its set, and
-    // draws the entry it already holds while that call is out.
+    // draws nothing while that call is out: the shared provider alone would price the route whose own
+    // body is missing through the canonical fallback, at a rate the whole table never gives it.
     network.answer(answerFor(["mistral"]));
     const anthropicAndMistral = [
       needingEstimate("ses_anthropic", "anthropic"),
       needingEstimate("ses_mistral", "mistral"),
     ];
-    expect(client.prices(fakeData(), anthropicAndMistral)).toEqual({ anthropic: ENTRY });
+    expect(client.prices(fakeData(), anthropicAndMistral)).toBeUndefined();
     await settle();
 
     expect(network.calls()).toEqual([["anthropic", "openai"], ["mistral"]]);
@@ -410,15 +411,112 @@ describe("createFleetPrices", () => {
     expect(client.prices(fakeData(), family)).toBeUndefined();
     await settle();
 
-    // The entry that answered is drawn for the whole family; the provider models.dev does not list
-    // stays this family's unknown, not a reason for its renders to put another call out.
+    // The entry that answered is drawn for the family: a provider the server answered without is
+    // models.dev not listing it, not an unanswered one, and is no reason to put the call out again.
     expect(client.prices(fakeData(), family)).toEqual({ openai: ENTRY });
     expect(client.prices(fakeData(), family)).toEqual({ openai: ENTRY });
     expect(network.calls()).toEqual([["mystery", "openai"]]);
 
     // The next mount is a new client, and it asks for the entry it still does not hold.
-    expect(createClient(network, store).prices(fakeData(), family)).toEqual({ openai: ENTRY });
+    expect(createClient(network, store).prices(fakeData(), family)).toBeUndefined();
     expect(network.calls()).toEqual([["mystery", "openai"], ["mystery"]]);
+  });
+
+  it("prices the providers models.dev lists, and leaves the one it does not unpriced", async () => {
+    const network = fakeTransport();
+    network.answer(answerFor(["anthropic", "openai"]));
+    const client = createClient(network);
+    const family = [
+      needingEstimate("ses_mystery", "mystery"),
+      needingEstimate("ses_anthropic", "anthropic"),
+      needingEstimate("ses_openai", "openai"),
+    ];
+
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    await settle();
+
+    // The member whose provider models.dev leaves unlisted has no estimate of its own; the family's
+    // others are priced from the answer, as 0.2.2 priced them from its whole table.
+    expect(client.prices(fakeData(), family)).toEqual({ anthropic: ENTRY, openai: ENTRY });
+    expect(network.calls()).toEqual([["anthropic", "mystery", "openai"]]);
+  });
+
+  it("asks only for the provider a family gains, not the ids an earlier attempt covered", async () => {
+    const network = fakeTransport();
+    network.hold();
+    const client = createClient(network);
+    const openai = [needingEstimate("ses_openai", "openai")];
+
+    expect(client.prices(fakeData(), openai)).toBeUndefined();
+    network.reject(0, new Error("prices.unavailable"));
+    await settle();
+    expect(network.calls()).toEqual([["openai"]]);
+
+    // The family gained a provider. What this client remembers is the id it sent, so only the id it
+    // never sent goes on the wire — the failed one is not put out again by the mounted panel.
+    const both = [...openai, needingEstimate("ses_anthropic", "anthropic")];
+    expect(client.prices(fakeData(), both)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"], ["anthropic"]]);
+  });
+
+  it("draws nothing when the call that would answer a gained provider failed", async () => {
+    const network = fakeTransport();
+    network.answer(answerFor(["openai"]));
+    const client = createClient(network);
+    const openai = [needingEstimate("ses_openai", "openai")];
+
+    expect(client.prices(fakeData(), openai)).toBeUndefined();
+    await settle();
+    expect(client.prices(fakeData(), openai)).toEqual({ openai: ENTRY });
+
+    // The family gains a provider and that call fails: unanswered is not the same as unlisted, so the
+    // entry this client holds does not add up to a table for the family it would price.
+    network.hold();
+    const both = [...openai, needingEstimate("ses_anthropic", "anthropic")];
+    expect(client.prices(fakeData(), both)).toBeUndefined();
+    network.reject(0, new Error("prices.unavailable"));
+    await settle();
+
+    expect(client.prices(fakeData(), both)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"], ["anthropic"]]);
+  });
+
+  it("asks for a provider the family gains after this client's attempt failed", async () => {
+    const network = fakeTransport();
+    network.hold();
+    const client = createClient(network);
+    const openai = [needingEstimate("ses_root", "openai")];
+    const switched = [needingEstimate("ses_root", "anthropic")];
+
+    expect(client.prices(fakeData(), openai)).toBeUndefined();
+    network.reject(0, new Error("prices.unavailable"));
+    await settle();
+
+    // The failed id stays this client's own and off the wire; one it never sent is not covered by that
+    // failure, so the mounted panel still asks for the model a session switched to.
+    expect(client.prices(fakeData(), openai)).toBeUndefined();
+    expect(client.prices(fakeData(), switched)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"], ["anthropic"]]);
+  });
+
+  it("prices from its own answer when the shared write is lost", async () => {
+    const network = fakeTransport();
+    network.answer({ table: BODY });
+    // The value never keeps what this client files: writing it is a read then set, and another
+    // window's write landing in between loses this one's.
+    const lost: StoreStub = {
+      Memory: () => ({ Get: () => ({}), Set: () => undefined }),
+    };
+    const client = createClient(network, lost);
+    const family = [needingEstimate("ses_root", "openai")];
+
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    await settle();
+
+    // The provider was asked and answered, and this client remembers its own answer even though the
+    // shared value never took it.
+    expect(client.prices(fakeData(), family)).toEqual(PRICED);
+    expect(network.calls()).toEqual([["openai"]]);
   });
 
   it("keeps the body another window stored when this client's attempt fails later", async () => {
@@ -434,7 +532,8 @@ describe("createFleetPrices", () => {
     expect(other.prices(fakeData(), family)).toBeUndefined();
     network.resolve(1, { table: BODY });
     await settle();
-    expect(client.prices(fakeData(), family)).toEqual(PRICED);
+    // This client's own call is still out, so nothing is drawn yet even though the value holds it.
+    expect(client.prices(fakeData(), family)).toBeUndefined();
 
     // The straggler's failure arrives after the body is filed, and must not erase it.
     network.reject(0, new Error("prices.unavailable"));

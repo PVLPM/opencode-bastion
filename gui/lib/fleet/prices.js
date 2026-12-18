@@ -4,7 +4,7 @@
 // models.dev body decodes — comes from the bundled model (`gui/lib/model.bundle.js`); this file
 // decides only when to ask, and where the answer lives.
 //
-// Three rules run through it (design §4.3):
+// These rules run through it (design §4.3):
 //
 // - **Asked once per provider.** The provider id is the key: `Store.Memory("fleet.prices.v1", {})`
 //   holds one decoded body per provider, and every window reads and writes that one value, so a
@@ -13,12 +13,23 @@
 //   share a provider share its entry, and the value grows only to the providers models.dev lists —
 //   the same bound 0.2.2's server-side whole-table cache had, rather than one body per provider set
 //   the panel has seen.
-// - **One attempt on the wire, and a failure is this client's own.** A wanted list is asked only
-//   while this client has no attempt out, and a list its attempt did not answer — the call failed, or
-//   the body left a provider out because models.dev does not list it — is remembered here rather than
-//   shared, so this client does not ask again on every render while the next mount — a new client —
-//   does, as 0.2.2 did when the server's cache cleared on a failed fetch. The estimate is then simply
-//   absent: the card draws the host's own figure, without the "~" that marks an estimate.
+// - **One attempt on the wire, and a failure is this client's own.** A provider id is asked only
+//   while this client has no attempt out and has never sent that id, and an id its attempt did not
+//   answer — the call failed, or the body left it out because models.dev does not list it — is
+//   remembered here rather than shared, so this client does not ask again on every render while the
+//   next mount — a new client — does, as 0.2.2 did when the server's cache cleared on a failed
+//   fetch. An id the family only gains later, after a failure, was never sent and still is asked.
+// - **A whole table, or none.** A family is priced only from a table that answers every provider its
+//   routes may read once this client knows each of them: either it holds an entry — from the shared
+//   value or from its own attempt — or its own completed answer did not contain that id, which is
+//   models.dev not listing it. Those stay unpriced, exactly as they did from 0.2.2's whole table. A
+//   failed call settles nothing, so that family has no estimate on this mount, which is what 0.2.2
+//   drew after a failed fetch. `resolveTariff` is not subset-monotone, which is why the others wait:
+//   a route whose own provider body is absent falls through to the provider its model resolves to, so
+//   a subset prices a gateway member at its canonical provider's rate, and where models.dev lists the
+//   gateway's model unpriced it draws an estimate the whole table then withdraws. What this client's
+//   own attempts answered is kept here as well, so a shared write another window overwrote still
+//   leaves this client the answer it received.
 // - **Never asked for nothing.** A family the host priced in full names no provider, and the RPC
 //   refuses an empty list (`minItems: 1`): nothing is asked, and nothing is recorded.
 //
@@ -164,30 +175,19 @@ function wantedProviders(data, members) {
 }
 
 /**
- * The providers one render still has to ask about: the wanted ones the shared value does not answer
- * yet, so a provider another family has already fetched is never asked for again.
- *
- * @param {readonly string[]} wanted
- * @param {PriceTable} shared
- * @returns {string[]}
- */
-function unheldProviders(wanted, shared) {
-  return wanted.filter((providerID) => shared[providerID] === undefined);
-}
-
-/**
  * The table this family may be priced from: the wanted providers' entries and no other, so one
- * family's body is never drawn as another's price. Absent while the value answers none of them.
+ * family's body is never drawn as another's price. Absent when it holds none of them — a family whose
+ * every provider models.dev leaves unlisted has no estimate at all.
  *
  * @param {readonly string[]} wanted
- * @param {PriceTable} shared
+ * @param {PriceTable} held
  * @returns {PriceTable | undefined}
  */
-function tableFor(wanted, shared) {
+function tableFor(wanted, held) {
   /** @type {PriceTable} */
   const table = {};
   for (const providerID of wanted) {
-    const entry = shared[providerID];
+    const entry = held[providerID];
     if (entry !== undefined) table[providerID] = entry;
   }
   return Object.keys(table).length === 0 ? undefined : table;
@@ -196,42 +196,69 @@ function tableFor(wanted, shared) {
 /**
  * The window's one client, created where the panel mounts its view. What it shares through `store`
  * belongs to every window — the decoded body of each provider that answered — while the in-flight
- * guard and the wanted lists it has asked for belong to this object. That is what keeps this panel's
- * renders off the wire after a failure or an answer that left a provider out, and what lets the next
- * mount — a new client — ask again.
+ * guard, the ids it has sent and what its own attempts answered belong to this object. That is what
+ * keeps this panel's renders off the wire after a failure or an answer that left a provider out, what
+ * lets the next mount — a new client — ask again, and what keeps a lost shared write from hiding an
+ * answer this client already holds.
  *
  * @param {FleetPricesOptions} options
  * @returns {FleetPrices}
  */
 function createFleetPrices(options) {
   const answers = options.store.Memory(PRICES, NO_PROVIDERS);
-  /** The wanted list whose call is on the wire: at most one attempt of this client's is ever out. */
-  /** @type {string | undefined} */
+  /**
+   * The ids the one attempt this client has on the wire names, or nothing while none is out.
+   *
+   * @type {string[] | undefined}
+   */
   let asking;
   /**
-   * The wanted lists this client has put on the wire. Never shared, so a render stays off it after an
-   * attempt that answered nothing for a provider, while a client created later — a re-mounted panel,
-   * another window — asks again.
+   * The provider ids this client has put on the wire. Never shared, so a render stays off it after an
+   * attempt that answered nothing for an id, while a client created later — a re-mounted panel,
+   * another window — asks again. Recorded per id rather than per wanted list, so a family whose list
+   * only changes shape asks for the ids it never sent and for no other.
    *
    * @type {Set<string>}
    */
   const asked = new Set();
+  /**
+   * The ids this client's own completed answers did not contain: models.dev does not list them, so
+   * they are unpriced rather than unanswered, and they neither hold this family's table back nor are
+   * sent again. A failed call settles nothing here — those ids stay unanswered for this mount.
+   *
+   * @type {Set<string>}
+   */
+  const absent = new Set();
+  /**
+   * What this client's own attempts answered, per provider. The shared value is the app's one answer,
+   * but writing it is a read then set: another window's write landing in between loses this one's, and
+   * since `asked` remembers the id this client would never ask for it again.
+   *
+   * @type {PriceTable}
+   */
+  const local = {};
 
   /**
    * Ends the attempt with the body it decoded to, or with nothing. Every provider the body answered
-   * takes an entry in the shared value, and one another window already filed there is kept: the value
-   * is the answer per provider, not per call.
+   * takes an entry here and in the shared value, and one another window already filed there is kept:
+   * the value is the answer per provider, not per call. An id the body left out was asked and answered
+   * as unlisted, so it is remembered as unpriced; a body that never arrived answered nothing.
    *
    * @param {PriceTable | undefined} table
    */
   function settle(table) {
+    const sent = asking;
     asking = undefined;
     if (table !== undefined) {
+      for (const providerID of sent ?? []) {
+        if (table[providerID] === undefined) absent.add(providerID);
+      }
       // Read the value at the write: an entry another window filed meanwhile is merged, not lost.
       const shared = answers.Get();
       /** @type {PriceTable | undefined} */
       let merged;
       for (const [providerID, entry] of Object.entries(table)) {
+        if (local[providerID] === undefined) local[providerID] = entry;
         if (shared[providerID] !== undefined) continue;
         merged ??= { ...shared };
         merged[providerID] = entry;
@@ -243,12 +270,12 @@ function createFleetPrices(options) {
 
   return Object.freeze({
     /**
-     * What this family's estimate may use, asking the server for every wanted provider the shared
-     * value does not answer yet and this client has not already asked about. Safe to call from a
-     * render of the panel that owns this client: one attempt of its own is on the wire at a time, an
-     * answered provider is never asked for again, a wanted list this client already asked is asked
-     * again by the next mount rather than by the next render, and a provider that arrives while
-     * another attempt is out is asked by the redraw the settle fires.
+     * What this family's estimate may use, asking the server for every wanted provider neither the
+     * shared value nor this client answers yet and this client has not sent. Safe to call from a
+     * render of the panel that owns this client: one attempt of its own is on the wire at a time, a
+     * provider it already sent is never sent again, a family whose list only changes shape is asked
+     * for the ids it gained, and a provider that arrives while another attempt is out is asked by the
+     * redraw the settle fires.
      *
      * @param {FleetReadData} data
      * @param {Members} members
@@ -257,23 +284,33 @@ function createFleetPrices(options) {
     prices(data, members) {
       const wanted = wantedProviders(data, members);
       // The RPC refuses a list shorter than one id, and a family with nothing to price has no id to
-      // name: it is never asked, and nothing is recorded for it.
+      // name: it is never asked, and nothing is recorded for it. An id `wantedProviders` dropped —
+      // unnameable, or past the cap — is not wanted at all, so it neither blocks a table nor prices.
       if (wanted.length === 0) return undefined;
-      const shared = answers.Get();
-      const missing = unheldProviders(wanted, shared);
-      // One attempt at a time, and one per wanted list on this client: a list that answered without a
-      // provider — models.dev does not list it — leaves that one entry unknown, and is no reason for
-      // the next render to put the same call out again.
-      const key = JSON.stringify(wanted);
-      if (missing.length > 0 && asking === undefined && !asked.has(key)) {
-        asking = key;
-        asked.add(key);
-        void options.transport.getPrices(missing).then(
+      // The shared value holds the same body this client's own attempt would for a provider, so the
+      // order only decides which of two equal answers is read.
+      const held = { ...local, ...answers.Get() };
+      // The ids this client cannot price yet: no entry from either value, and no answer of its own
+      // saying models.dev does not list them. One of these left is what a subset would price wrongly.
+      const missing = wanted.filter(
+        (providerID) => held[providerID] === undefined && !absent.has(providerID),
+      );
+      // Only the ids this client has never put on the wire: a family that gains a provider asks for
+      // the one it gained, never again for the ids an earlier attempt already covered.
+      const toAsk = missing.filter((providerID) => !asked.has(providerID));
+      if (toAsk.length > 0 && asking === undefined) {
+        asking = toAsk;
+        for (const providerID of toAsk) asked.add(providerID);
+        void options.transport.getPrices(toAsk).then(
           (answer) => settle(parsePriceTable(tableOf(answer))),
           () => settle(undefined),
         );
       }
-      return tableFor(wanted, shared);
+      // One wanted provider still unanswered — or this client's attempt still out — and the family has
+      // no table it may be priced from: a subset prices a route whose own body is absent through the
+      // canonical fallback, at a rate the whole table would not give it.
+      if (missing.length > 0 || asking !== undefined) return undefined;
+      return tableFor(wanted, held);
     },
   });
 }
