@@ -21,9 +21,10 @@
 //   `messagesVersion` it saw and the adapter re-reads that session once; a message the read shows
 //   completed is the read's, so what the events knew about it is dropped there and no event is what
 //   does it. A part one read carried and a later read of the same message does not belongs to an
-//   attempt that is gone, so the later read drops it too. The route is the adapter's own record, so
-//   another family clears the projection when the route moves rather than when an event happens to
-//   name it.
+//   attempt that is gone, so the later read drops it too, and forgets the events it applied with it,
+//   so a retry that reuses that place still shows from its own first event. The route is the
+//   adapter's own record, so another family clears the projection when the route moves rather than
+//   when an event happens to name it.
 //
 // The event payload shapes are the design's assumed ones (§3.4.2, read off the public session-event
 // manifest); the live probe (T3b) confirms them against the real host. Every one is read through
@@ -91,6 +92,20 @@ function toolKey(toolID) {
  */
 function lineKey(kind, ordinal) {
   return kind + ":" + ordinal;
+}
+
+/**
+ * The tail every `seen` key of one part shares: its message and the part's own identity, which is the
+ * suffix of the key `toolKey` or `lineKey` spells for it. An event is applied once by its
+ * `(type, message, tool)` key, so the type is the only part that varies, and one part's applied
+ * events are what this tail finds again when a read drops the part.
+ *
+ * @param {string} messageID
+ * @param {string} key the part's overlay key
+ * @returns {string}
+ */
+function seenTail(messageID, key) {
+  return "\n" + messageID + "\n" + key.slice(key.indexOf(":") + 1);
 }
 
 /**
@@ -210,9 +225,9 @@ function laterLine(part, live) {
  * part the read has not published in, and the activity line words the last part, so a tool opened
  * after a reasoning part has to stay after it (P38). `published` names the overlay keys a read has
  * carried, so a part of them a later read of the same message no longer carries is one the step
- * abandoned: that read drops it instead of appending it after its own parts, and forgets the key with
- * it — an event that opens that key again belongs to the new attempt, and shows until a read carries
- * it.
+ * abandoned: that read drops it instead of appending it after its own parts, and forgets the key and
+ * the events it applied with it — the events that open that key again belong to the new attempt, and
+ * show from its first one until a read carries them.
  *
  * @typedef {Readonly<{ parts: Map<string, OverlayPart>, published: Set<string> }>} MessageOverlay
  *
@@ -398,9 +413,9 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const { assistantMessageID: messageID, id: toolID, name } = payload;
     if (messageID === undefined || toolID === undefined) return;
     if (stale(payload.sessionID, messageID)) return;
-    const key = type + "\n" + messageID + "\n" + toolID;
-    if (seen.has(key)) return;
     const place = toolKey(toolID);
+    const key = type + seenTail(messageID, place);
+    if (seen.has(key)) return;
     const overlay = parts.get(payload.sessionID)?.get(messageID);
     const held = overlay === undefined ? undefined : toolAt(overlay, place);
     if (held === undefined) {
@@ -462,11 +477,11 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const { assistantMessageID: messageID, ordinal } = payload;
     if (messageID === undefined || ordinal === undefined) return;
     if (stale(payload.sessionID, messageID)) return;
-    const key = type + "\n" + messageID + "\n" + ordinal;
-    if (seen.has(key)) return;
     /** The part's whole identity: its type and the ordinal its events number it with. */
     const kind = type.startsWith("session.reasoning.") ? "reasoning" : "text";
     const place = lineKey(kind, ordinal);
+    const key = type + seenTail(messageID, place);
+    if (seen.has(key)) return;
     const overlay = parts.get(payload.sessionID)?.get(messageID);
     const held = overlay === undefined ? undefined : lineAt(overlay, place);
     const next = lineState(type, held, at);
@@ -590,6 +605,13 @@ function createFleetLive(ctx, data, defer, onBeam) {
       // The key is the abandoned attempt's, so the next event that opens it is the new one's: keeping
       // it published would drop that part on every read until one carries it.
       overlay.published.delete(key);
+      // The events that opened it are that attempt's too, and this is what forgets them: a new
+      // attempt reuses the place, and its first event would otherwise read as a replay of the old
+      // one's and leave the part showing only from a later event spelled differently.
+      const tail = seenTail(message.id, key);
+      for (const event of seen) {
+        if (event.endsWith(tail)) seen.delete(event);
+      }
     }
     return merged;
   }

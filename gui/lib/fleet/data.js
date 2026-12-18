@@ -447,9 +447,10 @@ function createFleetData(ctx, spawn) {
    * @param {readonly Message[]} list
    * @param {boolean} complete
    * @param {number} requested the instant the request this page came from was issued
+   * @param {RevertMark | null} revert the member's mark at that same instant
    * @returns {void}
    */
-  function write(sessionID, list, complete, requested) {
+  function write(sessionID, list, complete, requested, revert) {
     /** @type {HistoryEntry} */
     const entry = {
       list,
@@ -457,7 +458,10 @@ function createFleetData(ctx, spawn) {
       newest: stampOf(list[list.length - 1]),
       count: list.length,
       complete,
-      revert: markOf(meta.get(sessionID)),
+      // The mark its own request was issued under, never the record's mark now: a revert that landed
+      // while the page was on the wire did not rewrite what that page carries, so stamping it here
+      // would file pre-revert content as post-revert and no later `validate` could drop it.
+      revert,
       requested,
     };
     entries.set(sessionID, entry);
@@ -566,28 +570,31 @@ function createFleetData(ctx, spawn) {
    * One page of the transcript route: `order` on the first page only, `cursor` after it, both at the
    * documented ceiling. A failed read is no page: the walk stops and the next trigger tries again.
    * The page carries the instant its request was issued, taken just before the call, because that is
-   * what orders it against every other page of the session (see `walk`). That instant is the wall
-   * clock: the contract offers no monotonic source (`System.Now` is the wall clock too), so a step
-   * backwards makes pages look earlier than the entry until the clock passes the stamp or the entry
-   * is released or validated. New messages still land; only the replacing of held copies pauses.
+   * what orders it against every other page of the session (see `walk`), and the member's revert mark
+   * as it stood at that same instant: a page describes the state its request asked about, not the one
+   * the record reached while the page was on the wire. That instant is the wall clock: the contract
+   * offers no monotonic source (`System.Now` is the wall clock too), so a step backwards makes pages
+   * look earlier than the entry until the clock passes the stamp or the entry is released or
+   * validated. New messages still land; only the replacing of held copies pauses.
    *
    * @param {string} sessionID
    * @param {string | null} cursor
    * @returns {Promise<Readonly<{ items: readonly Message[], next: string | undefined,
-   *   at: number }> | undefined>}
+   *   at: number, revert: RevertMark | null }> | undefined>}
    */
   async function readPage(sessionID, cursor) {
     const base = SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/message?limit=" + PAGE;
     const path =
       cursor === null ? base + "&order=desc" : base + "&cursor=" + encodeURIComponent(cursor);
     const at = Date.now();
+    const revert = markOf(meta.get(sessionID));
     const answer = await Server.RequestAsync("GET", path);
     if (!answer.ok) return undefined;
     // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`
     // (protocol message.ts:105-115) and every item is one of the session's messages.
     /** @type {PageAnswer<Message>} */
     const body = answer.json;
-    return { items: body.data, next: body.cursor.next, at };
+    return { items: body.data, next: body.cursor.next, at, revert };
   }
 
   /**
@@ -811,18 +818,17 @@ function createFleetData(ctx, spawn) {
    * @param {string} sessionID
    * @param {HistoryEntry} prior
    * @param {readonly Message[]} head
-   * @returns {HistoryEntry}
+   * @returns {void}
    */
   function validate(sessionID, prior, head) {
     const newest = prior.newest?.id;
     const dropped =
       (prior.count > 0 && !sameMark(prior.revert, markOf(meta.get(sessionID)))) ||
       (newest !== undefined && !head.some((message) => message.id === newest));
-    if (!dropped) return prior;
+    if (!dropped) return;
     entries.set(sessionID, EMPTY);
     entryValue(sessionID).Set(EMPTY);
     changed.Fire();
-    return EMPTY;
   }
 
   /**
@@ -836,8 +842,6 @@ function createFleetData(ctx, spawn) {
    */
   async function walk(sessionID, root) {
     const prior = adopt(sessionID);
-    /** What this walk adopted: the prior entry, or the empty one a revert replaced it with. */
-    let base = prior;
     let first = true;
     /** The oldest id this walk last wrote: where it stands, for the rule-4 comparison below. */
     let written = "";
@@ -851,7 +855,7 @@ function createFleetData(ctx, spawn) {
       }
       if (rootID !== root) return;
       if (first) {
-        base = validate(sessionID, prior, page.items);
+        validate(sessionID, prior, page.items);
         first = false;
       } else {
         // Rule 4: the entry moved past this pager while its page was on the wire, so another window
@@ -862,12 +866,15 @@ function createFleetData(ctx, spawn) {
           return;
         }
       }
+      // A session this window stopped showing is not this walk's to write: `forget` dropped its
+      // record and its entry, so writing here would put back an entry nobody holds.
+      if (!entries.has(sessionID)) return;
       /**
-       * The entry as this window last saw it, this window's own writes included: another window's
-       * page reaches this one through `Changed`, which the host delivers asynchronously, so what is
-       * read here is that delivery rather than the store's value at this instant.
+       * The store's value at this instant, read the way `adopt` reads it, and not the mirror the
+       * subscription fills: the host delivers `Changed` asynchronously, so another window's write —
+       * an emptied entry included — can be in the value while the mirror still holds what it replaced.
        */
-      const held = entries.get(sessionID) ?? base;
+      const held = entryValue(sessionID).Get();
       const ids = new Set(held.list.map((message) => message.id));
       const newest = held.newest?.id;
       /** Where the entry's newest sits in this page, or -1 when the page is below it. */
@@ -876,10 +883,10 @@ function createFleetData(ctx, spawn) {
       // list. The held array stays in the middle, the page's newer messages in front of it.
       // Rule 7: a complete entry is caught up at the first id it already holds, so its walk keeps
       // only what is newer and nothing below that id; an incomplete one resumes below its oldest,
-      // which is the history the rest of the page carries. Whether the entry is complete is the held
-      // one's own, never the copy this walk adopted: another window may have released it while this
-      // page was on the wire, and an emptied entry is no finished history — the walk restarts from
-      // the head instead of writing nothing as that session's transcript.
+      // which is the history the rest of the page carries. Whether the entry is complete is the
+      // value's own at this instant: another window may have emptied it while this page was on the
+      // wire, and an emptied entry is no finished history — the walk restarts from the head instead
+      // of writing nothing as that session's transcript.
       const complete = held.complete;
       /** The messages newer than the entry's newest, in chronological order: the head page's own. */
       const newer =
@@ -896,11 +903,13 @@ function createFleetData(ctx, spawn) {
       // A page carries a copy of every message it holds, but it is only as new as the moment its
       // request was issued, and the host's state only moves forward. So a request issued before the
       // entry's own describes an earlier instant: its copies are dropped and the held ones stand, and
-      // the entry keeps its stamp. A request issued at or after it is the entry's own instant or a
-      // later one, which replaces them — that is what lets a step's completion, and a retry's cleared
-      // completion, both land (§3.4.2). Two windows issue on the same clock, so this orders them too,
-      // and a tie — two requests in one millisecond — resolves as replace: both windows read the same
-      // host state at that instant, so either copy describes it.
+      // the entry keeps its stamp and its revert mark, which are that earlier instant's. A request
+      // issued at or after it is the entry's own instant or a later one, which replaces them — that is
+      // what lets a step's completion, and a retry's cleared completion, both land (§3.4.2). Two
+      // windows issue on the same clock, so this orders them too, but a tie — two requests in one
+      // millisecond — is no order at all and resolves as replace: one of the two copies stands, and
+      // nothing says which request saw the later host state, so the last write wins until a page
+      // issued after both lands.
       const earlier = page.at < held.requested;
       const carried = new Map(page.items.map((message) => [message.id, message]));
       const current = held.list.map((message) => {
@@ -909,7 +918,13 @@ function createFleetData(ctx, spawn) {
       });
       const list = [...older.toReversed(), ...current, ...newer];
       const reached = page.next === undefined;
-      write(sessionID, list, complete || reached, earlier ? held.requested : page.at);
+      write(
+        sessionID,
+        list,
+        complete || reached,
+        earlier ? held.requested : page.at,
+        earlier ? held.revert : page.revert,
+      );
       written = list[0]?.id ?? "";
       if (reached || complete) {
         again.delete(sessionID);

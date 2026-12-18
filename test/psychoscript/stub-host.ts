@@ -229,6 +229,11 @@ export interface StubOptions {
   readonly visible?: boolean;
   /** The host's count of open main windows. */
   readonly hostWindows?: number;
+  /**
+   * Holds every `Store.Memory` write's `Changed` until `deliverStoreChanged`, the way the host
+   * reports another window's write: asynchronously, once the writing window's own frame is done.
+   */
+  readonly holdStoreChanged?: boolean;
 }
 
 /** A held `settings.get`: it answers when the test says how it ends, and only then. */
@@ -300,6 +305,12 @@ export interface StubHost {
   /** Rejects the held read at `index`, oldest first: the server stopped before it answered. */
   readonly failRead: (index: number) => void;
   readonly releaseReads: () => void;
+  /** Delivers every `Store.Memory` write held since the last delivery, in the order they happened. */
+  readonly deliverStoreChanged: () => void;
+  /** Holds the next request for `path` until `answerRequest`, the way a page still on the wire is. */
+  readonly holdNextRequest: (path: string) => void;
+  /** Answers the parked request, oldest first, with the answer its path has now. */
+  readonly answerRequest: () => void;
 }
 
 const SETTINGS_CHANGED = "rpc.opencode-bastion.settings.changed";
@@ -321,6 +332,13 @@ export function createStubHost(options: StubOptions): StubHost {
   let failing = options.failReads ?? false;
   let holding = options.holdReads ?? false;
   let reads = 0;
+  /** Whether a write's `Changed` waits for `deliverStoreChanged`, and the deliveries waiting for it. */
+  const storeChangedAsync = options.holdStoreChanged ?? false;
+  /** One delivery per `Set` made while that hold is on, in the order they were written. */
+  const storeChanged: Array<() => void> = [];
+  /** How many requests each path still parks, and the resolvers of the ones parked so far. */
+  const parks = new Map<string, number>();
+  const parked: Array<() => void> = [];
   /** The sessions this window holds, by id, and the one it routes. */
   const sessions = new Map<string, StubSession>();
   for (const session of options.sessions ?? []) sessions.set(session.id, session);
@@ -389,6 +407,10 @@ export function createStubHost(options: StubOptions): StubHost {
         if (JSON.stringify(next) === JSON.stringify(slot.value)) return;
         slot.value = next;
         slot.version += 1;
+        if (storeChangedAsync) {
+          storeChanged.push(() => slot.signal.fire(next));
+          return;
+        }
         slot.signal.fire(next);
       },
       Version: () => slot.version,
@@ -463,6 +485,13 @@ export function createStubHost(options: StubOptions): StubHost {
       asked.push(path);
       askedMethods.push(method);
       hook?.(path);
+      const waiting = parks.get(path) ?? 0;
+      if (waiting > 0) {
+        parks.set(path, waiting - 1);
+        await new Promise<void>((resolve) => {
+          parked.push(resolve);
+        });
+      }
       if (refusals.has(path)) return { ok: false, status: 400, json: undefined };
       const seeded = answers.get(path);
       if (seeded !== undefined) return { ok: true, status: 200, json: seeded };
@@ -598,6 +627,17 @@ export function createStubHost(options: StubOptions): StubHost {
     },
     releaseReads: () => {
       for (const entry of held.splice(0, held.length)) entry.answer();
+    },
+    deliverStoreChanged: () => {
+      for (const deliver of storeChanged.splice(0, storeChanged.length)) deliver();
+    },
+    holdNextRequest: (path) => {
+      parks.set(path, (parks.get(path) ?? 0) + 1);
+    },
+    answerRequest: () => {
+      const answer = parked.shift();
+      if (answer === undefined) throw new Error("no request is parked");
+      answer();
     },
     announce: (settings) => {
       emit(SETTINGS_CHANGED, settings);

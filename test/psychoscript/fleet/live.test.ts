@@ -670,6 +670,44 @@ describe("the live layer", () => {
     expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning", "reasoning"]);
   });
 
+  it("shows the part a retried step opens with a start event at a reused ordinal", async () => {
+    const harness = await started({
+      seed: (host) =>
+        host.answer(
+          HEAD,
+          page(
+            [
+              assistant(
+                MESSAGE,
+                [reasoningPart(1_000, 1_100), reasoningPart(1_200, 1_300)],
+                undefined,
+              ),
+            ],
+            undefined,
+          ),
+        ),
+    });
+    // The read carries a reasoning part at the ordinal the event opened, so it vouches for its key.
+    harness.deliver([lineEvent(REASONING_STARTED, 1)]);
+    expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning", "reasoning"]);
+
+    // A retry rewrites the step: the read that answers it carries one reasoning part, so the part the
+    // events opened belonged to the abandoned attempt, and the events that opened it go with it.
+    harness.host.answer(
+      HEAD,
+      page([assistant(MESSAGE, [reasoningPart(2_000, 2_100)], undefined)], undefined),
+    );
+    harness.host.change(ROOT);
+    await harness.settle();
+    expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning"]);
+
+    // The current attempt starts its own part at that same ordinal. A `started` is the event that
+    // opens one, and it shows now rather than only from a delta the retry happens to spell otherwise.
+    harness.deliver([lineEvent(REASONING_STARTED, 1)]);
+    expect(activity(harness)).toBe("Thinking…");
+    expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning", "reasoning"]);
+  });
+
   it("drops an open line when the route leaves the family and comes back", async () => {
     const harness = await started({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],

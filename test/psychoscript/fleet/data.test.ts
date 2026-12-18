@@ -178,12 +178,19 @@ interface Harness {
   readonly data: FleetData;
   /** Runs every pass the adapter scheduled, in order, until there are none left. */
   readonly settle: () => Promise<void>;
+  /**
+   * Starts the next scheduled pass and hands back its promise without waiting for it. A pass the host
+   * left on the wire keeps running when its page answers, so the test acts while it is between pages.
+   */
+  readonly startNext: () => Promise<void>;
 }
 
 interface Setup {
   readonly sessions?: ReadonlyArray<StubSession>;
   readonly routed?: string;
   readonly hostWindows?: number;
+  /** Holds another window's `Changed` for the shared entries until the test delivers it. */
+  readonly holdStoreChanged?: boolean;
   /** Seeds the server's answers through the stub, before the adapter starts. */
   readonly seed?: (host: StubHost) => void;
 }
@@ -200,6 +207,7 @@ function setup(options: Setup): Harness {
     sessions: options.sessions ?? [session(ROOT, undefined)],
     routed: options.routed ?? ROOT,
     hostWindows: options.hostWindows ?? 1,
+    holdStoreChanged: options.holdStoreChanged ?? false,
   });
   const data = createFleetData(host.ctx, (run) => {
     queue.push(run);
@@ -214,6 +222,11 @@ function setup(options: Setup): Harness {
         if (next === undefined) return;
         await next();
       }
+    },
+    startNext: () => {
+      const next = queue.shift();
+      if (next === undefined) throw new Error("no pass is scheduled");
+      return next();
     },
   };
 }
@@ -233,6 +246,17 @@ const VERSION_B = 902_114_233_445_071;
 /** The two instants the stamp tests use: the entry's own request, and one issued before it. */
 const LATER = 1_700_000_000_000;
 const EARLIER = LATER - 1_500;
+
+/** The value an entry holds once its session is released: present, and describing nothing. */
+const EMPTIED: Json = {
+  list: [],
+  oldest: null,
+  newest: null,
+  count: 0,
+  complete: false,
+  revert: null,
+  requested: 0,
+};
 
 /**
  * Runs one test on a fixed clock, so a page's stamp is the instant the test says it is: the adapter
@@ -729,15 +753,7 @@ describe("the paged walk", () => {
       if (emptied || path !== HEAD) return;
       emptied = true;
       // Another window's revert released the shared entry while this head page was on the wire.
-      host.store(historyName(ROOT)).Set({
-        list: [],
-        oldest: null,
-        newest: null,
-        count: 0,
-        complete: false,
-        revert: null,
-        requested: 0,
-      });
+      host.store(historyName(ROOT)).Set(EMPTIED);
       // Hiding the window ends the walk after that page, so what the entry holds next is the merge's.
       host.show(false);
     });
@@ -761,6 +777,123 @@ describe("the paged walk", () => {
       user("msg2", 30),
     ]);
     expect(entryOf(host, ROOT)?.complete).toBe(true);
+  });
+
+  it("merges against the stored entry, not the copy a late delivery still fills", async () => {
+    // The host reports another window's write when it gets to it, so this window's mirror can still
+    // hold the entry that write replaced.
+    const { host, data, settle } = setup({ ...familyOf(), holdStoreChanged: true });
+    // Another window finished this session's walk: this one adopts a complete entry and catches up.
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg1", 10)],
+      oldest: { id: "msg1", time: 10 },
+      newest: { id: "msg1", time: 10 },
+      count: 1,
+      complete: true,
+      revert: null,
+      requested: EARLIER,
+    });
+    host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "c1"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      page([user("msg0", 5)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.tap((path) => {
+      if (path !== HEAD) return;
+      // Another window's revert emptied the entry while this head page was on the wire, and the
+      // delivery of that write has not reached this window yet.
+      host.store(historyName(ROOT)).Set(EMPTIED);
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // The merge started from the emptied value, so the page it carried is no finished history: the
+    // walk goes on to the session's start instead of writing pre-revert content back as complete.
+    expect(transcripts(host).filter((path) => path.startsWith(`/api/session/${ROOT}/`))).toEqual([
+      HEAD,
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+    ]);
+    expect(entryOf(host, ROOT)?.list).toEqual([
+      user("msg0", 5),
+      user("msg1", 10),
+      user("msg2", 30),
+    ]);
+    expect(entryOf(host, ROOT)?.complete).toBe(true);
+
+    // The write the host had not reported yet catches this window's own copy up to what the walk
+    // merged against: the value the merge read is the one that ends here.
+    host.deliverStoreChanged();
+    expect(data.session.message.list(ROOT)).toEqual([
+      user("msg0", 5),
+      user("msg1", 10),
+      user("msg2", 30),
+    ]);
+  });
+
+  it("keeps the revert mark a page was requested under, so the next head read drops it", async () => {
+    const { host, data, settle, startNext } = setup(familyOf());
+    const older = `/api/session/${ROOT}/message?limit=200&cursor=c1`;
+    host.answer(HEAD, page([user("msg1", 10)], "c1"));
+    host.answer(older, page([user("msg0", 5)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    // The family pass commits the root's record, which stages no revert, and queues the walk.
+    await startNext();
+    // The walk's head page answers at once; its second page is the one left on the wire.
+    host.holdNextRequest(older);
+    const parked = startNext();
+    // The revert lands while that page is out. Only a read of the family moves the record, so this is
+    // the revert arriving between one page's request and its merge.
+    host.answer(ROOT_GET, answer({ id: ROOT, revert: { messageID: "msg1" } }));
+    host.change(ROOT);
+    await settle();
+    host.answerRequest();
+    await parked;
+    await settle();
+
+    // The page was requested before the revert, so the entry it wrote keeps that era's mark: the
+    // newer revert is never stamped onto content gathered before it.
+    expect(entryOf(host, ROOT)).toMatchObject({ count: 2, complete: true, revert: null });
+
+    // And so the next head read drops the entry and pages the session again: the revert rewrote the
+    // history, and what was gathered before it is not part of the new one.
+    host.answer(HEAD, page([user("msg1", 30)], undefined));
+    host.change(ROOT);
+    await settle();
+
+    expect(entryOf(host, ROOT)?.list).toEqual([user("msg1", 30)]);
+    expect(entryOf(host, ROOT)).toMatchObject({ count: 1, revert: { messageID: "msg1" } });
+  });
+
+  it("stops a walk whose session left the family while its page was on the wire", async () => {
+    const { host, data, settle, startNext } = setup(grandchildFamily());
+    const older = `/api/session/${GRANDCHILD}/message?limit=200&cursor=g1`;
+    host.answer(GRANDCHILD_HEAD, page([assistant("msg_g", 10, 11, FREE_TOKENS)], "g1"));
+    host.answer(older, page([user("msg_older", 5)], undefined));
+    data.start();
+    data.panel(true);
+    // The family pass names the root, its child and the child's own subagent, and queues their walks.
+    await startNext();
+    host.holdNextRequest(older);
+    await startNext();
+    await startNext();
+    const parked = startNext();
+    // The subagent leaves the list while that page is out, so the read that drops it releases its
+    // entry and this window no longer holds it.
+    host.answer(nestedOf(CHILD), page([], undefined));
+    host.change(ROOT);
+    await settle();
+    const released = host.store(historyName(GRANDCHILD)).Version();
+    host.answerRequest();
+    await parked;
+    await settle();
+
+    // The released entry stands: the walk writes nothing back into a session the family dropped.
+    expect(host.store(historyName(GRANDCHILD)).Version()).toBe(released);
+    expect(entryOf(host, GRANDCHILD)?.count).toBe(0);
   });
 
   it("takes no copy from the answer to a request issued before the entry's", async () => {
