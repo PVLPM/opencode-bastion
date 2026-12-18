@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   type FleetReadData,
@@ -221,6 +221,31 @@ function setup(options: Setup): Harness {
 /** The names the adapter wrote: `fleet.history.v1.<server>|<session>`, one per session. */
 function historyName(sessionID: string): string {
   return `fleet.history.v1.${SERVER}|${sessionID}`;
+}
+
+/**
+ * One `messagesVersion` as the 2.6 host reports it: a hash of the session's messages
+ * (session.rs:372-404), so its numeric order says nothing about which read is the later one.
+ */
+const VERSION_A = 7_310_445_902_114_233;
+const VERSION_B = 902_114_233_445_071;
+
+/** The two instants the stamp tests use: the entry's own request, and one issued before it. */
+const LATER = 1_700_000_000_000;
+const EARLIER = LATER - 1_500;
+
+/**
+ * Runs one test on a fixed clock, so a page's stamp is the instant the test says it is: the adapter
+ * stamps every page with `Date.now()` taken just before its request goes out.
+ */
+async function withClock<T>(ms: number, run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(ms);
+    return await run();
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 /** One session's shared entry, as another window would read it. */
@@ -486,28 +511,31 @@ describe("the family read", () => {
 
 describe("the paged walk", () => {
   it("writes one complete page per Set, with the ends and the count that describe it", async () => {
-    const { host, data, settle } = setup(familyOf());
-    host.answer(HEAD, page([assistant("msg2", 20, 21), user("msg1", 10)], "c1"));
-    host.answer(
-      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
-      page([user("msg0", 5)], undefined),
-    );
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
-    data.start();
-    data.panel(true);
-    await settle();
+    await withClock(LATER, async () => {
+      const { host, data, settle } = setup(familyOf());
+      host.answer(HEAD, page([assistant("msg2", 20, 21), user("msg1", 10)], "c1"));
+      host.answer(
+        `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+        page([user("msg0", 5)], undefined),
+      );
+      host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+      data.start();
+      data.panel(true);
+      await settle();
 
-    const entry = entryOf(host, ROOT);
-    expect(entry?.list).toEqual([user("msg0", 5), user("msg1", 10), assistant("msg2", 20, 21)]);
-    expect(entry?.oldest).toEqual({ id: "msg0", time: 5 });
-    expect(entry?.newest).toEqual({ id: "msg2", time: 20 });
-    expect(entry?.count).toBe(3);
-    expect(entry?.complete).toBe(true);
-    expect(entry?.revert).toBe(null);
-    // The session's own `messagesVersion`, read before the head page was asked for.
-    expect(entry?.version).toBe(1);
-    // Two pages, two writes, and the child's empty page is its own single write.
-    expect(host.store(historyName(ROOT)).Version()).toBe(2);
+      const entry = entryOf(host, ROOT);
+      expect(entry?.list).toEqual([user("msg0", 5), user("msg1", 10), assistant("msg2", 20, 21)]);
+      expect(entry?.oldest).toEqual({ id: "msg0", time: 5 });
+      expect(entry?.newest).toEqual({ id: "msg2", time: 20 });
+      expect(entry?.count).toBe(3);
+      expect(entry?.complete).toBe(true);
+      expect(entry?.revert).toBe(null);
+      // The instant the request the held copies came from was issued: the only thing that orders two
+      // copies of one message.
+      expect(entry?.requested).toBe(LATER);
+      // Two pages, two writes, and the child's empty page is its own single write.
+      expect(host.store(historyName(ROOT)).Version()).toBe(2);
+    });
   });
 
   it("asks for the transcript newest-first, with order on the first page only", async () => {
@@ -538,7 +566,7 @@ describe("the paged walk", () => {
       count: 1,
       complete: true,
       revert: null,
-      version: 0,
+      requested: EARLIER,
     });
     // `msg0` is older than what the entry holds: a catch-up stops at `msg1` and never takes it.
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10), user("msg0", 5)], "older"));
@@ -609,7 +637,7 @@ describe("the paged walk", () => {
       count: 1,
       complete: true,
       revert: { messageID: "msg1" },
-      version: 0,
+      requested: EARLIER,
     });
     const seeded = host.store(historyName(ROOT)).Version();
     host.answer(HEAD, page([user("msg2", 30)], undefined));
@@ -634,7 +662,7 @@ describe("the paged walk", () => {
       count: 2,
       complete: true,
       revert: null,
-      version: 0,
+      requested: EARLIER,
     });
     host.answer(HEAD, page([user("msg2", 30)], undefined));
     host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
@@ -666,7 +694,7 @@ describe("the paged walk", () => {
         count: 3,
         complete: true,
         revert: null,
-        version: 1,
+        requested: LATER,
       });
     });
     data.start();
@@ -678,72 +706,101 @@ describe("the paged walk", () => {
     expect(entryOf(host, ROOT)?.count).toBe(3);
   });
 
-  it("keeps the copies a held entry was written from at its own version", async () => {
-    const { host, data, settle } = setup({
-      ...familyOf(),
-      sessions: [session(ROOT, undefined, 2), session(CHILD, ROOT)],
-    });
-    /** One session's shared entry holding that one message, read at `version`. */
-    const shared = (message: Json, version: number): Json => ({
-      list: [message],
-      oldest: { id: "msg2", time: 20 },
-      newest: { id: "msg2", time: 20 },
-      count: 1,
-      complete: true,
-      revert: null,
-      version,
-    });
-    const settled = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "completed")]);
-    const running = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
-    // Another window wrote the message after its tool settled, and this window's head answer is read
-    // at that same version: the page describes an instant the entry already knows past.
-    host.store(historyName(ROOT)).Set(shared(settled, 2));
-    const written = host.store(historyName(ROOT)).Version();
-    host.answer(HEAD, page([running], undefined));
-    data.start();
-    data.panel(true);
-    await settle();
+  it("takes no copy from the answer to a request issued before the entry's", async () => {
+    await withClock(EARLIER, async () => {
+      // The session's own `messagesVersion` is a hash, so its numeric order means nothing here.
+      const { host, data, settle } = setup({
+        ...familyOf(),
+        sessions: [session(ROOT, undefined, VERSION_A), session(CHILD, ROOT)],
+      });
+      const settled = assistant("msg2", 20, 21, undefined, [toolPart("tool_1", "completed")]);
+      const running = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
+      // This window asks for the head at EARLIER. While that page is on the wire, another window's
+      // request — issued later, at LATER — lands its own page in the shared entry.
+      host.tap((path) => {
+        if (path !== HEAD) return;
+        vi.setSystemTime(LATER);
+        host.store(historyName(ROOT)).Set({
+          list: [settled],
+          oldest: { id: "msg2", time: 20 },
+          newest: { id: "msg2", time: 20 },
+          count: 1,
+          complete: true,
+          revert: null,
+          requested: LATER,
+        });
+      });
+      host.answer(HEAD, page([running], undefined));
+      data.start();
+      data.panel(true);
+      await settle();
 
-    expect(entryOf(host, ROOT)?.list).toEqual([settled]);
-    // The page had nothing newer to say, so the walk wrote nothing at all.
-    expect(host.store(historyName(ROOT)).Version()).toBe(written);
-
-    // The same holds for the message itself: one the entry holds completed stays completed, because
-    // only a read at a newer version can say otherwise.
-    const done = assistant("msg2", 20, 21, undefined, [toolPart("tool_1", "running")]);
-    host.store(historyName(ROOT)).Set(shared(done, 2));
-    host.answer(HEAD, page([running], undefined));
-    host.change(ROOT);
-    await settle();
-    expect(entryOf(host, ROOT)?.list).toEqual([done]);
+      // The answer describes an instant before the entry's own request, so its copy is dropped: the
+      // settled tool stands, and the entry's stamp does not move back to the page's.
+      expect(entryOf(host, ROOT)?.list).toEqual([settled]);
+      expect(entryOf(host, ROOT)?.requested).toBe(LATER);
+    });
   });
 
-  it("replaces the held copies with a page read at a newer version", async () => {
-    const { host, data, settle } = setup({
-      ...familyOf(),
-      sessions: [session(ROOT, undefined, 2), session(CHILD, ROOT)],
-    });
-    const completed = assistant("msg2", 20, 21, undefined, [toolPart("tool_1", "completed")]);
-    // A retry rewrites the step and clears its message's completion; that is a later instant, and the
-    // newer read is the only one that can say so.
-    const retried = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
-    // The entry's copy was read at version 1, and this page answers version 2.
-    host.store(historyName(ROOT)).Set({
-      list: [completed],
-      oldest: { id: "msg2", time: 20 },
-      newest: { id: "msg2", time: 20 },
-      count: 1,
-      complete: true,
-      revert: null,
-      version: 1,
-    });
-    host.answer(HEAD, page([retried], undefined));
-    data.start();
-    data.panel(true);
-    await settle();
+  it.each([
+    { name: "the same instant", issued: LATER },
+    { name: "a later one", issued: LATER + 1 },
+  ])("replaces the held copies with a page requested at $name", async ({ issued }) => {
+    await withClock(issued, async () => {
+      // A hash again: `messagesVersion` moves when a message lands, and its value is not an order.
+      const { host, data, settle } = setup({
+        ...familyOf(),
+        sessions: [session(ROOT, undefined, VERSION_B), session(CHILD, ROOT)],
+      });
+      const completed = assistant("msg2", 20, 21, undefined, [toolPart("tool_1", "completed")]);
+      // A retry rewrites the step and clears its message's completion: the page a request issued at or
+      // after the entry's answers is the only one that can say so.
+      const retried = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
+      host.store(historyName(ROOT)).Set({
+        list: [completed],
+        oldest: { id: "msg2", time: 20 },
+        newest: { id: "msg2", time: 20 },
+        count: 1,
+        complete: true,
+        revert: null,
+        requested: LATER,
+      });
+      host.answer(HEAD, page([retried], undefined));
+      data.start();
+      data.panel(true);
+      await settle();
 
-    expect(entryOf(host, ROOT)?.list).toEqual([retried]);
-    expect(entryOf(host, ROOT)?.version).toBe(2);
+      expect(entryOf(host, ROOT)?.list).toEqual([retried]);
+      expect(entryOf(host, ROOT)?.requested).toBe(issued);
+    });
+  });
+
+  it("keeps the entry's stamp for the backfill an earlier request answered", async () => {
+    await withClock(EARLIER, async () => {
+      const { host, data, settle } = setup(familyOf());
+      host.store(historyName(ROOT)).Set({
+        list: [user("msg1", 10)],
+        oldest: { id: "msg1", time: 10 },
+        newest: { id: "msg1", time: 10 },
+        count: 1,
+        complete: false,
+        revert: null,
+        requested: LATER,
+      });
+      host.answer(HEAD, page([user("msg1", 10)], "c1"));
+      host.answer(
+        `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+        page([user("msg0", 5)], undefined),
+      );
+      data.start();
+      data.panel(true);
+      await settle();
+
+      // Both pages were requested before the entry's own, so neither moves its stamp back. The one
+      // below the entry is history it lacks, and that much still lands.
+      expect(entryOf(host, ROOT)?.list).toEqual([user("msg0", 5), user("msg1", 10)]);
+      expect(entryOf(host, ROOT)?.requested).toBe(LATER);
+    });
   });
 
   it("drops a page whose family changed while it was on the wire", async () => {

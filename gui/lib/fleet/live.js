@@ -20,8 +20,10 @@
 // - **The overlay stands in only while its message is open.** A step boundary names the
 //   `messagesVersion` it saw and the adapter re-reads that session once; a message the read shows
 //   completed is the read's, so what the events knew about it is dropped there and no event is what
-//   does it. The route is the adapter's own record, so another family clears the projection when the
-//   route moves rather than when an event happens to name it.
+//   does it. A part one read carried and a later read of the same message does not belongs to an
+//   attempt that is gone, so the later read drops it too. The route is the adapter's own record, so
+//   another family clears the projection when the route moves rather than when an event happens to
+//   name it.
 //
 // The event payload shapes are the design's assumed ones (§3.4.2, read off the public session-event
 // manifest); the live probe (T3b) confirms them against the real host. Every one is read through
@@ -206,9 +208,11 @@ function laterLine(part, live) {
  * — a tool by its tool id, a line by its type and the ordinal its events number it with — in one map,
  * so the map's insertion order is the order the parts arrived. That order is what the merge appends a
  * part the read has not published in, and the activity line words the last part, so a tool opened
- * after a reasoning part has to stay after it (P38).
+ * after a reasoning part has to stay after it (P38). `published` names the keys a read has carried, so
+ * a part of them a later read of the same message no longer carries is one the step abandoned: that
+ * read drops it instead of appending it after its own parts.
  *
- * @typedef {Readonly<{ parts: Map<string, OverlayPart> }>} MessageOverlay
+ * @typedef {Readonly<{ parts: Map<string, OverlayPart>, published: Set<string> }>} MessageOverlay
  *
  * The end of one delivery, as the host schedules it: `task.defer` runs at the end of the current
  * handler or event batch (`api.md:45-55`), which is what makes a batch countable.
@@ -297,7 +301,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const known = parts.get(sessionID)?.get(messageID);
     if (known !== undefined) return known;
     /** @type {MessageOverlay} */
-    const created = { parts: new Map() };
+    const created = { parts: new Map(), published: new Set() };
     const messages = parts.get(sessionID) ?? new Map();
     messages.set(messageID, created);
     parts.set(sessionID, messages);
@@ -523,11 +527,13 @@ function createFleetLive(ctx, data, defer, onBeam) {
 
   /**
    * One open assistant message's content with the overlay applied. A tool part both sides carry keeps
-   * the further-along state and an equal state keeps the read's copy, because the read's version
-   * vouches for it (§3.4.2). A text or reasoning part carries no status to weigh: the read's copy
+   * the further-along state and an equal state keeps the read's copy, which is the one carrying the
+   * transcript's own fields. A text or reasoning part carries no status to weigh: the read's copy
    * stands, and the overlay's only takes its place when the events have ended a reasoning part the
    * read still has open. A part only the overlay carries follows at the end, in arrival order, so the
-   * order the events opened parts in is the order the activity line reads them in (P38).
+   * order the events opened parts in is the order the activity line reads them in (P38) — unless a
+   * read has carried it before and this one does not: a retry rewrites the step's parts, and the tool
+   * of the attempt it abandoned must not word the line any more.
    *
    * @param {Assistant} message
    * @param {MessageOverlay} overlay
@@ -536,18 +542,20 @@ function createFleetLive(ctx, data, defer, onBeam) {
   function mergeContent(message, overlay) {
     /** @type {Array<Assistant["content"][number] | OverlayPart>} */
     const merged = [];
-    /** The overlay's own parts a read copy already stands at, in its place. */
+    /** The overlay's keys this read carries a copy of, in its place. */
     const placed = new Set();
     /** How many text and reasoning parts the read has published: the ordinals the events number by. */
     const ordinals = { text: 0, reasoning: 0 };
     for (const part of message.content) {
       if (part.type === "tool") {
-        const live = toolAt(overlay, toolKey(part.id));
+        const key = toolKey(part.id);
+        const live = toolAt(overlay, key);
         if (live === undefined) {
           merged.push(part);
           continue;
         }
-        placed.add(live);
+        placed.add(key);
+        overlay.published.add(key);
         merged.push(
           TOOL_STATE_RANK[live.state.status] > TOOL_STATE_RANK[part.state.status] ? live : part,
         );
@@ -555,17 +563,27 @@ function createFleetLive(ctx, data, defer, onBeam) {
       }
       const ordinal = ordinals[part.type];
       ordinals[part.type] = ordinal + 1;
-      const live = lineAt(overlay, lineKey(part.type, ordinal));
+      const key = lineKey(part.type, ordinal);
+      const live = lineAt(overlay, key);
       if (live === undefined) {
         merged.push(part);
         continue;
       }
-      placed.add(live);
+      placed.add(key);
+      overlay.published.add(key);
       merged.push(laterLine(part, live) ? live : part);
     }
-    for (const live of overlay.parts.values()) {
-      if (!placed.has(live)) merged.push(live);
+    /** The keys a read has carried before and this one does not: the attempt that wrote them is gone. */
+    const gone = [];
+    for (const [key, live] of overlay.parts) {
+      if (placed.has(key)) continue;
+      if (overlay.published.has(key)) {
+        gone.push(key);
+        continue;
+      }
+      merged.push(live);
     }
+    for (const key of gone) overlay.parts.delete(key);
     return merged;
   }
 

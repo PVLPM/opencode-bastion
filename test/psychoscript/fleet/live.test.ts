@@ -598,6 +598,39 @@ describe("the live layer", () => {
     expect(activity(harness)).toBe("Working…");
   });
 
+  it("drops the parts of an attempt a later read no longer carries, and words the one it does", async () => {
+    // The read's own tool is what the line words, and the events only move it forward.
+    const asked = page(
+      [assistant(MESSAGE, [toolPart(TOOL, "subagent", "running", { agent: "build" })], undefined)],
+      undefined,
+    );
+    const harness = await started({ seed: (host) => host.answer(HEAD, asked) });
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
+    expect(activity(harness)).toBe("Delegating to Build");
+
+    // A retry rewrites the step: the read that answers it carries a new tool and no longer the one the
+    // events opened, while the message is still open. Only the read can say the old part is gone, so
+    // the attempt it belonged to stops wording the line.
+    harness.host.answer(
+      HEAD,
+      page(
+        [
+          assistant(
+            MESSAGE,
+            [toolPart("tool_2", "subagent", "running", { agent: "plan" })],
+            undefined,
+          ),
+        ],
+        undefined,
+      ),
+    );
+    harness.host.change(ROOT);
+    await harness.settle();
+
+    expect([...subagentCalls(messages(harness)).keys()]).toStrictEqual(["tool_2"]);
+    expect(activity(harness)).toBe("Delegating to Plan");
+  });
+
   it("drops an open line when the route leaves the family and comes back", async () => {
     const harness = await started({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],

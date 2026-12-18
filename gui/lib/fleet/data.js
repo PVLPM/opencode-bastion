@@ -14,12 +14,13 @@
 //   message X": what a session holds is described by `oldest`/`newest`/`count`/`complete`, and a
 //   resumed walk re-reads the pages it already holds instead of storing a position.
 // - **One shared entry per session.** `Store.Memory("fleet.history.v1.<server>|<session>")` holds
-//   `{list, oldest, newest, count, complete, revert, version}`; every window of the app reads and
-//   writes the same one, `Changed` reports another window's write, and one complete page is written
-//   once and whole. The last window to leave a family releases its entries, and every registry write
-//   prunes the holders to the host's own count of open windows. There is no owner key, heartbeat,
-//   timer, TTL or size cap here: a walk ends at the gate, at the route or at the session's start, and
-//   an entry ends when the last window showing that family goes away.
+//   `{list, oldest, newest, count, complete, revert, requested}`, `requested` being the instant the
+//   request the held copies came from was issued; every window of the app reads and writes the same
+//   one, `Changed` reports another window's write, and one complete page is written once and whole.
+//   The last window to leave a family releases its entries, and every registry write prunes the
+//   holders to the host's own count of open windows. There is no owner key, heartbeat, timer, TTL or
+//   size cap here: a walk ends at the gate, at the route or at the session's start, and an entry ends
+//   when the last window showing that family goes away.
 //
 // Read order (§3.4): the route is read from the host before any listener is attached, and the passes
 // start after them, so a `Sessions.Changed` that fires while the first page is on the wire re-reads
@@ -114,8 +115,9 @@ const SESSION_PREFIX = "/api/session";
 
 /**
  * What one session's shared entry holds: `list` chronological, the ids and times at its two ends,
- * whether the walk reached the session's start, the staged revert the walk ran against, and the
- * session's `messagesVersion` when the list was read — what orders two copies of one message.
+ * whether the walk reached the session's start, the staged revert the walk ran against, and
+ * `requested`: the instant the request its newest content came from was issued, which is the only
+ * thing that orders two copies of one message.
  *
  * @typedef {Readonly<{
  *   list: readonly Message[],
@@ -124,7 +126,7 @@ const SESSION_PREFIX = "/api/session";
  *   count: number,
  *   complete: boolean,
  *   revert: RevertMark | null,
- *   version: number | null,
+ *   requested: number,
  * }>} HistoryEntry
  */
 
@@ -177,7 +179,10 @@ const SESSION_PREFIX = "/api/session";
 /** Runs one pass on the host's own scheduler: `features/fleet.js` hands in `task.spawn`. */
 /** @typedef {(run: () => Promise<void>) => void} Spawn */
 
-/** The value a released entry holds: present, and describing nothing. */
+/**
+ * The value a released entry holds: present, and describing nothing. Its stamp is 0 because no
+ * request was ever issued for it, so every page is the newer one.
+ */
 /** @type {HistoryEntry} */
 const EMPTY = Object.freeze({
   list: Object.freeze([]),
@@ -186,7 +191,7 @@ const EMPTY = Object.freeze({
   count: 0,
   complete: false,
   revert: null,
-  version: null,
+  requested: 0,
 });
 
 /**
@@ -434,17 +439,17 @@ function createFleetData(ctx, spawn) {
   }
 
   /**
-   * Writes one page's worth of history: the whole value, once, with the ends and the count that
-   * describe it, and the version its newest copy was read at. A value the entry already holds writes
-   * nothing, because the host compares it.
+   * Writes one page's worth of history: the whole value, once, with the ends, the count and the
+   * request stamp that describe it. A value the entry already holds writes nothing, because the host
+   * compares it.
    *
    * @param {string} sessionID
    * @param {readonly Message[]} list
    * @param {boolean} complete
-   * @param {number | null} version
+   * @param {number} requested the instant the request this page came from was issued
    * @returns {void}
    */
-  function write(sessionID, list, complete, version) {
+  function write(sessionID, list, complete, requested) {
     /** @type {HistoryEntry} */
     const entry = {
       list,
@@ -453,7 +458,7 @@ function createFleetData(ctx, spawn) {
       count: list.length,
       complete,
       revert: markOf(meta.get(sessionID)),
-      version,
+      requested,
     };
     entries.set(sessionID, entry);
     wrote.add(sessionID);
@@ -560,22 +565,26 @@ function createFleetData(ctx, spawn) {
   /**
    * One page of the transcript route: `order` on the first page only, `cursor` after it, both at the
    * documented ceiling. A failed read is no page: the walk stops and the next trigger tries again.
+   * The page carries the instant its request was issued, taken just before the call, because that is
+   * what orders it against every other page of the session (see `walk`).
    *
    * @param {string} sessionID
    * @param {string | null} cursor
-   * @returns {Promise<Readonly<{ items: readonly Message[], next: string | undefined }> | undefined>}
+   * @returns {Promise<Readonly<{ items: readonly Message[], next: string | undefined,
+   *   at: number }> | undefined>}
    */
   async function readPage(sessionID, cursor) {
     const base = SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/message?limit=" + PAGE;
     const path =
       cursor === null ? base + "&order=desc" : base + "&cursor=" + encodeURIComponent(cursor);
+    const at = Date.now();
     const answer = await Server.RequestAsync("GET", path);
     if (!answer.ok) return undefined;
     // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`
     // (protocol message.ts:105-115) and every item is one of the session's messages.
     /** @type {PageAnswer<Message>} */
     const body = answer.json;
-    return { items: body.data, next: body.cursor.next };
+    return { items: body.data, next: body.cursor.next, at };
   }
 
   /**
@@ -816,7 +825,7 @@ function createFleetData(ctx, spawn) {
   /**
    * One session's history, from the head down, writing a complete page at a time. The walk stops at
    * the session's start, at the gate closing, at a route change, or when the shared entry moved past
-   * it — never on anything timed.
+   * it; the instant a page's request was issued orders its copies, and it never schedules a read.
    *
    * @param {string} sessionID
    * @param {string} root
@@ -824,18 +833,8 @@ function createFleetData(ctx, spawn) {
    */
   async function walk(sessionID, root) {
     const prior = adopt(sessionID);
-    /** The base the walk extends: the prior entry, or the empty one a revert replaced it with. */
+    /** What this walk adopted: the prior entry, or the empty one a revert replaced it with. */
     let base = prior;
-    /**
-     * The `messagesVersion` this walk reads its pages at, taken before the head page is asked for.
-     * Every window of the app reads the same number for the same session, so it is what orders two
-     * copies of one message across them; a session this window's store does not hold has none.
-     */
-    const version = Sessions.Get(sessionID)?.messagesVersion ?? null;
-    /** @type {Message[]} The messages older than what is held, in walk order: the newest first. */
-    const older = [];
-    /** @type {Message[]} The messages newer than what is held, in chronological order. */
-    let newer = [];
     let first = true;
     let complete = prior.complete;
     /** The oldest id this walk last wrote: where it stands, for the rule-4 comparison below. */
@@ -856,44 +855,54 @@ function createFleetData(ctx, spawn) {
       } else {
         // Rule 4: the entry moved past this pager while its page was on the wire, so another window
         // is ahead. It stops and re-adopts rather than writing a value that would roll that back.
-        const shared = entries.get(sessionID);
-        if (shared !== undefined && (shared.oldest?.id ?? "") !== written) {
+        const ahead = entries.get(sessionID);
+        if (ahead !== undefined && (ahead.oldest?.id ?? "") !== written) {
           denied.add(sessionID);
           return;
         }
       }
-      const held = new Set(base.list.map((message) => message.id));
-      const newest = base.newest?.id;
-      const at = newest === undefined ? -1 : page.items.findIndex((item) => item.id === newest);
-      if (at >= 0) {
-        // In a newest-first page, everything before the held newest is newer than what we hold and
-        // everything after it is older. The head page is the only place a newer message can be.
-        newer = page.items.slice(0, at).toReversed();
-      }
+      /**
+       * The entry as it stands now, this window's own writes included: another window's page can land
+       * here while this one is on the wire, so the merge starts from the shared value rather than
+       * from the copy this walk adopted when it began.
+       */
+      const held = entries.get(sessionID) ?? base;
+      const ids = new Set(held.list.map((message) => message.id));
+      const newest = held.newest?.id;
+      /** Where the entry's newest sits in this page, or -1 when the page is below it. */
+      const anchor = newest === undefined ? -1 : page.items.findIndex((item) => item.id === newest);
+      // The walk reads downwards, so everything it gathered is reversed to reach a chronological
+      // list. The held array stays in the middle, the page's newer messages in front of it.
       // Rule 7: a complete entry is caught up at the first id it already holds, so its walk keeps
       // only what is newer and nothing below that id; an incomplete one resumes below its oldest,
       // which is the history the rest of the page carries.
-      if (!complete) {
-        for (const message of page.items.slice(at >= 0 ? at + 1 : 0)) {
-          if (!held.has(message.id)) older.push(message);
-        }
-      }
-      // The walk reads downwards, so everything it gathered is reversed to reach a chronological
-      // list; the held array stays in the middle and the newer page in front of it at the end. The
-      // page carries a copy of every message it holds, but not always a later one: an answer that was
-      // on the wire while a step settled, or while a retry rewrote it, describes the instant before.
-      // A page read at a version at or below the one the held copies were read at is that earlier
-      // copy, so it is dropped and the held one stands; a page read at a newer version replaces them,
-      // which is what lets a step's completion, and a retry's cleared completion, both land (§3.4.2).
-      const earlier = version !== null && base.version !== null && version <= base.version;
+      /** The messages newer than the entry's newest, in chronological order: the head page's own. */
+      const newer =
+        anchor < 0
+          ? []
+          : page.items
+              .slice(0, anchor)
+              .toReversed()
+              .filter((message) => !ids.has(message.id));
+      /** The history below the entry's newest this page adds, newest first until it is reversed. */
+      const older = complete
+        ? []
+        : page.items.slice(anchor + 1).filter((message) => !ids.has(message.id));
+      // A page carries a copy of every message it holds, but it is only as new as the moment its
+      // request was issued, and the host's state only moves forward. So a request issued before the
+      // entry's own describes an earlier instant: its copies are dropped and the held ones stand, and
+      // the entry keeps its stamp. A request issued at or after it is the entry's own instant or a
+      // later one, which replaces them — that is what lets a step's completion, and a retry's cleared
+      // completion, both land (§3.4.2). Two windows issue on the same clock, so this orders them too.
+      const earlier = page.at < held.requested;
       const carried = new Map(page.items.map((message) => [message.id, message]));
-      const current = base.list.map((message) => {
+      const current = held.list.map((message) => {
         const copy = carried.get(message.id);
         return copy === undefined || earlier ? message : copy;
       });
       const list = [...older.toReversed(), ...current, ...newer];
       const reached = page.next === undefined;
-      write(sessionID, list, complete || reached, version);
+      write(sessionID, list, complete || reached, earlier ? held.requested : page.at);
       written = list[0]?.id ?? "";
       if (reached || complete) {
         again.delete(sessionID);
