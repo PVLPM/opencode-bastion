@@ -6,20 +6,31 @@
 //
 // Three rules run through it (design §4.3):
 //
-// - **Asked once per provider set.** The sorted ids are the key: `Store.Memory("fleet.prices.v1", {})`
-//   holds the body that answered each asked set, and every window reads and writes that one value, so
-//   a redraw, a re-mounted panel or another window reads the answer instead of asking again.
-// - **One attempt on the wire, and a failure is this client's own.** A set is asked only while this
-//   client has no attempt out, and a set its attempt could not answer is remembered here rather than
+// - **Asked once per provider.** The provider id is the key: `Store.Memory("fleet.prices.v1", {})`
+//   holds one decoded body per provider, and every window reads and writes that one value, so a
+//   redraw, a re-mounted panel or another window reads the answer instead of asking again. A render
+//   asks only for the providers it wants and that value does not answer yet, so two families that
+//   share a provider share its entry, and the value grows only to the providers models.dev lists —
+//   the same bound 0.2.2's server-side whole-table cache had, rather than one body per provider set
+//   the panel has seen.
+// - **One attempt on the wire, and a failure is this client's own.** A wanted list is asked only
+//   while this client has no attempt out, and a list its attempt did not answer — the call failed, or
+//   the body left a provider out because models.dev does not list it — is remembered here rather than
 //   shared, so this client does not ask again on every render while the next mount — a new client —
 //   does, as 0.2.2 did when the server's cache cleared on a failed fetch. The estimate is then simply
 //   absent: the card draws the host's own figure, without the "~" that marks an estimate.
 // - **Never asked for nothing.** A family the host priced in full names no provider, and the RPC
 //   refuses an empty list (`minItems: 1`): nothing is asked, and nothing is recorded.
 //
-// A set's body is filed under the exact ids it answered, so a set the family has moved on from is
-// never drawn as the current one; it stays shared under its own key for whichever render wants it
-// next.
+// What the caller owes this module:
+//
+// - **One client per panel mount**, created where the panel is mounted. What this client remembers
+//   of its own asks is what keeps this panel's renders off the wire; a client created per render
+//   would forget every ask and put a call out on each render, where 0.2.2 fetched once per mount
+//   (`createPriceTable`).
+// - **`members` is the whole family**: the root, its direct children and its descendants. A
+//   descendant's usage is part of the family cost, so a provider only it names has to be asked for
+//   too; left out, the family total is unknown where one member's would not be.
 
 /** @typedef {typeof import("../model.bundle.js")} ModelBundle */
 
@@ -34,16 +45,16 @@ const MAX_PROVIDER_ID_LENGTH = 64;
 /** The most ids one `prices.table` call may name: the RPC's own `maxItems` (`src/rpc.ts`). */
 const MAX_PROVIDERS = 32;
 
-/** The one value every window of the app shares: one entry per asked set, keyed by its sorted ids. */
+/** The one value every window of the app shares: one decoded body per provider id. */
 const PRICES = "fleet.prices.v1";
 
 /**
- * What that value holds before any ask: nothing. An entry is the body that answered its set and
- * nothing else, so a set the server could not answer is never shared.
+ * What that value holds before any ask: nothing. An entry is the body that answered its provider and
+ * nothing else, so a provider the server answered without is never shared.
  *
- * @type {Record<string, PriceTable>}
+ * @type {PriceTable}
  */
-const NO_ANSWERS = {};
+const NO_PROVIDERS = {};
 
 /**
  * @typedef {import("../model.bundle.js").FleetReadData} FleetReadData
@@ -153,55 +164,91 @@ function wantedProviders(data, members) {
 }
 
 /**
- * The window's one client, created where the window creates its view. What it shares through `store`
- * belongs to every window — the bodies that answered an ask — while the in-flight guard and the sets
- * its own attempts could not answer belong to this object. That is what keeps a client created per
- * render from racing its own asks, and what lets the next mount ask a failed set again.
+ * The providers one render still has to ask about: the wanted ones the shared value does not answer
+ * yet, so a provider another family has already fetched is never asked for again.
+ *
+ * @param {readonly string[]} wanted
+ * @param {PriceTable} shared
+ * @returns {string[]}
+ */
+function unheldProviders(wanted, shared) {
+  return wanted.filter((providerID) => shared[providerID] === undefined);
+}
+
+/**
+ * The table this family may be priced from: the wanted providers' entries and no other, so one
+ * family's body is never drawn as another's price. Absent while the value answers none of them.
+ *
+ * @param {readonly string[]} wanted
+ * @param {PriceTable} shared
+ * @returns {PriceTable | undefined}
+ */
+function tableFor(wanted, shared) {
+  /** @type {PriceTable} */
+  const table = {};
+  for (const providerID of wanted) {
+    const entry = shared[providerID];
+    if (entry !== undefined) table[providerID] = entry;
+  }
+  return Object.keys(table).length === 0 ? undefined : table;
+}
+
+/**
+ * The window's one client, created where the panel mounts its view. What it shares through `store`
+ * belongs to every window — the decoded body of each provider that answered — while the in-flight
+ * guard and the wanted lists it has asked for belong to this object. That is what keeps this panel's
+ * renders off the wire after a failure or an answer that left a provider out, and what lets the next
+ * mount — a new client — ask again.
  *
  * @param {FleetPricesOptions} options
  * @returns {FleetPrices}
  */
 function createFleetPrices(options) {
-  const answers = options.store.Memory(PRICES, NO_ANSWERS);
-  /** The set whose call is on the wire: at most one attempt of this client's is ever out. */
+  const answers = options.store.Memory(PRICES, NO_PROVIDERS);
+  /** The wanted list whose call is on the wire: at most one attempt of this client's is ever out. */
   /** @type {string | undefined} */
   let asking;
   /**
-   * The sets this client's own attempts could not answer. Never shared, so a render of this client
-   * does not ask again while a client created later — a re-mounted panel, another window — does.
+   * The wanted lists this client has put on the wire. Never shared, so a render stays off it after an
+   * attempt that answered nothing for a provider, while a client created later — a re-mounted panel,
+   * another window — asks again.
    *
    * @type {Set<string>}
    */
-  const unanswered = new Set();
+  const asked = new Set();
 
   /**
-   * Ends the attempt for `key` with the body it decoded to, or with nothing. A body takes its entry
-   * in the shared value without replacing one another window already filed there; a failure stays
-   * this client's own, so the shared value never records a set the server did not answer.
+   * Ends the attempt with the body it decoded to, or with nothing. Every provider the body answered
+   * takes an entry in the shared value, and one another window already filed there is kept: the value
+   * is the answer per provider, not per call.
    *
-   * @param {string} key
    * @param {PriceTable | undefined} table
    */
-  function settle(key, table) {
+  function settle(table) {
     asking = undefined;
-    if (table === undefined) {
-      unanswered.add(key);
-    } else {
+    if (table !== undefined) {
       // Read the value at the write: an entry another window filed meanwhile is merged, not lost.
       const shared = answers.Get();
-      if (shared[key] === undefined) answers.Set({ ...shared, [key]: table });
+      /** @type {PriceTable | undefined} */
+      let merged;
+      for (const [providerID, entry] of Object.entries(table)) {
+        if (shared[providerID] !== undefined) continue;
+        merged ??= { ...shared };
+        merged[providerID] = entry;
+      }
+      if (merged !== undefined) answers.Set(merged);
     }
     options.onChange();
   }
 
   return Object.freeze({
     /**
-     * What this family's estimate may use, asking the server for any provider set no window holds
-     * an answer for and this client has not already failed. Safe to call from a render of the window
-     * that owns this client: one attempt of its own is on the wire at a time, an answered set is
-     * never asked again, a set this client failed is asked again by the next mount rather than by
-     * the next render, and a set that arrives while another is out is asked by the redraw the settle
-     * fires.
+     * What this family's estimate may use, asking the server for every wanted provider the shared
+     * value does not answer yet and this client has not already asked about. Safe to call from a
+     * render of the panel that owns this client: one attempt of its own is on the wire at a time, an
+     * answered provider is never asked for again, a wanted list this client already asked is asked
+     * again by the next mount rather than by the next render, and a provider that arrives while
+     * another attempt is out is asked by the redraw the settle fires.
      *
      * @param {FleetReadData} data
      * @param {Members} members
@@ -212,19 +259,21 @@ function createFleetPrices(options) {
       // The RPC refuses a list shorter than one id, and a family with nothing to price has no id to
       // name: it is never asked, and nothing is recorded for it.
       if (wanted.length === 0) return undefined;
+      const shared = answers.Get();
+      const missing = unheldProviders(wanted, shared);
+      // One attempt at a time, and one per wanted list on this client: a list that answered without a
+      // provider — models.dev does not list it — leaves that one entry unknown, and is no reason for
+      // the next render to put the same call out again.
       const key = JSON.stringify(wanted);
-      // A body is the only thing the shared value keeps, so its presence is the whole answer: every
-      // window draws it, and none asks that set again.
-      const known = answers.Get()[key];
-      if (known !== undefined) return known;
-      if (unanswered.has(key)) return undefined;
-      if (asking !== undefined) return undefined;
-      asking = key;
-      void options.transport.getPrices(wanted).then(
-        (answer) => settle(key, parsePriceTable(tableOf(answer))),
-        () => settle(key, undefined),
-      );
-      return undefined;
+      if (missing.length > 0 && asking === undefined && !asked.has(key)) {
+        asking = key;
+        asked.add(key);
+        void options.transport.getPrices(missing).then(
+          (answer) => settle(parsePriceTable(tableOf(answer))),
+          () => settle(undefined),
+        );
+      }
+      return tableFor(wanted, shared);
     },
   });
 }

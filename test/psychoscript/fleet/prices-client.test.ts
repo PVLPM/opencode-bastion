@@ -20,17 +20,17 @@ import type { Json } from "../stub-host";
 
 const require = createRequire(import.meta.url);
 
-/** What the client keeps in `Store.Memory`: the body that answered each asked set, and nothing else. */
-type Entries = Record<string, PriceTable>;
-
 interface StoreValueStub<Value> {
   readonly Get: () => Value;
   readonly Set: (value: Value) => void;
 }
 
-/** The one `Store` method this module calls, holding the same value for every window. */
+/**
+ * The one `Store` method this module calls, holding the same value for every window: one decoded
+ * body per provider id, and nothing else.
+ */
 interface StoreStub {
-  readonly Memory: (name: string, initial: Entries) => StoreValueStub<Entries>;
+  readonly Memory: (name: string, initial: PriceTable) => StoreValueStub<PriceTable>;
 }
 
 interface PriceTransport {
@@ -65,7 +65,7 @@ function settle(): Promise<void> {
 
 /** One `Store.Memory` value per name, as every window of the app shares it. */
 function fakeStore(): StoreStub {
-  const values = new Map<string, { value: Entries }>();
+  const values = new Map<string, { value: PriceTable }>();
   return {
     Memory: (name, initial) => {
       const slot = values.get(name) ?? { value: initial };
@@ -279,10 +279,19 @@ describe("createFleetPrices", () => {
   const BODY = {
     openai: { models: { "gpt-5": { cost: { input: 1.25, output: 10, cache_read: 0.125 } } } },
   };
-  /** The same body decoded, which is what a card can be priced from. */
-  const PRICED: PriceTable = {
-    openai: { models: { "gpt-5": { cost: { input: 1.25, output: 10, cacheRead: 0.125 } } } },
+  /** One provider's entry, decoded the way a card prices from it. */
+  const ENTRY: PriceTable[string] = {
+    models: { "gpt-5": { cost: { input: 1.25, output: 10, cacheRead: 0.125 } } },
   };
+  /** The same body decoded, which is what a card can be priced from. */
+  const PRICED: PriceTable = { openai: ENTRY };
+
+  /** The server's answer for exactly `providers`: the one body above, pruned to what was asked. */
+  function answerFor(providers: readonly string[]): Json {
+    const table: Record<string, Json> = {};
+    for (const providerID of providers) table[providerID] = BODY.openai;
+    return { table };
+  }
 
   it("answers a set it already holds, here and in another window, without asking again", async () => {
     const network = fakeTransport();
@@ -300,6 +309,39 @@ describe("createFleetPrices", () => {
     const other = createClient(network, store);
     expect(other.prices(fakeData(), family)).toEqual(PRICED);
     expect(network.calls()).toEqual([["openai"]]);
+  });
+
+  it("asks only for the providers another family's answer left out", async () => {
+    const network = fakeTransport();
+    network.answer(answerFor(["anthropic", "openai"]));
+    const client = createClient(network);
+    const openaiAndAnthropic = [
+      needingEstimate("ses_openai", "openai"),
+      needingEstimate("ses_anthropic", "anthropic"),
+    ];
+
+    expect(client.prices(fakeData(), openaiAndAnthropic)).toBeUndefined();
+    await settle();
+    expect(client.prices(fakeData(), openaiAndAnthropic)).toEqual({
+      anthropic: ENTRY,
+      openai: ENTRY,
+    });
+
+    // A family that overlaps in one provider asks for the entry it is missing, not for its set, and
+    // draws the entry it already holds while that call is out.
+    network.answer(answerFor(["mistral"]));
+    const anthropicAndMistral = [
+      needingEstimate("ses_anthropic", "anthropic"),
+      needingEstimate("ses_mistral", "mistral"),
+    ];
+    expect(client.prices(fakeData(), anthropicAndMistral)).toEqual({ anthropic: ENTRY });
+    await settle();
+
+    expect(network.calls()).toEqual([["anthropic", "openai"], ["mistral"]]);
+    expect(client.prices(fakeData(), anthropicAndMistral)).toEqual({
+      anthropic: ENTRY,
+      mistral: ENTRY,
+    });
   });
 
   const FAILURES = [
@@ -354,6 +396,31 @@ describe("createFleetPrices", () => {
     expect(network.calls()).toEqual([["openai"], ["openai"]]);
   });
 
+  it("does not ask again on the same client for a provider the server answered without", async () => {
+    const network = fakeTransport();
+    // models.dev does not list "mystery", so the server answers without an entry for it.
+    network.answer(answerFor(["openai"]));
+    const store = fakeStore();
+    const client = createClient(network, store);
+    const family = [
+      needingEstimate("ses_mystery", "mystery"),
+      needingEstimate("ses_openai", "openai"),
+    ];
+
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    await settle();
+
+    // The entry that answered is drawn for the whole family; the provider models.dev does not list
+    // stays this family's unknown, not a reason for its renders to put another call out.
+    expect(client.prices(fakeData(), family)).toEqual({ openai: ENTRY });
+    expect(client.prices(fakeData(), family)).toEqual({ openai: ENTRY });
+    expect(network.calls()).toEqual([["mystery", "openai"]]);
+
+    // The next mount is a new client, and it asks for the entry it still does not hold.
+    expect(createClient(network, store).prices(fakeData(), family)).toEqual({ openai: ENTRY });
+    expect(network.calls()).toEqual([["mystery", "openai"], ["mystery"]]);
+  });
+
   it("keeps the body another window stored when this client's attempt fails later", async () => {
     const network = fakeTransport();
     network.hold();
@@ -376,6 +443,30 @@ describe("createFleetPrices", () => {
     expect(client.prices(fakeData(), family)).toEqual(PRICED);
     expect(other.prices(fakeData(), family)).toEqual(PRICED);
     expect(network.calls()).toEqual([["openai"], ["openai"]]);
+  });
+
+  it("keeps the entry another window filed before this client's answer arrives", async () => {
+    const network = fakeTransport();
+    network.hold();
+    const store = fakeStore();
+    const client = createClient(network, store);
+    const other = createClient(network, store);
+    const family = [needingEstimate("ses_root", "openai")];
+
+    // The guard is per client, so both windows can have the same provider on the wire.
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    expect(other.prices(fakeData(), family)).toBeUndefined();
+    network.resolve(1, { table: BODY });
+    await settle();
+
+    // The straggler answers for an entry another window already filed, and does not replace it.
+    network.resolve(0, {
+      table: { openai: { models: { "gpt-5": { cost: { input: 9, output: 9 } } } } },
+    });
+    await settle();
+
+    expect(client.prices(fakeData(), family)).toEqual(PRICED);
+    expect(other.prices(fakeData(), family)).toEqual(PRICED);
   });
 
   it("sends no second request for a set already on the wire", () => {

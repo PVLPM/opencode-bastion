@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
+import { parsePriceTable } from "../../src/modules/agent-fleet/model/pricing";
 import { BastionRpc } from "../../src/rpc";
 
 // gui/lib/rpc.js is plain CommonJS, loaded by the host's Rune runtime, so the tests load it the
@@ -190,5 +191,24 @@ describe("the prices.table method", () => {
     expect(BastionRpc.methods["prices.table"].input.properties.providers.items).not.toHaveProperty(
       "pattern",
     );
+  });
+
+  it("answers with a table the window's own decoder reads as list prices", async () => {
+    // `prices.table` answers `{ table }` pruned to the providers it was asked for, and the window
+    // hands that table to the model's decoder, which is the only thing that turns a models.dev body
+    // into a price. An answer shape or a decoder that drifted from the other would leave every
+    // estimate silently absent, so the round trip runs through the GUI decode here.
+    const table: BastionJson = {
+      openai: { models: { "gpt-5": { cost: { input: 1.25, output: 10, cache_read: 0.125 } } } },
+    };
+    const server = fakeServer({ ok: true, status: 200, json: { table } });
+    const answer = await rpc.createRpc(server).getPrices(["openai"]);
+
+    // The decode hands the answer through untouched, `table` and all.
+    expect(answer).toEqual({ table });
+    // And what it carries is what a card is priced from: the very same body, decoded.
+    expect(parsePriceTable(table)).toEqual({
+      openai: { models: { "gpt-5": { cost: { input: 1.25, output: 10, cacheRead: 0.125 } } } },
+    });
   });
 });
