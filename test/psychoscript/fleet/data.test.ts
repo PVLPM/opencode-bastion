@@ -706,6 +706,63 @@ describe("the paged walk", () => {
     expect(entryOf(host, ROOT)?.count).toBe(3);
   });
 
+  it("walks a session again when the entry it adopted was emptied under its head read", async () => {
+    const { host, data, settle } = setup(familyOf());
+    // This window adopts a complete entry, which is what a catch-up asks the head for.
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg1", 10)],
+      oldest: { id: "msg1", time: 10 },
+      newest: { id: "msg1", time: 10 },
+      count: 1,
+      complete: true,
+      revert: null,
+      requested: EARLIER,
+    });
+    host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "c1"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      page([user("msg0", 5)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    let emptied = false;
+    host.tap((path) => {
+      if (emptied || path !== HEAD) return;
+      emptied = true;
+      // Another window's revert released the shared entry while this head page was on the wire.
+      host.store(historyName(ROOT)).Set({
+        list: [],
+        oldest: null,
+        newest: null,
+        count: 0,
+        complete: false,
+        revert: null,
+        requested: 0,
+      });
+      // Hiding the window ends the walk after that page, so what the entry holds next is the merge's.
+      host.show(false);
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // The merge does not relabel the emptied entry complete with nothing in it: that would latch the
+    // session as walked for every window from then on.
+    expect(emptied).toBe(true);
+    expect(entryOf(host, ROOT)?.complete).toBe(false);
+    expect(entryOf(host, ROOT)?.list).toEqual([user("msg1", 10), user("msg2", 30)]);
+
+    // So the walk starts over from the head, and reaches the session's start.
+    host.show(true);
+    await settle();
+    expect(transcripts(host).filter((path) => path === HEAD)).toHaveLength(2);
+    expect(entryOf(host, ROOT)?.list).toEqual([
+      user("msg0", 5),
+      user("msg1", 10),
+      user("msg2", 30),
+    ]);
+    expect(entryOf(host, ROOT)?.complete).toBe(true);
+  });
+
   it("takes no copy from the answer to a request issued before the entry's", async () => {
     await withClock(EARLIER, async () => {
       // The session's own `messagesVersion` is a hash, so its numeric order means nothing here.

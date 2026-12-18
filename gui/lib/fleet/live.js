@@ -208,9 +208,11 @@ function laterLine(part, live) {
  * — a tool by its tool id, a line by its type and the ordinal its events number it with — in one map,
  * so the map's insertion order is the order the parts arrived. That order is what the merge appends a
  * part the read has not published in, and the activity line words the last part, so a tool opened
- * after a reasoning part has to stay after it (P38). `published` names the keys a read has carried, so
- * a part of them a later read of the same message no longer carries is one the step abandoned: that
- * read drops it instead of appending it after its own parts.
+ * after a reasoning part has to stay after it (P38). `published` names the overlay keys a read has
+ * carried, so a part of them a later read of the same message no longer carries is one the step
+ * abandoned: that read drops it instead of appending it after its own parts, and forgets the key with
+ * it — an event that opens that key again belongs to the new attempt, and shows until a read carries
+ * it.
  *
  * @typedef {Readonly<{ parts: Map<string, OverlayPart>, published: Set<string> }>} MessageOverlay
  *
@@ -583,7 +585,12 @@ function createFleetLive(ctx, data, defer, onBeam) {
       }
       merged.push(live);
     }
-    for (const key of gone) overlay.parts.delete(key);
+    for (const key of gone) {
+      overlay.parts.delete(key);
+      // The key is the abandoned attempt's, so the next event that opens it is the new one's: keeping
+      // it published would drop that part on every read until one carries it.
+      overlay.published.delete(key);
+    }
     return merged;
   }
 

@@ -566,7 +566,10 @@ function createFleetData(ctx, spawn) {
    * One page of the transcript route: `order` on the first page only, `cursor` after it, both at the
    * documented ceiling. A failed read is no page: the walk stops and the next trigger tries again.
    * The page carries the instant its request was issued, taken just before the call, because that is
-   * what orders it against every other page of the session (see `walk`).
+   * what orders it against every other page of the session (see `walk`). That instant is the wall
+   * clock: the contract offers no monotonic source (`System.Now` is the wall clock too), so a step
+   * backwards makes pages look earlier than the entry until the clock passes the stamp or the entry
+   * is released or validated. New messages still land; only the replacing of held copies pauses.
    *
    * @param {string} sessionID
    * @param {string | null} cursor
@@ -836,7 +839,6 @@ function createFleetData(ctx, spawn) {
     /** What this walk adopted: the prior entry, or the empty one a revert replaced it with. */
     let base = prior;
     let first = true;
-    let complete = prior.complete;
     /** The oldest id this walk last wrote: where it stands, for the rule-4 comparison below. */
     let written = "";
     /** @type {string | null} */
@@ -850,7 +852,6 @@ function createFleetData(ctx, spawn) {
       if (rootID !== root) return;
       if (first) {
         base = validate(sessionID, prior, page.items);
-        complete = base.complete;
         first = false;
       } else {
         // Rule 4: the entry moved past this pager while its page was on the wire, so another window
@@ -862,9 +863,9 @@ function createFleetData(ctx, spawn) {
         }
       }
       /**
-       * The entry as it stands now, this window's own writes included: another window's page can land
-       * here while this one is on the wire, so the merge starts from the shared value rather than
-       * from the copy this walk adopted when it began.
+       * The entry as this window last saw it, this window's own writes included: another window's
+       * page reaches this one through `Changed`, which the host delivers asynchronously, so what is
+       * read here is that delivery rather than the store's value at this instant.
        */
       const held = entries.get(sessionID) ?? base;
       const ids = new Set(held.list.map((message) => message.id));
@@ -875,7 +876,11 @@ function createFleetData(ctx, spawn) {
       // list. The held array stays in the middle, the page's newer messages in front of it.
       // Rule 7: a complete entry is caught up at the first id it already holds, so its walk keeps
       // only what is newer and nothing below that id; an incomplete one resumes below its oldest,
-      // which is the history the rest of the page carries.
+      // which is the history the rest of the page carries. Whether the entry is complete is the held
+      // one's own, never the copy this walk adopted: another window may have released it while this
+      // page was on the wire, and an emptied entry is no finished history — the walk restarts from
+      // the head instead of writing nothing as that session's transcript.
+      const complete = held.complete;
       /** The messages newer than the entry's newest, in chronological order: the head page's own. */
       const newer =
         anchor < 0
@@ -893,7 +898,9 @@ function createFleetData(ctx, spawn) {
       // entry's own describes an earlier instant: its copies are dropped and the held ones stand, and
       // the entry keeps its stamp. A request issued at or after it is the entry's own instant or a
       // later one, which replaces them — that is what lets a step's completion, and a retry's cleared
-      // completion, both land (§3.4.2). Two windows issue on the same clock, so this orders them too.
+      // completion, both land (§3.4.2). Two windows issue on the same clock, so this orders them too,
+      // and a tie — two requests in one millisecond — resolves as replace: both windows read the same
+      // host state at that instant, so either copy describes it.
       const earlier = page.at < held.requested;
       const carried = new Map(page.items.map((message) => [message.id, message]));
       const current = held.list.map((message) => {
