@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 import type { FleetReadData } from "../../../src/modules/agent-fleet/data/read";
-import type { PriceTable } from "../../../src/modules/agent-fleet/model/pricing";
+import { resolveTariff, type PriceTable } from "../../../src/modules/agent-fleet/model/pricing";
 import { BastionRpc } from "../../../src/rpc";
 import type { ModelInfo, SessionInfo, SessionMessageInfo } from "@opencode/client/promise";
 import {
@@ -195,7 +195,7 @@ const WIDE_FAMILY = [
 ];
 
 describe("wantedProviders and the call it decides", () => {
-  it("names 32 sorted ids in one call when a family needs more providers than that", () => {
+  it("asks for every wanted provider at once, in consecutive calls the RPC accepts", () => {
     // The bound is the RPC's: a longer list is refused before models.dev is ever asked.
     expect(prices.MAX_PROVIDERS).toBe(
       BastionRpc.methods["prices.table"].input.properties.providers.maxItems,
@@ -205,7 +205,13 @@ describe("wantedProviders and the call it decides", () => {
     const network = fakeTransport();
     createClient(network).prices(fakeData(), WIDE_FAMILY);
 
-    expect(network.calls()).toEqual([WIDE.slice(0, prices.MAX_PROVIDERS)]);
+    // Sorted chunks of at most that bound, together the family's whole set: an id past the first call
+    // is asked for in the second rather than dropped, which is what would price its route through the
+    // canonical fallback instead of its own body.
+    expect(network.calls()).toEqual([
+      WIDE.slice(0, prices.MAX_PROVIDERS),
+      WIDE.slice(prices.MAX_PROVIDERS),
+    ]);
   });
 
   const NOTHING_TO_NAME = [
@@ -286,6 +292,11 @@ describe("createFleetPrices", () => {
   /** The same body decoded, which is what a card can be priced from. */
   const PRICED: PriceTable = { openai: ENTRY };
 
+  /** The canonical provider's listing of the gateway's model: the rate a fallback would draw. */
+  const CANONICAL_BODY = { models: { model: { cost: { input: 3, output: 15 } } } };
+  /** The gateway's own listing of it: the rate its route is priced at when its body is asked for. */
+  const GATEWAY_BODY = { models: { model: { cost: { input: 0.5, output: 1 } } } };
+
   /** The server's answer for exactly `providers`: the one body above, pruned to what was asked. */
   function answerFor(providers: readonly string[]): Json {
     const table: Record<string, Json> = {};
@@ -345,6 +356,35 @@ describe("createFleetPrices", () => {
     });
   });
 
+  it("prices a route past the first call from its own body, never the provider it bills as", async () => {
+    // The gateway sorts past the RPC's bound, so its body arrives in a second call. Were it dropped,
+    // the table would lack it and `resolveTariff` would fall through to the canonical provider it
+    // bills as, drawing that provider's {3, 15} where the whole table gives the gateway {0.5, 1}.
+    const gateway = makeModel({ providerID: "zz-gateway", id: "model", canonical: "anthropic" });
+    const data = fakeData([gateway]);
+    const family = [
+      ...PROVIDERS.map((providerID) => needingEstimate(`ses_${providerID}`, providerID)),
+      needingEstimate("ses_anthropic", "anthropic"),
+      needingEstimate("ses_gateway", "zz-gateway"),
+    ];
+    const network = fakeTransport();
+    network.hold();
+    const client = createClient(network);
+
+    expect(client.prices(data, family)).toBeUndefined();
+    // Each call is answered with the body pruned to what it asked, as the server serves it.
+    network.resolve(1, { table: { "zz-gateway": GATEWAY_BODY } });
+    network.resolve(0, { table: { anthropic: CANONICAL_BODY } });
+    await settle();
+
+    expect(network.calls()).toEqual([["anthropic", ...PROVIDERS], ["zz-gateway"]]);
+    const table = client.prices(data, family);
+    // The route bills through anthropic, and its own body is what prices it.
+    expect(
+      resolveTariff({ table, ref: { id: "model", providerID: "zz-gateway" }, native: gateway }),
+    ).toEqual({ base: { input: 0.5, output: 1 }, tiers: [] });
+  });
+
   const FAILURES = [
     {
       name: "the server rejects the call",
@@ -373,6 +413,36 @@ describe("createFleetPrices", () => {
     expect(client.prices(fakeData(), family)).toBeUndefined();
     expect(client.prices(fakeData(), family)).toBeUndefined();
     expect(network.calls()).toEqual([["openai"]]);
+  });
+
+  it("draws no table for the family when one of an attempt's calls fails", async () => {
+    const network = fakeTransport();
+    network.hold();
+    let redraws = 0;
+    const client = createClient(network, fakeStore(), () => {
+      redraws += 1;
+    });
+
+    expect(client.prices(fakeData(), WIDE_FAMILY)).toBeUndefined();
+    // A call that fails answers nothing and does not end the attempt: its sibling is still out.
+    network.reject(1, new Error("prices.unavailable"));
+    await settle();
+    expect(redraws).toBe(0);
+    expect(client.prices(fakeData(), WIDE_FAMILY)).toBeUndefined();
+
+    network.resolve(0, answerFor(WIDE.slice(0, prices.MAX_PROVIDERS)));
+    await settle();
+
+    // One attempt, ended by its last call: the call that answered filed what it holds, and nothing
+    // answered the ids the failed one named, so the family has no table on this mount and this client
+    // does not put its own failed call out again.
+    expect(redraws).toBe(1);
+    expect(client.prices(fakeData(), WIDE_FAMILY)).toBeUndefined();
+    expect(client.prices(fakeData(), WIDE_FAMILY)).toBeUndefined();
+    expect(network.calls()).toEqual([
+      WIDE.slice(0, prices.MAX_PROVIDERS),
+      WIDE.slice(prices.MAX_PROVIDERS),
+    ]);
   });
 
   it("asks a failed set again for the next client, and not again for the same one", async () => {

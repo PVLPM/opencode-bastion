@@ -14,17 +14,21 @@
 //   the same bound 0.2.2's server-side whole-table cache had, rather than one body per provider set
 //   the panel has seen.
 // - **One attempt on the wire, and a failure is this client's own.** A provider id is asked only
-//   while this client has no attempt out and has never sent that id, and an id its attempt did not
-//   answer — the call failed, or the body left it out because models.dev does not list it — is
-//   remembered here rather than shared, so this client does not ask again on every render while the
-//   next mount — a new client — does, as 0.2.2 did when the server's cache cleared on a failed
-//   fetch. An id the family only gains later, after a failure, was never sent and still is asked.
+//   while this client has no attempt out and has never sent that id, and an id no call answered —
+//   the call failed, or the body left it out because models.dev does not list it — is remembered
+//   here rather than shared, so this client does not ask again on every render while the next mount
+//   — a new client — does, as 0.2.2 did when the server's cache cleared on a failed fetch. An id the
+//   family only gains later, after a failure, was never sent and still is asked. An attempt is one
+//   call, or consecutive calls of at most the RPC's `maxItems` when the family wants more providers
+//   than one accepts: it is out until its last call settles, and each call answers for its own ids,
+//   so one that failed leaves its ids unanswered while the calls that did answer still count.
 // - **A whole table, or none.** A family is priced only from a table that answers every provider its
-//   routes may read once this client knows each of them: either it holds an entry — from the shared
-//   value or from its own attempt — or its own completed answer did not contain that id, which is
-//   models.dev not listing it. Those stay unpriced, exactly as they did from 0.2.2's whole table. A
-//   failed call settles nothing, so that family has no estimate on this mount, which is what 0.2.2
-//   drew after a failed fetch. `resolveTariff` is not subset-monotone, which is why the others wait:
+//   routes may read once this client knows each of them, however many calls that took: either it
+//   holds an entry — from the shared value or from its own answer — or the call that named it
+//   answered without it, which is models.dev not listing it. Those stay unpriced, exactly as they
+//   did from 0.2.2's whole table. A failed call settles nothing, so the ids it named stay unanswered
+//   and that family has no estimate on this mount, which is what 0.2.2 drew after a failed fetch.
+//   `resolveTariff` is not subset-monotone, which is why the others wait:
 //   a route whose own provider body is absent falls through to the provider its model resolves to, so
 //   a subset prices a gateway member at its canonical provider's rate, and where models.dev lists the
 //   gateway's model unpriced it draws an estimate the whole table then withdraws. What this client's
@@ -53,7 +57,10 @@ const { modelFor, needsEstimate, parsePriceTable, tariffProviders, usageRecords 
 /** The longest id one `prices.table` call may name: the RPC's own `maxLength` (`src/rpc.ts`). */
 const MAX_PROVIDER_ID_LENGTH = 64;
 
-/** The most ids one `prices.table` call may name: the RPC's own `maxItems` (`src/rpc.ts`). */
+/**
+ * The most ids one `prices.table` call may name: the RPC's own `maxItems` (`src/rpc.ts`), and so one
+ * call's share of an attempt — a family that wants more providers is asked for in several calls.
+ */
 const MAX_PROVIDERS = 32;
 
 /** The one value every window of the app shares: one decoded body per provider id. */
@@ -138,13 +145,15 @@ function nameable(providerID) {
 }
 
 /**
- * The ids one call should name: for every member, exactly the providers its tariff resolution may
+ * The ids one family is asked for: for every member, exactly the providers its tariff resolution may
  * read (`tariffProviders`) — its own, and the canonical one a billing alias or a gateway's model
  * resolves to — plus the same for the model each usage record names, because the estimate prices a
- * record's own route and a session that switched models mid-run prices through both. An id the RPC
- * would refuse is dropped the same honest way a member past the cap is: that route simply has no
- * estimate. Sorted so one family always asks the same list, and cut at the RPC's bound — sorting
- * before the cut is what keeps the same 32 every render.
+ * record's own route and a session that switched models mid-run prices through both. Sorted so one
+ * family always asks the same list, and whole: an id past the RPC's `maxItems` waits for a later call
+ * of the same attempt instead of being dropped, because a route whose own body is never asked for
+ * prices through the canonical fallback the whole table does not take. The one id dropped is one the
+ * RPC could not name, and models.dev publishes no such id, so a whole table has no entry for it
+ * either and that route prices exactly as it did from that table.
  *
  * @param {FleetReadData} data
  * @param {Members} members
@@ -171,7 +180,25 @@ function wantedProviders(data, members) {
       if (record.model !== undefined) want(member.location, record.model);
     }
   }
-  return [...wanted].sort().slice(0, MAX_PROVIDERS);
+  return [...wanted].sort();
+}
+
+/**
+ * The calls one attempt needs: its ids, already sorted, in consecutive lists of at most what one
+ * `prices.table` call accepts. The ids after the first list are the ones a single call would have left
+ * unasked, and a route whose own body is never asked for prices through another provider's fallback
+ * instead of the body the whole table would have given it.
+ *
+ * @param {readonly string[]} providerIDs
+ * @returns {string[][]}
+ */
+function callsOf(providerIDs) {
+  /** @type {string[][]} */
+  const calls = [];
+  for (let start = 0; start < providerIDs.length; start += MAX_PROVIDERS) {
+    calls.push(providerIDs.slice(start, start + MAX_PROVIDERS));
+  }
+  return calls;
 }
 
 /**
@@ -207,11 +234,10 @@ function tableFor(wanted, held) {
 function createFleetPrices(options) {
   const answers = options.store.Memory(PRICES, NO_PROVIDERS);
   /**
-   * The ids the one attempt this client has on the wire names, or nothing while none is out.
-   *
-   * @type {string[] | undefined}
+   * Whether the one attempt this client has on the wire is still out. Its calls name the ids a render
+   * just added to `asked`; the attempt ends when its last call settles.
    */
-  let asking;
+  let asking = false;
   /**
    * The provider ids this client has put on the wire. Never shared, so a render stays off it after an
    * attempt that answered nothing for an id, while a client created later — a re-mounted panel,
@@ -239,43 +265,40 @@ function createFleetPrices(options) {
   const local = {};
 
   /**
-   * Ends the attempt with the body it decoded to, or with nothing. Every provider the body answered
-   * takes an entry here and in the shared value, and one another window already filed there is kept:
-   * the value is the answer per provider, not per call. An id the body left out was asked and answered
-   * as unlisted, so it is remembered as unpriced; a body that never arrived answered nothing.
+   * Files one call's answer: every provider its body answered takes an entry here and in the shared
+   * value, and one another window already filed there is kept — the value is the answer per provider,
+   * not per call. An id the call named and the body left out was asked and answered as unlisted, so
+   * it is remembered as unpriced; a body that never arrived answered nothing and settles nothing.
    *
+   * @param {readonly string[]} sent
    * @param {PriceTable | undefined} table
    */
-  function settle(table) {
-    const sent = asking;
-    asking = undefined;
-    if (table !== undefined) {
-      for (const providerID of sent ?? []) {
-        if (table[providerID] === undefined) absent.add(providerID);
-      }
-      // Read the value at the write: an entry another window filed meanwhile is merged, not lost.
-      const shared = answers.Get();
-      /** @type {PriceTable | undefined} */
-      let merged;
-      for (const [providerID, entry] of Object.entries(table)) {
-        if (local[providerID] === undefined) local[providerID] = entry;
-        if (shared[providerID] !== undefined) continue;
-        merged ??= { ...shared };
-        merged[providerID] = entry;
-      }
-      if (merged !== undefined) answers.Set(merged);
+  function file(sent, table) {
+    if (table === undefined) return;
+    for (const providerID of sent) {
+      if (table[providerID] === undefined) absent.add(providerID);
     }
-    options.onChange();
+    // Read the value at the write: an entry another window filed meanwhile is merged, not lost.
+    const shared = answers.Get();
+    /** @type {PriceTable | undefined} */
+    let merged;
+    for (const [providerID, entry] of Object.entries(table)) {
+      if (local[providerID] === undefined) local[providerID] = entry;
+      if (shared[providerID] !== undefined) continue;
+      merged ??= { ...shared };
+      merged[providerID] = entry;
+    }
+    if (merged !== undefined) answers.Set(merged);
   }
 
   return Object.freeze({
     /**
      * What this family's estimate may use, asking the server for every wanted provider neither the
      * shared value nor this client answers yet and this client has not sent. Safe to call from a
-     * render of the panel that owns this client: one attempt of its own is on the wire at a time, a
-     * provider it already sent is never sent again, a family whose list only changes shape is asked
-     * for the ids it gained, and a provider that arrives while another attempt is out is asked by the
-     * redraw the settle fires.
+     * render of the panel that owns this client: one attempt of its own is on the wire at a time — in
+     * as many calls as its ids need — a provider it already sent is never sent again, a family whose
+     * list only changes shape is asked for the ids it gained, and a provider that arrives while
+     * another attempt is out is asked by the redraw the settle fires.
      *
      * @param {FleetReadData} data
      * @param {Members} members
@@ -284,8 +307,8 @@ function createFleetPrices(options) {
     prices(data, members) {
       const wanted = wantedProviders(data, members);
       // The RPC refuses a list shorter than one id, and a family with nothing to price has no id to
-      // name: it is never asked, and nothing is recorded for it. An id `wantedProviders` dropped —
-      // unnameable, or past the cap — is not wanted at all, so it neither blocks a table nor prices.
+      // name: it is never asked, and nothing is recorded for it. The one id `wantedProviders` drops —
+      // one the RPC could not name — is not wanted at all, so it neither blocks a table nor prices.
       if (wanted.length === 0) return undefined;
       // The shared value holds the same body this client's own attempt would for a provider, so the
       // order only decides which of two equal answers is read.
@@ -298,18 +321,26 @@ function createFleetPrices(options) {
       // Only the ids this client has never put on the wire: a family that gains a provider asks for
       // the one it gained, never again for the ids an earlier attempt already covered.
       const toAsk = missing.filter((providerID) => !asked.has(providerID));
-      if (toAsk.length > 0 && asking === undefined) {
-        asking = toAsk;
+      if (toAsk.length > 0 && !asking) {
+        asking = true;
         for (const providerID of toAsk) asked.add(providerID);
-        void options.transport.getPrices(toAsk).then(
-          (answer) => settle(parsePriceTable(tableOf(answer))),
-          () => settle(undefined),
+        // Every call goes out now, as one attempt: each files the ids it named as it answers, and the
+        // attempt is out — no other ask, no table drawn — until the last of them settles.
+        const settled = callsOf(toAsk).map((call) =>
+          options.transport.getPrices(call).then(
+            (answer) => file(call, parsePriceTable(tableOf(answer))),
+            () => undefined,
+          ),
         );
+        void Promise.all(settled).then(() => {
+          asking = false;
+          options.onChange();
+        });
       }
       // One wanted provider still unanswered — or this client's attempt still out — and the family has
       // no table it may be priced from: a subset prices a route whose own body is absent through the
       // canonical fallback, at a rate the whole table would not give it.
-      if (missing.length > 0 || asking !== undefined) return undefined;
+      if (missing.length > 0 || asking) return undefined;
       return tableFor(wanted, held);
     },
   });
