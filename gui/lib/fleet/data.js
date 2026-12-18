@@ -85,12 +85,25 @@ const SESSION_PREFIX = "/api/session";
  */
 
 /**
- * A message as the transcript route returns it. This file reads `id` and `time`; every other field
- * travels to the model untouched, which is what keeps the adapter from describing a message twice.
+ * A message as the transcript route returns it. This file reads `id`, `time` and, where a page and a
+ * held copy describe the same message, each tool part's own state; every other field travels to the
+ * model untouched, which is what keeps the adapter from describing a message twice.
  *
  * @typedef {Readonly<{ id: string, type: string,
- *   time: Readonly<{ created: number, completed: number | undefined }> | undefined }>} Message
+ *   time: Readonly<{ created: number, completed: number | undefined }> | undefined,
+ *   content: readonly Part[] | undefined }>} Message
  */
+
+/**
+ * One part of a message, as far as the copy rule reads it: a tool part's id and the state whose
+ * status only moves forward (`session-message.ts:137-172`). A text or reasoning part carries neither.
+ *
+ * @typedef {Readonly<{ id: string | undefined,
+ *   state: Readonly<{ status: Status }> | undefined }>} Part
+ */
+
+/** `ToolState`'s own tag, as far as that rule compares it. */
+/** @typedef {"streaming" | "running" | "completed" | "error"} Status */
 
 /**
  * A member's record in the shape the bundled model reads: the server's `Session.Info` with `location`
@@ -218,6 +231,41 @@ function sameMark(a, b) {
 function stampOf(message) {
   if (message === undefined) return null;
   return { id: message.id, time: message.time?.created ?? 0 };
+}
+
+/**
+ * `ToolState`'s forward-only order: `streaming < running < completed | error`, and a settled part
+ * never moves again (`session-message.ts:137-172`).
+ *
+ * @type {Readonly<Record<Status, number>>}
+ */
+const LADDER = Object.freeze({ streaming: 0, running: 1, completed: 2, error: 2 });
+
+/**
+ * Whether a page's copy of a held message describes an earlier instant than the held one. Both copies
+ * are that message read at two moments, and a transcript only moves forward: a message's
+ * `time.completed` never clears, and a part's state climbs the ladder above and never comes back down.
+ * Without this, an answer that was on the wire while a step settled writes the earlier copy back over
+ * the newer one, and a completed step repaints as running until the next turn (§3.4.2).
+ *
+ * @param {Message} held
+ * @param {Message} page
+ * @returns {boolean}
+ */
+function behind(held, page) {
+  if (held.time?.completed !== undefined && page.time?.completed === undefined) return true;
+  /** @type {Map<string, Part>} */
+  const published = new Map();
+  for (const part of page.content ?? []) {
+    if (part.id !== undefined) published.set(part.id, part);
+  }
+  for (const part of held.content ?? []) {
+    const status = part.state?.status;
+    const earlier = part.id === undefined ? undefined : published.get(part.id)?.state?.status;
+    if (status === undefined || earlier === undefined) continue;
+    if (LADDER[earlier] < LADDER[status]) return true;
+  }
+  return false;
 }
 
 /**
@@ -868,12 +916,15 @@ function createFleetData(ctx, spawn) {
       }
       // The walk reads downwards, so everything it gathered is reversed to reach a chronological
       // list; the held array stays in the middle and the newer page in front of it at the end. The
-      // page is also the newer copy of every message it carries, so a held one is replaced in
-      // place: a step's own completion lands with the read that answers its messagesVersion, and
-      // the live layer's overlay drops against it rather than waiting for the message to stop
-      // being the newest (§3.4.2).
+      // page carries a copy of every message it holds, but not always a newer one: an answer that was
+      // on the wire while a step settled describes the earlier instant, so a copy that is behind is
+      // dropped and the held one stands. That is what lets a step's own completion land with the read
+      // that answers its `messagesVersion` without a page ever painting it back to running (§3.4.2).
       const carried = new Map(page.items.map((message) => [message.id, message]));
-      const current = base.list.map((message) => carried.get(message.id) ?? message);
+      const current = base.list.map((message) => {
+        const copy = carried.get(message.id);
+        return copy === undefined || behind(message, copy) ? message : copy;
+      });
       const list = [...older.toReversed(), ...current, ...newer];
       const reached = page.next === undefined;
       write(sessionID, list, complete || reached);

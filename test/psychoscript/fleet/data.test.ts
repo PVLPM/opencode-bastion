@@ -143,7 +143,13 @@ function user(id: string, created: number): Json {
 }
 
 /** An assistant message; `completed` is what makes its turn finished. */
-function assistant(id: string, created: number, completed?: number, tokens?: Tokens): Json {
+function assistant(
+  id: string,
+  created: number,
+  completed?: number,
+  tokens?: Tokens,
+  content: ReadonlyArray<Json> = [],
+): Json {
   const time = completed === undefined ? { created } : { created, completed };
   return {
     id,
@@ -152,7 +158,18 @@ function assistant(id: string, created: number, completed?: number, tokens?: Tok
     model: { id: "claude", providerID: "anthropic" },
     tokens: tokens ?? { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } },
     cost: 0,
-    content: [],
+    content: [...content],
+  };
+}
+
+/** One tool part of a message: the copy rule weighs nothing but its state's own status. */
+function toolPart(id: string, status: "streaming" | "running" | "completed" | "error"): Json {
+  return {
+    id,
+    type: "tool",
+    name: "read",
+    state: { status, input: {}, metadata: {} },
+    time: { created: 1, ran: 2 },
   };
 }
 
@@ -627,6 +644,62 @@ describe("the paged walk", () => {
     expect(moved).toBe(true);
     expect(entryOf(host, ROOT)?.oldest).toEqual({ id: "msg0", time: 5 });
     expect(entryOf(host, ROOT)?.count).toBe(3);
+  });
+
+  it("keeps a held copy that a late page describes an earlier instant of", async () => {
+    const { host, data, settle } = setup(familyOf());
+    /** One session's shared entry holding that one message, as the walk writes it. */
+    const shared = (message: Json): Json => ({
+      list: [message],
+      oldest: { id: "msg2", time: 20 },
+      newest: { id: "msg2", time: 20 },
+      count: 1,
+      complete: true,
+      revert: null,
+    });
+    const settled = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "completed")]);
+    const running = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
+    // Another window wrote the message after its tool settled, and this window's head answer was on
+    // the wire at the same time: it carries the part still running, which is the earlier instant.
+    host.store(historyName(ROOT)).Set(shared(settled));
+    const written = host.store(historyName(ROOT)).Version();
+    host.answer(HEAD, page([running], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(entryOf(host, ROOT)?.list).toEqual([settled]);
+    // The page had nothing newer to say, so the walk wrote nothing at all.
+    expect(host.store(historyName(ROOT)).Version()).toBe(written);
+
+    // The same holds for the message itself: one the step has completed never reads as still open.
+    const done = assistant("msg2", 20, 21, undefined, [toolPart("tool_1", "running")]);
+    host.store(historyName(ROOT)).Set(shared(done));
+    host.answer(HEAD, page([running], undefined));
+    host.change(ROOT);
+    await settle();
+    expect(entryOf(host, ROOT)?.list).toEqual([done]);
+  });
+
+  it("takes the page's copy when it is the further-along one", async () => {
+    const { host, data, settle } = setup(familyOf());
+    const settled = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "completed")]);
+    const running = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
+    // The entry's copy was read before the part settled: the page's is the one that knows more.
+    host.store(historyName(ROOT)).Set({
+      list: [running],
+      oldest: { id: "msg2", time: 20 },
+      newest: { id: "msg2", time: 20 },
+      count: 1,
+      complete: true,
+      revert: null,
+    });
+    host.answer(HEAD, page([settled], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(entryOf(host, ROOT)?.list).toEqual([settled]);
   });
 
   it("drops a page whose family changed while it was on the wire", async () => {

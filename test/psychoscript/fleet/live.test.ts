@@ -6,7 +6,7 @@ import { type FleetReadData, buildFleetRead } from "../../../src/modules/agent-f
 import { deriveActivity } from "../../../src/modules/agent-fleet/model/activity";
 import { delegationCalls, subagentCalls } from "../../../src/modules/agent-fleet/model/delegations";
 import type { Beam } from "../../../src/modules/agent-fleet/model/types";
-import type { SessionInfo } from "@opencode/client/promise";
+import type { SessionInfo, SessionMessageAssistant } from "@opencode/client/promise";
 import { createStubHost, type Json, type StubHost, type StubSession } from "../stub-host";
 
 // The live layer's own contract, driven through the stub host: one session-event subscription and
@@ -89,6 +89,11 @@ const SUCCESS = "session.tool.success";
 const USAGE = "session.usage.updated";
 const STEP_ENDED = "session.step.ended";
 const EXECUTION_SUCCEEDED = "session.execution.succeeded";
+const REASONING_STARTED = "session.reasoning.started";
+const REASONING_DELTA = "session.reasoning.delta";
+const REASONING_ENDED = "session.reasoning.ended";
+const TEXT_STARTED = "session.text.started";
+const TEXT_ENDED = "session.text.ended";
 
 /** One server event, as a test hands it to the stub host's emitter. */
 type Event = Readonly<{ type: string; data: Json }>;
@@ -316,6 +321,33 @@ function successEvent(metadata: Json | undefined, id = TOOL): Event {
   };
 }
 
+/**
+ * One text or reasoning event: the message and the part's ordinal, which is all such a part gets
+ * (`session-event.ts:406-490`). The ended events also carry the full text, which the layer must not
+ * keep.
+ */
+function lineEvent(type: string, ordinal: number, text?: string): Event {
+  const line = { sessionID: ROOT, assistantMessageID: MESSAGE, ordinal };
+  return { type, data: text === undefined ? line : { ...line, text } };
+}
+
+function textPart(text: string): Json {
+  return { type: "text", text };
+}
+
+/** The step's own message content, as the model reads it. */
+function contentOf(harness: Harness): ReadonlyArray<SessionMessageAssistant["content"][number]> {
+  const message = messages(harness).find((entry) => entry.id === MESSAGE);
+  if (message === undefined || message.type !== "assistant") return [];
+  return message.content;
+}
+
+/** The last part of the step's own message: the newest part the activity line words. */
+function lastPart(harness: Harness): SessionMessageAssistant["content"][number] | undefined {
+  const content = contentOf(harness);
+  return content[content.length - 1];
+}
+
 describe("the live layer", () => {
   it("carries the part the activity line reads, through started, called and success", async () => {
     const harness = await started({
@@ -438,6 +470,54 @@ describe("the live layer", () => {
     harness.host.change(ROOT);
     await harness.settle();
     expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+  });
+
+  it("words the reasoning part a step is still writing, and holds none of its text", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    // Between the step's own reads the activity line is whatever the events say the newest part is.
+    expect(activity(harness)).toBe("Working…");
+
+    harness.deliver([lineEvent(REASONING_STARTED, 0)]);
+    expect(activity(harness)).toBe("Thinking…");
+
+    harness.deliver([lineEvent(REASONING_ENDED, 0, "weighing the options")]);
+    expect(activity(harness)).toBe("Working…");
+    // The part is its type and its two instants, and no text at all: nothing renders a line's content.
+    const ended = lastPart(harness);
+    expect(ended).toStrictEqual({
+      type: "reasoning",
+      time: { created: expect.any(Number) as number, completed: expect.any(Number) as number },
+    });
+
+    // Forward only: a replayed start and a fragment of the part that ended cannot reopen it.
+    harness.deliver([lineEvent(REASONING_STARTED, 0), lineEvent(REASONING_DELTA, 0)]);
+    expect(activity(harness)).toBe("Working…");
+    expect(lastPart(harness)).toStrictEqual(ended);
+  });
+
+  it("words a text part as the response being written, and replaces the read's copy of it", async () => {
+    const harness = await started({
+      seed: (host) =>
+        host.answer(
+          HEAD,
+          page([assistant(MESSAGE, [textPart("Port the view")], undefined)], undefined),
+        ),
+    });
+
+    harness.deliver([lineEvent(TEXT_STARTED, 0)]);
+    expect(activity(harness)).toBe("Writing response…");
+    // One text part, the overlay's own copy of the read's first one: it stands in for it, at its
+    // place, and carries no text of its own.
+    expect(contentOf(harness).filter((part) => part.type === "text")).toStrictEqual([
+      { type: "text" },
+    ]);
+
+    // A text part has no state, so its end says nothing its start did not.
+    harness.deliver([lineEvent(TEXT_ENDED, 0, "Port the view")]);
+    expect(activity(harness)).toBe("Writing response…");
+    expect(lastPart(harness)).toStrictEqual({ type: "text" });
   });
 
   it("drops the overlay only after a newer messagesVersion lands, one read per delivery", async () => {
@@ -636,6 +716,37 @@ describe("the live layer", () => {
     harness.deliver([startedEvent()]);
     // After a reconnect the first delivery is a batch even when it carries one event.
     expect(harness.beams).toStrictEqual([]);
+    expect(harness.host.subscriptions().length).toBe(1);
+  });
+
+  it("drops the projection once an event names the family the route moved to", async () => {
+    const harness = await started({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],
+      seed: (host) => {
+        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
+        host.answer(`/api/session/${OTHER}`, answer({ id: OTHER }));
+        host.answer(`/api/session?parentID=${OTHER}&limit=200`, page([], undefined));
+        host.answer(`/api/session/${OTHER}/message?limit=200&order=desc`, page([], undefined));
+      },
+    });
+    harness.deliver([startedEvent()]);
+    expect(subagentCalls(messages(harness)).size).toBe(1);
+
+    // The window shows another session, and the next event names that session's family: what the
+    // projection held described records that are no longer on screen.
+    harness.host.routeTo(OTHER);
+    await harness.settle();
+    harness.deliver([
+      { type: "session.step.started", data: { sessionID: OTHER, assistantMessageID: MESSAGE } },
+    ]);
+
+    // Back in the first family, the step's own read is all that is left of it.
+    harness.host.routeTo(ROOT);
+    await harness.settle();
+    expect(subagentCalls(messages(harness)).size).toBe(0);
+    expect(contentOf(harness)).toStrictEqual([]);
+
+    // One subscription, whatever the route did.
     expect(harness.host.subscriptions().length).toBe(1);
   });
 
