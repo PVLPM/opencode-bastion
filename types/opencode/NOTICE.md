@@ -1,14 +1,14 @@
 # Host contract declarations
 
 The TypeScript declarations and the manifest schema in this directory are
-vendored, unmodified, from OpenCode Desktop **2.6.0** (contract **1.21**), the
+vendored, unmodified, from OpenCode Desktop **2.6.4** (contract **1.22**), the
 host this package runs in. They are drawn from the same generator that produces
 the host's own plugin typings, so the names a `gui/` JSDoc comment uses
 (`WindowContext`, `UiLibrary`, `UiNode`, `TaskHandle`, `UiTextProps`, ...) are the
 host's own names rather than a second, hand-kept copy.
 
-- Source: `anomalyco/opencode`, `packages/desktop/plugins/`, commit
-  `9399e28ed575268f8fedd04d790b7c32c0352b54`, package version `2.6.0`.
+- Source: `anomalyco/opencode`, `packages/desktop/plugins/`, tag `v2.6.4`, commit
+  `a448ad5c1c124f63b3395a2099a9f19269282247`, package version `2.6.4`.
 - Upstream license: `OPENCODE-MIT.txt` (MIT, Copyright (c) 2025 opencode).
 - Every file is a copy: `opencode.d.ts` from
   `packages/desktop/plugins/opencode.d.ts`, `plugin.d.ts` and `ui.d.ts` from

@@ -1,4 +1,4 @@
-// What the panel needs, gathered from contract 1.21's services. Every host call goes through the
+// What the panel needs, gathered from contract 1.22's services. Every host call goes through the
 // injected `services`, so a test drives it with fakes and the window half supplies the real ones
 // (`ctx.GetService("Sessions")` and friends). Nothing here draws, caches or keeps time: it returns
 // one snapshot, and `model.js` turns it into the view model.
@@ -21,7 +21,7 @@
 // - Connection state: the window half passes `connected`, so the model can stop claiming a live
 //   status once the host cannot confirm it (DESIGN.md:209).
 // - Usage: `Session.usage` is the *last step's* counts. A cumulative total exists only in the
-//   message history, which contract 1.21 serves over `Server.Resource` and never as a whole-session
+//   message history, which contract 1.22 serves over `Server.Resource` and never as a whole-session
 //   number; summing a `limit=200` window would undercount older turns while calling itself a
 //   session total, and paging every message of every agent on every refresh is not something a
 //   read-only panel should do. The numbers therefore say what they are (`scope: "last-step"`) and

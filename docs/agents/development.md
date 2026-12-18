@@ -8,8 +8,8 @@ for project rules.
 - Node `>=22.18.0`.
 - pnpm `10.33.0`, the version in `packageManager`. If pnpm is missing, install
   that version with Corepack or your package manager.
-- OpenCode Desktop 2.4.x or 2.5.x and the matching `opencode` TUI to load the
-  plugin; `peerDependencies` accepts `@opencode/plugin >=2.4.0 <2.6.0`.
+- OpenCode Desktop 2.6.4 or later and the matching `opencode` TUI to load the
+  plugin; `peerDependencies` accepts `@opencode/plugin >=2.6.4`.
 
 ```sh
 pnpm install
@@ -156,7 +156,7 @@ opencode-desktop --plugin-dir /absolute/path/to/repo/gui
 ```
 
 A folder install runs at the host's trusted Dev tier, so it is enabled without a
-prompt and receives the `server-write` capability its manifest declares. Its
+prompt and receives the `server-rpc` capability its manifest declares. Its
 type check is the contract, not a guess: `gui/types/` holds the host's own
 declarations (see `gui/types/NOTICE.md`).
 
@@ -176,7 +176,7 @@ boots the plugin:
 
 `--plugin-index` writes to stderr. A load that worked reads:
 
-- `plugin index: plugin: opencode-bastion-gui 0.1.0 (contract 1.20, Dev, On) from <the folder>` —
+- `plugin index: plugin: opencode-bastion-gui 0.1.0 (contract 1.22, Dev, On) from <the folder>` —
   the manifest was accepted, the folder is a Dev-tier plugin and it is on.
 - `plugin index: settings search: Bastion › opencode-bastion-gui.bastion › Agent Fleet ...` and the
   same line for Resource Monitor — the settings page and its two rows registered. The page itself

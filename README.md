@@ -11,25 +11,15 @@ session, in Desktop and the TUI.
 opencode plugin add opencode-bastion
 ```
 
-## OpenCode 2.6 and later
+## OpenCode 2.6.4 and later
 
-This package serves OpenCode 2.4.x and 2.5.x. OpenCode 2.6 removed the GUI API
-its Desktop half is built on and loads desktop plugins through the Psychoscript
-contract instead, so Desktop on 2.6 and later needs a second package,
-`opencode-bastion-gui`, which puts both modules back in Desktop on that
-contract. Keep this one installed alongside it: the server part, the TUI and the
-stored module settings stay here.
-
-`opencode-bastion-gui` is not published yet. Until it is, Desktop loads it from
-the `gui/` folder of this repository:
+Bastion 0.3.x serves OpenCode Desktop 2.6.4 or later, on plugin contract 1.22:
+that is the contract 2.6.4 ships, so an older Desktop cannot load this line. On
+an older Desktop, pin the 0.2 line instead:
 
 ```sh
-opencode-desktop --plugin-dir /absolute/path/to/repo/gui
+opencode plugin add opencode-bastion@0.2
 ```
-
-Its [README](https://github.com/PVLPM/opencode-bastion/tree/main/gui) covers what
-it draws, what it requires and the capability it asks for, and lists what 2.6
-does not give it — a tool-level activity line among them.
 
 ## Features
 
@@ -104,8 +94,8 @@ does not give it — a tool-level activity line among them.
 
 | Module           | OpenCode Desktop | OpenCode TUI |
 | ---------------- | ---------------- | ------------ |
-| Agent Fleet      | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
-| Resource Monitor | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
+| Agent Fleet      | 2.6.4+           | 2.6.4+       |
+| Resource Monitor | 2.6.4+           | 2.6.4+       |
 
 | Resource Monitor collector | Status       |
 | -------------------------- | ------------ |
@@ -113,8 +103,7 @@ does not give it — a tool-level activity line among them.
 | macOS                      | tested in CI |
 | Linux                      | tested in CI |
 
-The supported `@opencode/plugin` range is `>=2.4.0 <2.6.0`; both surfaces were verified live
-on OpenCode 2.4.6 and 2.5.1.
+The supported `@opencode/plugin` range is `>=2.6.4`.
 
 ## Turn modules on or off
 

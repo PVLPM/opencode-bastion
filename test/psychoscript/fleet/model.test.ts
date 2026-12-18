@@ -81,7 +81,7 @@ describe("the five statuses", () => {
     [401, "authentication"],
     [403, "authentication"],
     [429, "rate limit"],
-    // 413 is "payload too large": it does not prove a context overflow, and 1.21 keeps no error type.
+    // 413 is "payload too large": it does not prove a context overflow, and 1.22 keeps no error type.
     [413, "error"],
     [500, "provider error"],
     [400, "error"],

@@ -14,7 +14,7 @@ const bundlePath = "gui/lib/model.bundle.js";
 // `gui/icons/` ships third-party MIT artwork (models.dev, OpenCode), and the folder the host walks
 // refuses prose, so the notice has to travel from the package root.
 const thirdPartyNotices = "THIRD_PARTY_NOTICES.md";
-const CONTRACT = "1.20";
+const CONTRACT = "1.22";
 
 /** The host keeps scripts, the manifest, any `*.json` and `icons/*.svg`, nothing else. */
 const unshipped = new Set(["gui/package.json", "gui/tsconfig.json"]);

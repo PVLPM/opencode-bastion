@@ -89,7 +89,7 @@ The tarball ships exactly eight files: `LICENSE`, `README.md`, `package.json`,
 `dist/gui-experimental.cjs`. Source maps, `src`, `docs`, `preview`, `scripts`,
 `test` and `.github` are rejected by `verify-package-contents.mjs`, which also
 enforces the four `exports` entries (`.`, `./rpc`, `./tui`, `./gui-experimental`),
-the `@opencode/plugin >=2.4.0 <2.6.0` peer range, `engines.node >=22.18.0`, and a
+the `@opencode/plugin >=2.6.4` peer range, `engines.node >=22.18.0`, and a
 tarball under 1 MiB.
 
 The README animation is a 7.18 MB WebP served from an absolute

@@ -3,16 +3,16 @@
 // host service, no clock and no DOM.
 //
 // This is a port of the frozen GUI's `src/modules/agent-fleet/model/{fleet,status,prompt,lanes}.ts`
-// onto contract 1.21's data, which is not the same data. Each departure is stated where it is made;
+// onto contract 1.22's data, which is not the same data. Each departure is stated where it is made;
 // the five that shape the panel:
 // - `Session.usage` is the last step's token counts, not a running total, so the numbers say so
-//   (`usage.scope`, and the family's `usageScope`). 1.21 keeps no cumulative count anywhere, so the
+//   (`usage.scope`, and the family's `usageScope`). 1.22 keeps no cumulative count anywhere, so the
 //   family field is `latestStepTokens`: the sum of those steps, named for what it is.
 // - No per-agent cost exists: `Session.cost` is USD for the session *and its subagents*. A member
 //   shows its cost only when that number is its own (the root of a family without subagents), so a
 //   child's share stays absent rather than being derived from a total that covers more than it.
 // - `SessionStatus.idle` means no active run and no pending prompt or failure, not success. The
-//   newest reply having finished is the only outcome evidence 1.21 keeps, so an idle session
+//   newest reply having finished is the only outcome evidence 1.22 keeps, so an idle session
 //   without it is Unknown (DESIGN.md:207).
 // - There is no agent catalog, only an agent id, so the display name is the id with its first
 //   letter capitalized ("build" → "Build"), and `agentID` stays alongside it. No name is invented
@@ -110,10 +110,10 @@ function statusLabel(status) {
 }
 
 /**
- * The host's HTTP status for the last failed run is all that survives into 1.21: the structured
+ * The host's HTTP status for the last failed run is all that survives into 1.22: the structured
  * error type the frozen model branched on is not in the session record. Only what one status proves
  * is claimed, in the frozen model's same safe categories; `aborted` and `output limit` need the
- * error's own type, which 1.21 does not keep, so they are never guessed at.
+ * error's own type, which 1.22 does not keep, so they are never guessed at.
  *
  * @param {number | undefined} lastErrorStatus
  * @returns {ErrorKind | undefined}
@@ -144,7 +144,7 @@ function newestReply(turns) {
  * `busy` is the documented "a turn is running" flag and decides only when the detailed state is
  * absent. `idle` is not a success: `SessionStatus.idle` says only that no run is active and nothing
  * is pending, so every interrupted, crashed or never-run session would otherwise claim Done. The
- * newest reply having finished is the outcome evidence 1.21 keeps, and without it the outcome is
+ * newest reply having finished is the outcome evidence 1.22 keeps, and without it the outcome is
  * unknown (DESIGN.md:207).
  *
  * @param {MemberData} member
@@ -252,7 +252,7 @@ function sessionTitle(title) {
 }
 
 /**
- * There is no agent catalog in 1.21, so the id is the name: its first letter capitalized, the rest
+ * There is no agent catalog in 1.22, so the id is the name: its first letter capitalized, the rest
  * as the host wrote it. An absent id has no name; inventing one would name an agent the host never
  * reported.
  *
@@ -376,7 +376,7 @@ function byEndedAt(a, b) {
  * One block per prompt→reply turn pair. The pair's prompt starts it, because that is when the run
  * began and a turn carries no tool parts to place it later; a reply that has not finished leaves the
  * block open while the member is live, and every block but the newest of an inactive member carries
- * no outcome because 1.21 keeps none per run.
+ * no outcome because 1.22 keeps none per run.
  *
  * @param {MemberData} member
  * @param {AgentStatus} status
@@ -505,7 +505,7 @@ function familyMembers(data) {
 
 /**
  * The sum of every member's latest step, over the same members. It is not a session total and is
- * named for what it is: 1.21 keeps no cumulative token count, so adding last steps is all that is
+ * named for what it is: 1.22 keeps no cumulative token count, so adding last steps is all that is
  * available. Absent if any member's usage is invalid.
  *
  * @param {FleetData} data

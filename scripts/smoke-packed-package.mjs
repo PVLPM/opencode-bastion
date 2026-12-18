@@ -199,7 +199,7 @@ export const setProp = () => {};
   const packedPackage = JSON.parse(await readFile(path.join(installedDir, "package.json"), "utf8"));
   assert.equal(packedPackage.name, "opencode-bastion");
   assert.equal(packedPackage.version, rootPackage.version);
-  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.6.0");
+  assert.equal(packedPackage.peerDependencies?.["@opencode/plugin"], ">=2.6.4");
   assert.equal(packedPackage.engines?.node, ">=22.18.0");
   assert.deepEqual(packedPackage.exports, {
     ".": "./dist/server.js",

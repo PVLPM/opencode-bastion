@@ -150,8 +150,8 @@ try {
       problems.push(`exports["${subpath}"] must be "${target}"`);
     }
   }
-  if (packageJson.peerDependencies?.["@opencode/plugin"] !== ">=2.6.0") {
-    problems.push('peerDependencies["@opencode/plugin"] must be ">=2.6.0"');
+  if (packageJson.peerDependencies?.["@opencode/plugin"] !== ">=2.6.4") {
+    problems.push('peerDependencies["@opencode/plugin"] must be ">=2.6.4"');
   }
   if (packageJson.engines?.node !== ">=22.18.0") {
     problems.push('engines.node must be ">=22.18.0"');

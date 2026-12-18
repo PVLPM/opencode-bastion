@@ -1,12 +1,15 @@
 id = "opencode-bastion"
 name = "Bastion"
 version = "0.3.0"
-contract = "1.20"
+contract = "1.22"
 description = "Agent Fleet panel and pill, Resource Monitor header readout, and the module toggles"
 entry = "init.js"
 license = "MIT"
 homepage = "https://github.com/PVLPM/opencode-bastion#readme"
 
 # Settings live on the OpenCode server and the models.dev price table comes from its RPC, both
-# through `Server.RpcAsync`. A package plugin is default-deny, so the capability is declared here.
-capabilities = ["server-write"]
+# through `Server.RpcAsync`, which contract 1.22 gates behind `server-rpc`. A package plugin is
+# default-deny, so the capability is declared here. The reads this plugin makes beside it
+# (`Server.RequestAsync`, `Server.Resource`, `Server.OnEvent`, `Tabs.Open`, `Layout.OpenPanel`) need
+# no capability.
+capabilities = ["server-rpc"]
