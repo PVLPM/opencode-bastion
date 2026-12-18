@@ -56,6 +56,12 @@ interface ServerEvent {
   readonly data?: Json;
 }
 
+/** What one `Server.OnEvent` call asked to be told about. */
+interface StubSubscription {
+  /** The event-type prefix the listener asked for. */
+  readonly prefix: string;
+}
+
 interface RpcAnswer {
   readonly ok: boolean;
   readonly status: number;
@@ -236,6 +242,10 @@ export interface StubHost {
   readonly connected: StubSignal<boolean>;
   /** Fires `settings.changed` with the payload the server part would publish. */
   readonly announce: (settings: Json | undefined) => void;
+  /** Fires one server event to every listener whose prefix it matches, as the host delivers one. */
+  readonly emit: (type: string, data?: Json) => void;
+  /** Every `Server.OnEvent` call this window made: one listener per call, for the half's life. */
+  readonly subscriptions: () => ReadonlyArray<StubSubscription>;
   readonly dispose: () => void;
   readonly kinds: () => ReadonlyArray<ContributionKind>;
   readonly command: () => CommandSpec | undefined;
@@ -304,7 +314,9 @@ export function createStubHost(options: StubOptions): StubHost {
   const errors: string[] = [];
   const held: HeldRead[] = [];
   const connected = stubSignal<boolean>();
-  const events = stubSignal<ServerEvent>();
+  /** One signal per `Server.OnEvent` call, and the prefix each one filters on at delivery. */
+  const listeners: Array<{ readonly prefix: string; readonly events: StubSignal<ServerEvent> }> =
+    [];
   const disposing = stubSignal<string>();
   let failing = options.failReads ?? false;
   let holding = options.holdReads ?? false;
@@ -336,6 +348,19 @@ export function createStubHost(options: StubOptions): StubHost {
   const modelsChanged = stubSignal<undefined>();
   const visibility = stubSignal<boolean>();
   const windowClosed = stubSignal<number>();
+
+  /**
+   * One delivered event: every listener whose prefix the type starts with is called, exactly as
+   * `Server.OnEvent` promises (`api.md:176`). A listener that asked for another prefix never sees
+   * it, so a window's settings listener and its session listener cannot shadow each other.
+   */
+  function emit(type: string, data?: Json): void {
+    const event: ServerEvent = data === undefined ? { type } : { type, data };
+    for (const listener of listeners) {
+      if (!type.startsWith(listener.prefix)) continue;
+      listener.events.fire(event);
+    }
+  }
 
   function sessionRecord(sessionId: string | undefined): StubSession | null {
     if (sessionId === undefined) return null;
@@ -421,7 +446,11 @@ export function createStubHost(options: StubOptions): StubHost {
 
   const server: ServerService = {
     Connected: connected,
-    OnEvent: () => events,
+    OnEvent: (prefix) => {
+      const signal = stubSignal<ServerEvent>();
+      listeners.push({ prefix, events: signal });
+      return signal;
+    },
     // The method name is a string on purpose: a rename in gui/lib/rpc.js then answers 404 here
     // instead of matching silently, so drift fails loudly. Only the settings read answers; every
     // other method is one this stub host does not have.
@@ -571,12 +600,10 @@ export function createStubHost(options: StubOptions): StubHost {
       for (const entry of held.splice(0, held.length)) entry.answer();
     },
     announce: (settings) => {
-      events.fire(
-        settings === undefined
-          ? { type: SETTINGS_CHANGED }
-          : { type: SETTINGS_CHANGED, data: settings },
-      );
+      emit(SETTINGS_CHANGED, settings);
     },
+    emit,
+    subscriptions: () => listeners.map((listener) => ({ prefix: listener.prefix })),
     answer: (path, json) => {
       answers.set(path, json);
     },

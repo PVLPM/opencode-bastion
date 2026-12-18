@@ -148,6 +148,7 @@ const SESSION_PREFIX = "/api/session";
  *   start: () => void,
  *   changed: Redraw,
  *   panel: (active: boolean) => void,
+ *   refresh: (sessionID: string) => void,
  *   family: () => Family | undefined,
  *   diff: (sessionID: string, range: DiffRange | undefined) => readonly ChangedFile[] | undefined,
  *   session: Readonly<{
@@ -866,8 +867,14 @@ function createFleetData(ctx, spawn) {
         }
       }
       // The walk reads downwards, so everything it gathered is reversed to reach a chronological
-      // list; the held array stays in the middle and the newer page in front of it at the end.
-      const list = [...older.toReversed(), ...base.list, ...newer];
+      // list; the held array stays in the middle and the newer page in front of it at the end. The
+      // page is also the newer copy of every message it carries, so a held one is replaced in
+      // place: a step's own completion lands with the read that answers its messagesVersion, and
+      // the live layer's overlay drops against it rather than waiting for the message to stop
+      // being the newest (§3.4.2).
+      const carried = new Map(page.items.map((message) => [message.id, message]));
+      const current = base.list.map((message) => carried.get(message.id) ?? message);
+      const list = [...older.toReversed(), ...current, ...newer];
       const reached = page.next === undefined;
       write(sessionID, list, complete || reached);
       written = list[0]?.id ?? "";
@@ -1034,6 +1041,18 @@ function createFleetData(ctx, spawn) {
       panelActive = active;
       changed.Fire();
       if (active) pump();
+    },
+    /**
+     * One more head read of a session, the same one `Sessions.Changed` asks for and under the same
+     * gate: the live layer's step boundary needs the version that moves when that step's own
+     * assistant message completes, and no event may start a walk of its own (§3.4.2).
+     *
+     * @param {string} sessionID
+     * @returns {void}
+     */
+    refresh(sessionID) {
+      again.add(sessionID);
+      pump();
     },
     /**
      * The routed family, or undefined until its root's own record has landed.

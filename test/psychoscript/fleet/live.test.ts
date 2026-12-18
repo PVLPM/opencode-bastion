@@ -1,0 +1,709 @@
+import { createRequire } from "node:module";
+
+import { describe, expect, it } from "vitest";
+
+import { type FleetReadData, buildFleetRead } from "../../../src/modules/agent-fleet/data/read";
+import { deriveActivity } from "../../../src/modules/agent-fleet/model/activity";
+import { delegationCalls, subagentCalls } from "../../../src/modules/agent-fleet/model/delegations";
+import type { Beam } from "../../../src/modules/agent-fleet/model/types";
+import type { SessionInfo } from "@opencode/client/promise";
+import { createStubHost, type Json, type StubHost, type StubSession } from "../stub-host";
+
+// The live layer's own contract, driven through the stub host: one session-event subscription and
+// one projection, no request per event, the transcript's own forward-only ladder, and a beam only
+// when a transition could be seen. The data adapter is the real one, so the projection is asserted
+// where it lands — inside the messages the bundled model derives from.
+
+const require = createRequire(import.meta.url);
+
+/** The adapter's surface, as far as this file drives it. */
+interface FleetData extends FleetReadData {
+  readonly start: () => void;
+  readonly panel: (active: boolean) => void;
+  readonly refresh: (sessionID: string) => void;
+  readonly family: () =>
+    | Readonly<{
+        root: SessionInfo;
+        children: ReadonlyArray<SessionInfo>;
+        descendants: ReadonlyArray<SessionInfo>;
+        currentID: string;
+        complete: boolean;
+        connected: boolean;
+      }>
+    | undefined;
+}
+
+/**
+ * The seam the live layer hands the view: the model's read surface, with the family records the
+ * step's digits land on.
+ */
+interface FleetLiveSeam extends FleetReadData {
+  readonly family: FleetData["family"];
+}
+
+/** The live layer's surface: that seam, and the one subscription that produces it. */
+interface FleetLive {
+  readonly fleet: FleetLiveSeam;
+  readonly start: () => void;
+}
+
+interface LiveModule {
+  readonly createFleetLive: (
+    ctx: StubHost["ctx"],
+    data: FleetData,
+    defer: (run: () => void) => void,
+    onBeam: (beam: Beam) => void,
+  ) => FleetLive;
+}
+
+interface FleetDataModule {
+  readonly createFleetData: (
+    ctx: StubHost["ctx"],
+    spawn: (run: () => Promise<void>) => void,
+  ) => FleetData;
+}
+
+// SAFETY: both files are plain CommonJS, so a runtime require is the only loader; the declared
+// shapes repeat their `module.exports`, and every test below checks them by behavior.
+const { createFleetData } = require("../../../gui/lib/fleet/data.js") as FleetDataModule;
+// SAFETY: as above: gui/lib/fleet/live.js exports one factory and no host module of its own.
+const { createFleetLive } = require("../../../gui/lib/fleet/live.js") as LiveModule;
+
+const ROOT = "ses_root";
+const CHILD = "ses_child";
+const GRANDCHILD = "ses_grandchild";
+const OTHER = "ses_other";
+const SERVER = "local";
+/** The one assistant message the routed session is writing, and the tool inside it. */
+const MESSAGE = "msg_answer";
+const TOOL = "tool_1";
+
+const ROOT_GET = `/api/session/${ROOT}`;
+const FAMILY = `/api/session?parentID=${ROOT}&limit=200`;
+const HEAD = `/api/session/${ROOT}/message?limit=200&order=desc`;
+
+const STARTED = "session.tool.input.started";
+const CALLED = "session.tool.called";
+const PROGRESS = "session.tool.progress";
+const SUCCESS = "session.tool.success";
+const USAGE = "session.usage.updated";
+const STEP_ENDED = "session.step.ended";
+const EXECUTION_SUCCEEDED = "session.execution.succeeded";
+
+/** One server event, as a test hands it to the stub host's emitter. */
+type Event = Readonly<{ type: string; data: Json }>;
+
+/** One session as the window's own store holds it. */
+function session(id: string, parentId: string | undefined, messagesVersion = 1): StubSession {
+  return {
+    id,
+    parentId,
+    serverId: SERVER,
+    directory: "/work",
+    busy: false,
+    messagesVersion,
+  };
+}
+
+type Tokens = Readonly<{
+  input: number;
+  output: number;
+  reasoning: number;
+  cache: Readonly<{ read: number; write: number }>;
+}>;
+
+const ZERO_TOKENS: Tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+
+interface AnswerValues {
+  readonly id: string;
+  readonly parentID?: string;
+  readonly agent?: string;
+  readonly cost?: number;
+  readonly tokens?: Tokens;
+  readonly idle?: number;
+}
+
+/** One `Session.Info` as the list and get routes answer it: the fields this file seeds. */
+type SessionWire = {
+  id: string;
+  projectID: string;
+  cost: number;
+  tokens: Tokens;
+  time: { created: number; updated: number; idle?: number };
+  location: { directory: string };
+  parentID?: string;
+  agent?: string;
+};
+
+/** One `Session.Info` as the list and get routes answer it. */
+function answer(values: AnswerValues): Json {
+  const created = 1_000;
+  const time: SessionWire["time"] = { created, updated: created };
+  if (values.idle !== undefined) time.idle = values.idle;
+  const info: SessionWire = {
+    id: values.id,
+    projectID: "project",
+    cost: values.cost ?? 0,
+    tokens: values.tokens ?? { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+    time,
+    location: { directory: "/work" },
+  };
+  if (values.parentID !== undefined) info.parentID = values.parentID;
+  if (values.agent !== undefined) info.agent = values.agent;
+  return info;
+}
+
+/** One transcript page: newest first, as `order=desc` answers it. */
+function page(items: ReadonlyArray<Json>, next: string | undefined): Json {
+  return next === undefined ? { data: items, cursor: {} } : { data: items, cursor: { next } };
+}
+
+/** The assistant message the turn is writing; `completed` is what moves the session's version. */
+function assistant(id: string, content: ReadonlyArray<Json>, completed: number | undefined): Json {
+  return {
+    id,
+    type: "assistant",
+    time: completed === undefined ? { created: 1_000 } : { created: 1_000, completed },
+    agent: "build",
+    model: { id: "claude", providerID: "anthropic" },
+    content,
+  };
+}
+
+/** One tool part of the transcript, in the shape the route answers it. */
+function toolPart(
+  id: string,
+  name: string,
+  status: "streaming" | "running" | "completed",
+  input: Record<string, string>,
+): Json {
+  const state =
+    status === "streaming"
+      ? { status, input: "" }
+      : status === "running"
+        ? { status, input, metadata: {} }
+        : { status, input, content: [{ type: "text", text: "done" }] };
+  return { id, type: "tool", name, state, time: { created: 1_000, ran: 1_001 } };
+}
+
+interface Harness {
+  readonly host: StubHost;
+  readonly data: FleetData;
+  readonly live: FleetLive;
+  /** One delivery: a host batch of events, closed by the deferral the host runs at its end. */
+  readonly deliver: (events: ReadonlyArray<Event>) => void;
+  /** Runs every pass the adapter scheduled, in order, until there are none left. */
+  readonly settle: () => Promise<void>;
+  /** The transitions the projection reported, in order. */
+  readonly beams: ReadonlyArray<Beam>;
+}
+
+interface Setup {
+  readonly sessions?: ReadonlyArray<StubSession>;
+  readonly seed?: (host: StubHost) => void;
+}
+
+/** One window: the stub host, the adapter it reads through, and the projection over it. */
+async function started(options: Setup = {}): Promise<Harness> {
+  const queue: Array<() => Promise<void>> = [];
+  const deferred: Array<() => void> = [];
+  const beams: Beam[] = [];
+  const host = createStubHost({
+    settings: { agentFleet: true, resourceMonitor: false },
+    sessions: options.sessions ?? [session(ROOT, undefined), session(CHILD, ROOT)],
+    routed: ROOT,
+  });
+  const data = createFleetData(host.ctx, (run) => {
+    queue.push(run);
+  });
+  const live = createFleetLive(
+    host.ctx,
+    data,
+    (run) => {
+      deferred.push(run);
+    },
+    (beam) => {
+      beams.push(beam);
+    },
+  );
+  host.answer(ROOT_GET, answer({ id: ROOT, agent: "build" }));
+  host.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined));
+  host.answer(`/api/session?parentID=${CHILD}&limit=200`, page([], undefined));
+  host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+  options.seed?.(host);
+  data.start();
+  live.start();
+  data.panel(true);
+  const settle = async (): Promise<void> => {
+    for (;;) {
+      const next = queue.shift();
+      if (next === undefined) return;
+      await next();
+    }
+  };
+  await settle();
+  return {
+    host,
+    data,
+    live,
+    deliver: (events) => {
+      for (const event of events) host.emit(event.type, event.data);
+      // `task.defer` runs at the end of the batch: this is that end.
+      for (;;) {
+        const next = deferred.shift();
+        if (next === undefined) break;
+        next();
+      }
+    },
+    settle,
+    beams,
+  };
+}
+
+/** The routed session's transcript as the view hands it to the model. */
+function messages(harness: Harness): ReturnType<FleetReadData["session"]["message"]["list"]> {
+  return harness.live.fleet.session.message.list(ROOT);
+}
+
+/** The activity line the bundled model derives from that transcript. */
+function activity(harness: Harness): string | undefined {
+  return deriveActivity(messages(harness), "running", undefined);
+}
+
+/** The whole fleet view, built from the seam the live layer hands the view. */
+function view(harness: Harness): ReturnType<typeof buildFleetRead> {
+  const family = harness.live.fleet.family();
+  if (family === undefined) throw new Error("the family has not landed");
+  return buildFleetRead({
+    data: harness.live.fleet,
+    root: family.root,
+    children: [...family.children],
+    descendants: [...family.descendants],
+    currentID: family.currentID,
+    connected: family.connected,
+    complete: family.complete,
+    lines: () => undefined,
+    prices: undefined,
+  });
+}
+
+/** The transcript pages a test asked for: the family pass reads other routes. */
+function transcripts(host: StubHost): ReadonlyArray<string> {
+  return host.requests().filter((path) => path.includes("/message?"));
+}
+
+/** The subagent tool's own events, as the server publishes them (§3.4.2's assumed shapes). */
+function startedEvent(id = TOOL, name = "subagent"): Event {
+  return { type: STARTED, data: { sessionID: ROOT, assistantMessageID: MESSAGE, id, name } };
+}
+
+function calledEvent(input: Json, id = TOOL): Event {
+  return { type: CALLED, data: { sessionID: ROOT, assistantMessageID: MESSAGE, id, input } };
+}
+
+function progressEvent(metadata: Json, id = TOOL): Event {
+  return { type: PROGRESS, data: { sessionID: ROOT, assistantMessageID: MESSAGE, id, metadata } };
+}
+
+function successEvent(metadata: Json | undefined, id = TOOL): Event {
+  const content: Json = [{ type: "text", text: "done" }];
+  return {
+    type: SUCCESS,
+    data:
+      metadata === undefined
+        ? { sessionID: ROOT, assistantMessageID: MESSAGE, id, content }
+        : { sessionID: ROOT, assistantMessageID: MESSAGE, id, content, metadata },
+  };
+}
+
+describe("the live layer", () => {
+  it("carries the part the activity line reads, through started, called and success", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    const before = harness.host.requests().length;
+
+    harness.deliver([startedEvent()]);
+    expect(subagentCalls(messages(harness)).get(TOOL)).toStrictEqual({
+      toolID: TOOL,
+      childID: undefined,
+      status: "streaming",
+    });
+    // A streaming part has no input to word the line with: the tool's name is all there is.
+    expect(activity(harness)).toBe("Delegating");
+
+    harness.deliver([calledEvent({ agent: "build" })]);
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("running");
+    expect(activity(harness)).toBe("Delegating to Build");
+
+    harness.deliver([successEvent(undefined)]);
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+    // A settled part is no longer the line's subject; the agent itself still is.
+    expect(activity(harness)).toBe("Working…");
+    // The projection reads nothing: an event costs a map write, never a request.
+    expect(harness.host.requests().length).toBe(before);
+  });
+
+  it("fires the dot on the first state that carries the child's id, and again when it settles", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+
+    harness.deliver([startedEvent()]);
+    harness.deliver([calledEvent({ agent: "build", description: "Port the view" })]);
+    // Running without an id is not yet a delegation anyone can watch.
+    expect(harness.beams).toStrictEqual([]);
+
+    harness.deliver([progressEvent({ sessionID: CHILD, status: "running" })]);
+    expect(harness.beams).toStrictEqual([
+      { id: `out:${CHILD}:${TOOL}`, sessionID: CHILD, direction: "out" },
+    ]);
+    expect(delegationCalls(messages(harness))).toStrictEqual([
+      {
+        toolID: TOOL,
+        childID: CHILD,
+        agent: "build",
+        description: "Port the view",
+        // `time.ran` is the arrival clock of the event that put the part in running: no session
+        // event carries a timestamp of its own (§3.4.2).
+        at: expect.any(Number) as number,
+      },
+    ]);
+
+    harness.deliver([successEvent({ sessionID: CHILD, status: "done" })]);
+    expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["out", "in"]);
+    expect(harness.beams[1]?.sessionID).toBe(CHILD);
+  });
+
+  it("moves a part forward only, and applies an event once", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
+    harness.deliver([successEvent({ sessionID: CHILD })]);
+
+    const replayed = [
+      startedEvent(),
+      calledEvent({ agent: "build" }),
+      successEvent({ sessionID: CHILD }),
+      // An older event the projection has not seen yet is still older than a settled part.
+      progressEvent({ sessionID: CHILD }),
+    ];
+    harness.deliver(replayed);
+
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+    expect(activity(harness)).toBe("Working…");
+    // Nothing settled twice: the settle its own delivery reported is the only beam.
+    expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["in"]);
+  });
+
+  it("drops an event the read has already moved past", async () => {
+    const harness = await started({
+      seed: (host) =>
+        host.answer(
+          HEAD,
+          page(
+            // `order=desc`: the newest item first, so the prompt is newer than the message the
+            // event describes.
+            [{ id: "msg_prompt", type: "user", text: "newer" }, assistant(MESSAGE, [], undefined)],
+            undefined,
+          ),
+        ),
+    });
+
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
+
+    // The read knows a message newer than the one the event describes, so it has nothing to add.
+    const assistantNow = messages(harness).find((message) => message.id === MESSAGE);
+    expect(assistantNow?.type === "assistant" && assistantNow.content).toStrictEqual([]);
+    expect(subagentCalls(messages(harness)).size).toBe(0);
+  });
+
+  it("keeps the further-along state through a landed read, and the read's copy at an equal one", async () => {
+    const readPart = toolPart(TOOL, "subagent", "running", { agent: "read" });
+    const harness = await started({
+      seed: (host) =>
+        host.answer(HEAD, page([assistant(MESSAGE, [readPart], undefined)], undefined)),
+    });
+
+    // Equal states: the version vouches for the read, so its copy is the one that shows.
+    harness.deliver([startedEvent()]);
+    harness.deliver([calledEvent({ agent: "live" })]);
+    expect(calledToolInput(harness)).toStrictEqual({ agent: "read" });
+
+    // Further along: the overlay has settled the part, and a read landing with it still running
+    // must not roll that back.
+    harness.deliver([successEvent(undefined)]);
+    harness.host.setSession(session(ROOT, undefined));
+    harness.host.change(ROOT);
+    await harness.settle();
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+  });
+
+  it("drops the overlay only after a newer messagesVersion lands, one read per delivery", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" }), successEvent(undefined)]);
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+    const before = transcripts(harness.host).length;
+
+    // Three boundaries in one delivery are one reconcile, and one head read.
+    harness.deliver([
+      { type: STEP_ENDED, data: { sessionID: ROOT } },
+      { type: "session.step.failed", data: { sessionID: ROOT } },
+      { type: EXECUTION_SUCCEEDED, data: { sessionID: ROOT } },
+    ]);
+    // Nothing is dropped on the event alone: the read it asked for has not landed yet.
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+    await harness.settle();
+    expect(transcripts(harness.host).length).toBe(before + 1);
+
+    // The page that lands is still the step's own, and the version has not moved: the overlay stays.
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+
+    // The step's assistant message completes, which is what moves the version; the read that lands
+    // it is the one the overlay was waiting for.
+    harness.host.setSession(session(ROOT, undefined, 2));
+    // The landed page carries the completion and none of the overlay's parts, so the drop is
+    // visible: the read's copy is all that is left of that message.
+    harness.host.answer(HEAD, page([assistant(MESSAGE, [], 2_000)], undefined));
+    harness.host.change(ROOT);
+    await harness.settle();
+    expect(subagentCalls(messages(harness)).size).toBe(0);
+
+    // An event already applied cannot resurrect it: the dedupe key outlives the part it wrote.
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
+    expect(subagentCalls(messages(harness)).size).toBe(0);
+  });
+
+  it("moves the cost and token digits a step has reached", async () => {
+    const harness = await started({
+      seed: (host) => {
+        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
+        host.answer(
+          FAMILY,
+          page([answer({ id: CHILD, parentID: ROOT, tokens: ZERO_TOKENS })], undefined),
+        );
+      },
+    });
+    // The read alone has the family's digits: one input token and one output token.
+    expect(view(harness).totalTokens).toBe(2);
+
+    const tokens: Tokens = { input: 1_000, output: 20, reasoning: 5, cache: { read: 3, write: 1 } };
+    harness.deliver([{ type: USAGE, data: { sessionID: ROOT, cost: 1.24, tokens } }]);
+
+    // The same numbers the read will land at the step's end, mid-step.
+    expect(view(harness).totalTokens).toBe(1_029);
+    expect(harness.live.fleet.session.cost(ROOT)).toBe(1.24);
+    expect(harness.live.fleet.family()?.root.cost).toBe(1.24);
+  });
+
+  it("projects a part only for a card, and the digits for the whole family", async () => {
+    const harness = await started({
+      sessions: [
+        session(ROOT, undefined),
+        session(CHILD, ROOT),
+        session(GRANDCHILD, CHILD),
+        // A session this window's own store holds, which the family list never names.
+        session(OTHER, undefined),
+      ],
+      seed: (host) => {
+        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
+        // The child has a subagent of its own: a descendant, whose transcript the adapter pages for
+        // its usage and which no card or lane ever shows.
+        host.answer(
+          `/api/session?parentID=${CHILD}&limit=200`,
+          page([answer({ id: GRANDCHILD, parentID: CHILD })], undefined),
+        );
+        // The child's transcript is refused: its walk is denied, and only a fresh pass would ask
+        // again — which is what makes a boundary's own cost countable below.
+        host.refuse(`/api/session/${CHILD}/message?limit=200&order=desc`);
+        // The walk asks a descendant for children of its own before it commits the family.
+        host.answer(`/api/session?parentID=${GRANDCHILD}&limit=200`, page([], undefined));
+        host.answer(
+          `/api/session/${GRANDCHILD}/message?limit=200&order=desc`,
+          page([assistant(MESSAGE, [], undefined)], undefined),
+        );
+      },
+    });
+
+    harness.deliver([
+      {
+        type: STARTED,
+        data: { sessionID: GRANDCHILD, assistantMessageID: MESSAGE, id: TOOL, name: "subagent" },
+      },
+      {
+        ...startedEvent(),
+        data: { sessionID: OTHER, assistantMessageID: MESSAGE, id: TOOL, name: "subagent" },
+      },
+      { type: USAGE, data: { sessionID: OTHER, cost: 9, tokens: ZERO_TOKENS } },
+      { type: USAGE, data: { sessionID: GRANDCHILD, cost: 1.5, tokens: ZERO_TOKENS } },
+    ]);
+
+    // A boundary for a session the family does not name asks for nothing: it starts no read of its
+    // own, and it does not hand the adapter the fresh pass that would retry a denied walk.
+    const reads = harness.host.requests().length;
+    harness.deliver([{ type: STEP_ENDED, data: { sessionID: OTHER } }]);
+    await harness.settle();
+    expect(harness.host.requests().length).toBe(reads);
+
+    // A descendant has no card: its tool parts are nobody's row, and nothing is projected for them.
+    expect(subagentCalls(harness.live.fleet.session.message.list(GRANDCHILD)).size).toBe(0);
+    // Its digits are the family's, though: they are what the family's own cost is summed from.
+    expect(harness.live.fleet.session.cost(GRANDCHILD)).toBe(1.5);
+    // And a session the family does not name is neither.
+    expect(harness.live.fleet.session.get(OTHER)).toBeUndefined();
+    expect(harness.live.fleet.session.cost(OTHER)).toBe(0);
+    expect(harness.beams).toStrictEqual([]);
+  });
+
+  it("fires no beam for a batch, and the dot for the same events one at a time", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    const three = [
+      startedEvent(),
+      calledEvent({ agent: "build" }),
+      progressEvent({ sessionID: CHILD, status: "running" }),
+    ];
+
+    harness.deliver(three);
+    expect(harness.beams).toStrictEqual([]);
+    // The batch still moved the state: only the observation is withheld.
+    expect(subagentCalls(messages(harness)).get(TOOL)?.childID).toBe(CHILD);
+
+    const oneAtATime = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    for (const event of three) oneAtATime.deliver([event]);
+    expect(oneAtATime.beams).toStrictEqual([
+      { id: `out:${CHILD}:${TOOL}`, sessionID: CHILD, direction: "out" },
+    ]);
+  });
+
+  it("fires no beam for a hidden window, a replay, or the first delivery after a wake", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+
+    // Hidden: the transitions arrive while nobody could see them.
+    harness.host.show(false);
+    for (const event of [
+      startedEvent(),
+      calledEvent({ agent: "build" }),
+      progressEvent({ sessionID: CHILD }),
+    ]) {
+      harness.deliver([event]);
+    }
+    expect(harness.beams).toStrictEqual([]);
+    // The batch moved the state all the same: only the observation was withheld.
+    expect(subagentCalls(messages(harness)).get(TOOL)?.childID).toBe(CHILD);
+
+    // The first delivery after the window is shown again is the wake, whatever it carries: this one
+    // settles a call nobody watched finish.
+    harness.host.show(true);
+    harness.deliver([successEvent({ sessionID: CHILD })]);
+    expect(harness.beams).toStrictEqual([]);
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+
+    // A replay of state the layer already holds says nothing new, and draws nothing.
+    harness.deliver([successEvent({ sessionID: CHILD })]);
+    expect(harness.beams).toStrictEqual([]);
+
+    // And the layer is live again: the next transition anyone can watch draws its dot.
+    harness.deliver([startedEvent("tool_2")]);
+    harness.deliver([calledEvent({ agent: "build" }, "tool_2")]);
+    harness.deliver([progressEvent({ sessionID: GRANDCHILD }, "tool_2")]);
+    expect(harness.beams).toStrictEqual([
+      { id: `out:${GRANDCHILD}:tool_2`, sessionID: GRANDCHILD, direction: "out" },
+    ]);
+  });
+
+  it("clears the projection on a disconnect and keeps its one subscription", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
+    expect(subagentCalls(messages(harness)).size).toBe(1);
+
+    harness.host.connected.fire(false);
+    expect(subagentCalls(messages(harness)).size).toBe(0);
+    // A gap invalidates state, not wiring (§3.4.4): the one listener is still there.
+    expect(harness.host.subscriptions().map((entry) => entry.prefix)).toStrictEqual(["session."]);
+
+    harness.host.connected.fire(true);
+    harness.deliver([startedEvent()]);
+    // After a reconnect the first delivery is a batch even when it carries one event.
+    expect(harness.beams).toStrictEqual([]);
+    expect(harness.host.subscriptions().length).toBe(1);
+  });
+
+  it("subscribes one listener for the window, whatever the family's size", async () => {
+    const harness = await started({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session("ses_second", ROOT)],
+      seed: (host) => {
+        host.answer(
+          FAMILY,
+          page(
+            [
+              answer({ id: CHILD, parentID: ROOT, agent: "build" }),
+              answer({ id: "ses_second", parentID: ROOT, agent: "build" }),
+            ],
+            undefined,
+          ),
+        );
+        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
+      },
+    });
+
+    expect(harness.live).toBeDefined();
+    expect(harness.host.subscriptions().map((entry) => entry.prefix)).toStrictEqual(["session."]);
+
+    // A reconnect and a visibility round trip re-register nothing: the host pushes one listener per
+    // `Server.OnEvent` call, so a second would double every event from then on.
+    harness.host.connected.fire(false);
+    harness.host.connected.fire(true);
+    harness.host.show(false);
+    harness.host.show(true);
+    // A second `start` is the same subscription, never another: one listener for the window.
+    harness.live.start();
+    expect(harness.host.subscriptions().length).toBe(1);
+  });
+
+  it("adds no value of its own: with no event, the seam is the adapter's own view", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    const family = harness.live.fleet.family();
+    if (family === undefined) throw new Error("the family has not landed");
+
+    // Every value the versions can produce is produced without an event: the projection is an
+    // overlay on the read, never a source of its own.
+    expect(view(harness)).toStrictEqual(
+      buildFleetRead({
+        data: harness.data,
+        root: family.root,
+        children: [...family.children],
+        descendants: [...family.descendants],
+        currentID: family.currentID,
+        connected: family.connected,
+        complete: family.complete,
+        lines: () => undefined,
+        prices: undefined,
+      }),
+    );
+  });
+});
+
+/** The input the merged transcript's own part carries. */
+function calledToolInput(harness: Harness): Json | undefined {
+  const message = messages(harness).find((entry) => entry.id === MESSAGE);
+  if (message === undefined || message.type !== "assistant") return undefined;
+  for (const part of message.content) {
+    if (part.type !== "tool" || part.id !== TOOL) continue;
+    if (part.state.status !== "running") return undefined;
+    return part.state.input;
+  }
+  return undefined;
+}
