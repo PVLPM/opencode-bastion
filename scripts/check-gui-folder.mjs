@@ -23,6 +23,12 @@ const maxDepth = 16;
 const maxFiles = 512;
 const maxFileBytes = 2 * 1024 * 1024;
 const maxTotalBytes = 16 * 1024 * 1024;
+// The host's icon sanitizer counts a document's SMIL animation elements and refuses a document with
+// more than sixteen of them: Desktop 2.6.1 logs `icons/<name>.svg ignored: SVG exceeds animation
+// limit (16)` and draws its default icon in their place. The three that count are the contract's own
+// list of animation elements — `animate`, `animateTransform` and `set` (`IconName` in
+// types/opencode/opencode.d.ts), so a document is counted per element, not per animated attribute.
+const maxSvgAnimations = 16;
 
 const problems = [];
 
@@ -56,6 +62,11 @@ async function holdsFile(directory) {
   return false;
 }
 
+/** An svg under `icons/`: the one file kind the host draws rather than runs. */
+function isIcon(relative) {
+  return /^icons\/[^/]+\.svg$/u.test(relative);
+}
+
 /**
  * The host's own rule, spelled once: `is_script` (never a `.d.ts`), `plugin.toml`, any `*.json`,
  * and an svg under `icons/`.
@@ -66,7 +77,17 @@ function hostKeeps(relative) {
   if (/\.(?:js|jsx|ts|tsx)$/u.test(base)) return true;
   if (base === "plugin.toml") return true;
   if (base.endsWith(".json")) return true;
-  return /^icons\/[^/]+\.svg$/u.test(relative);
+  return isIcon(relative);
+}
+
+/**
+ * How many animation elements the host will find: one per `<animate>`, `<animateTransform>` or
+ * `<set>` tag. An `<animateMotion>` is not one of them — the host refuses that element outright —
+ * and prose in a comment is not a tag, so comments go first.
+ */
+function countSvgAnimations(svg) {
+  const tags = svg.replace(/<!--[\s\S]*?-->/gu, "").match(/<(?:animate|animateTransform|set)\b/gu);
+  return tags?.length ?? 0;
 }
 
 /**
@@ -171,6 +192,11 @@ for (const relative of guiFiles) {
   if (size > maxFileBytes)
     fail(`${repoRelative}: ${size} bytes; the host's limit is ${maxFileBytes}`);
   totalBytes += size;
+  if (isIcon(relative)) {
+    const animations = countSvgAnimations(await readFile(path.join(guiDir, relative), "utf8"));
+    if (animations > maxSvgAnimations)
+      fail(`${repoRelative}: ${animations} animations; the host's limit is ${maxSvgAnimations}`);
+  }
   if (!hostKeeps(relative)) {
     fail(`${repoRelative}: the host refuses this name, so it would never load`);
   }
