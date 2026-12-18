@@ -335,6 +335,12 @@ function textPart(text: string): Json {
   return { type: "text", text };
 }
 
+/** One reasoning part as the read publishes it: its text, and the instants it was written between. */
+function reasoningPart(created: number, completed: number | undefined): Json {
+  const time = completed === undefined ? { created } : { created, completed };
+  return { type: "reasoning", text: "weighing the options", time };
+}
+
 /** The step's own message content, as the model reads it. */
 function contentOf(harness: Harness): ReadonlyArray<SessionMessageAssistant["content"][number]> {
   const message = messages(harness).find((entry) => entry.id === MESSAGE);
@@ -484,10 +490,12 @@ describe("the live layer", () => {
 
     harness.deliver([lineEvent(REASONING_ENDED, 0, "weighing the options")]);
     expect(activity(harness)).toBe("Working…");
-    // The part is its type and its two instants, and no text at all: nothing renders a line's content.
+    // The part is its type, its two instants and no text of the events': `text` is empty because the
+    // projection holds no line's content, and no row reads it.
     const ended = lastPart(harness);
     expect(ended).toStrictEqual({
       type: "reasoning",
+      text: "",
       time: { created: expect.any(Number) as number, completed: expect.any(Number) as number },
     });
 
@@ -497,7 +505,7 @@ describe("the live layer", () => {
     expect(lastPart(harness)).toStrictEqual(ended);
   });
 
-  it("words a text part as the response being written, and replaces the read's copy of it", async () => {
+  it("words a text part as the response being written, and keeps the read's copy of it", async () => {
     const harness = await started({
       seed: (host) =>
         host.answer(
@@ -508,16 +516,121 @@ describe("the live layer", () => {
 
     harness.deliver([lineEvent(TEXT_STARTED, 0)]);
     expect(activity(harness)).toBe("Writing response…");
-    // One text part, the overlay's own copy of the read's first one: it stands in for it, at its
-    // place, and carries no text of its own.
+    // The read's own copy stands at its ordinal: a text part carries no instant to be ahead with, so
+    // the events add nothing to it.
     expect(contentOf(harness).filter((part) => part.type === "text")).toStrictEqual([
-      { type: "text" },
+      { type: "text", text: "Port the view" },
     ]);
 
     // A text part has no state, so its end says nothing its start did not.
     harness.deliver([lineEvent(TEXT_ENDED, 0, "Port the view")]);
     expect(activity(harness)).toBe("Writing response…");
-    expect(lastPart(harness)).toStrictEqual({ type: "text" });
+    expect(lastPart(harness)).toStrictEqual({ type: "text", text: "Port the view" });
+  });
+
+  it("appends a text part the read has not published, with no text of its own", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+
+    harness.deliver([lineEvent(TEXT_STARTED, 0)]);
+    expect(activity(harness)).toBe("Writing response…");
+    // A text part needs a `text` to be one, and the projection holds no content: empty, and read by
+    // no row.
+    expect(lastPart(harness)).toStrictEqual({ type: "text", text: "" });
+  });
+
+  it("appends the parts the read has not published in the order they arrived", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+
+    // Reasoning, then a delegation. Both parts are the overlay's alone, and the activity line words
+    // the last one, so the tool's own wording is the line's rather than "Thinking…".
+    harness.deliver([lineEvent(REASONING_STARTED, 0)]);
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
+
+    expect(activity(harness)).toBe("Delegating to Build");
+    expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning", "tool"]);
+  });
+
+  it("keeps the read's copy of a reasoning part the events would reopen", async () => {
+    const harness = await started({
+      seed: (host) =>
+        host.answer(
+          HEAD,
+          page([assistant(MESSAGE, [reasoningPart(1_000, 1_100)], undefined)], undefined),
+        ),
+    });
+
+    // The events say the part started; the read already has it ended. The read is further along, so
+    // its copy stands and the line says what the read says.
+    harness.deliver([lineEvent(REASONING_STARTED, 0)]);
+
+    expect(activity(harness)).toBe("Working…");
+    expect(lastPart(harness)).toStrictEqual({
+      type: "reasoning",
+      text: "weighing the options",
+      time: { created: 1_000, completed: 1_100 },
+    });
+  });
+
+  it("drops a message's overlay once the read shows that message completed", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    harness.deliver([
+      lineEvent(REASONING_STARTED, 0),
+      startedEvent(),
+      calledEvent({ agent: "build" }),
+    ]);
+    expect(activity(harness)).toBe("Delegating to Build");
+
+    // The step's message completes, which moves the session's version, and the head read that
+    // carries it lands: what the events knew about that message is past, so the read's own content
+    // is all that is left of it.
+    harness.host.setSession(session(ROOT, undefined, 2));
+    harness.host.answer(HEAD, page([assistant(MESSAGE, [], 2_000)], undefined));
+    harness.host.change(ROOT);
+    await harness.settle();
+
+    expect(contentOf(harness)).toStrictEqual([]);
+    expect(activity(harness)).toBe("Working…");
+  });
+
+  it("drops an open line when the route leaves the family and comes back", async () => {
+    const harness = await started({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],
+      seed: (host) => {
+        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
+        host.answer(`/api/session/${OTHER}`, answer({ id: OTHER }));
+        host.answer(`/api/session?parentID=${OTHER}&limit=200`, page([], undefined));
+        host.answer(`/api/session/${OTHER}/message?limit=200&order=desc`, page([], undefined));
+      },
+    });
+    harness.deliver([lineEvent(REASONING_STARTED, 0)]);
+    expect(activity(harness)).toBe("Thinking…");
+
+    // The window shows another session, and the read that lands for the family it left carries the
+    // step completed. No event names that family: the route is what clears the projection, so the
+    // open line cannot outlive the message it described.
+    harness.host.routeTo(OTHER);
+    await harness.settle();
+    harness.host.answer(
+      HEAD,
+      page([assistant(MESSAGE, [reasoningPart(1_000, 2_000)], 2_000)], undefined),
+    );
+    harness.host.routeTo(ROOT);
+    await harness.settle();
+
+    expect(activity(harness)).toBe("Working…");
+    expect(contentOf(harness)).toStrictEqual([
+      {
+        type: "reasoning",
+        text: "weighing the options",
+        time: { created: 1_000, completed: 2_000 },
+      },
+    ]);
   });
 
   it("drops the overlay only after a newer messagesVersion lands, one read per delivery", async () => {
@@ -719,7 +832,7 @@ describe("the live layer", () => {
     expect(harness.host.subscriptions().length).toBe(1);
   });
 
-  it("drops the projection once an event names the family the route moved to", async () => {
+  it("drops the projection when the route names another family", async () => {
     const harness = await started({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],
       seed: (host) => {
@@ -732,13 +845,10 @@ describe("the live layer", () => {
     harness.deliver([startedEvent()]);
     expect(subagentCalls(messages(harness)).size).toBe(1);
 
-    // The window shows another session, and the next event names that session's family: what the
-    // projection held described records that are no longer on screen.
+    // The window shows another session: what the projection held described records that are no
+    // longer on screen, and the route itself is what drops it — no event has to name that family.
     harness.host.routeTo(OTHER);
     await harness.settle();
-    harness.deliver([
-      { type: "session.step.started", data: { sessionID: OTHER, assistantMessageID: MESSAGE } },
-    ]);
 
     // Back in the first family, the step's own read is all that is left of it.
     harness.host.routeTo(ROOT);

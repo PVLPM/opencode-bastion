@@ -20,6 +20,7 @@ export * from "./model/prompt";
 export * from "./model/provider-mark";
 export * from "./model/status";
 export * from "./model/status-words";
+export * from "./model/tool-state";
 export * from "./model/usage";
 export * from "./data/read";
 

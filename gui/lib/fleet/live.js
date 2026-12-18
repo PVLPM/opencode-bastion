@@ -17,16 +17,18 @@
 // - **A batch fires no beam.** A beam is an observation of a transition while someone could see
 //   it, so a delivery of more than one event, a hidden window and the first delivery after a wake
 //   all update the state and advance the detector without creating one.
-// - **The overlay is dropped by a version, not by an event.** A step boundary names the
-//   `messagesVersion` it saw; the adapter re-reads that session once, and the overlay for it is
-//   dropped only once the landed page carries the message completed.
+// - **The overlay stands in only while its message is open.** A step boundary names the
+//   `messagesVersion` it saw and the adapter re-reads that session once; a message the read shows
+//   completed is the read's, so what the events knew about it is dropped there and no event is what
+//   does it. The route is the adapter's own record, so another family clears the projection when the
+//   route moves rather than when an event happens to name it.
 //
 // The event payload shapes are the design's assumed ones (§3.4.2, read off the public session-event
 // manifest); the live probe (T3b) confirms them against the real host. Every one is read through
 // the `Payload` typedef below and written through `project`, so a shape correction is one typedef
 // and one projection rather than a hunt through the layer.
 
-const { detectBeams, subagentCalls } = require("../model.bundle.js");
+const { detectBeams, subagentCalls, TOOL_STATE_RANK } = require("../model.bundle.js");
 
 /** One prefix covers every event the projection reads: filtering by type in JS keeps one listener. */
 const SESSION_EVENTS = "session.";
@@ -41,12 +43,6 @@ const TOOL_EVENTS = "session.tool.";
 const LINE_EVENTS = Object.freeze(["session.text.", "session.reasoning."]);
 
 /**
- * `ToolState`'s forward-only order: `streaming < running < completed | error`, and a settled part
- * never moves again (`session-message.ts:137-172`).
- */
-const RANK = Object.freeze({ streaming: 0, running: 1, completed: 2, error: 2 });
-
-/**
  * Whether an event describes a text or reasoning part. Those parts carry no tool id and no status,
  * and only a reasoning one carries a time; the activity line's newest part is what they feed (P38).
  *
@@ -58,9 +54,9 @@ function isLine(type) {
 }
 
 /**
- * The events that end a step, whose version is what lets the overlay go (§3.4.2). A step's own
- * assistant message completing is what moves the session's `messagesVersion`, and an execution
- * ends the turn that message belongs to.
+ * The events that end a step: each names the read the projection waits for (§3.4.2). A step's own
+ * assistant message completing is what moves the session's `messagesVersion`, and an execution ends
+ * the turn that message belongs to.
  *
  * @param {string} type
  * @returns {boolean}
@@ -71,6 +67,66 @@ function isBoundary(type) {
     type === "session.step.failed" ||
     type.startsWith("session.execution.")
   );
+}
+
+/**
+ * A tool part's place in its message's overlay: its tool id, under the namespace its own kind spells.
+ *
+ * @param {string} toolID
+ * @returns {string}
+ */
+function toolKey(toolID) {
+  return "tool:" + toolID;
+}
+
+/**
+ * A text or reasoning part's place in its message's overlay: its type and the ordinal its events
+ * number it with, which is its whole identity — such a part carries no id.
+ *
+ * @param {string} kind
+ * @param {number} ordinal
+ * @returns {string}
+ */
+function lineKey(kind, ordinal) {
+  return kind + ":" + ordinal;
+}
+
+/**
+ * The tool part an overlay holds under a key, if it holds one: a key says which kind it names, so the
+ * other kind is never under it.
+ *
+ * @param {MessageOverlay} overlay
+ * @param {string} key
+ * @returns {OverlayTool | undefined}
+ */
+function toolAt(overlay, key) {
+  const held = overlay.parts.get(key);
+  return held === undefined || held.type !== "tool" ? undefined : held;
+}
+
+/**
+ * @param {MessageOverlay} overlay
+ * @param {string} key
+ * @returns {OverlayLine | undefined}
+ */
+function lineAt(overlay, key) {
+  const held = overlay.parts.get(key);
+  return held === undefined || held.type === "tool" ? undefined : held;
+}
+
+/**
+ * Whether the overlay's copy of a line part describes a later instant than the read's: a reasoning
+ * part its events have ended while the read still has it open. Nothing else can be ahead of the read
+ * here — a text part carries no time at all — so every other copy stays the read's.
+ *
+ * @param {Assistant["content"][number]} part
+ * @param {OverlayLine} live
+ * @returns {boolean}
+ */
+function laterLine(part, live) {
+  if (part.type !== "reasoning" || live.type !== "reasoning") return false;
+  if (live.time.completed === undefined) return false;
+  return part.time?.completed === undefined;
 }
 
 /**
@@ -135,24 +191,24 @@ function isBoundary(type) {
  *   time: Readonly<{ created: number, ran?: number }>,
  * }>} OverlayTool
  *
- * One overlay text or reasoning part: its type, and for reasoning the two instants `deriveActivity`
- * reads it by (`activity.ts:231-233`). A text part carries no time of its own
- * (`session-message.ts:200-207`), and neither carries the part's `text` — the projection never
- * holds, and no row renders, a line's content (AGENTS.md).
+ * One overlay text or reasoning part: the read's own part type and instant, and no text of its own —
+ * `text` is empty because the projection holds no line's content (AGENTS.md) and no row reads it. A
+ * text part carries no time (`session-message.ts:200-207`); `deriveActivity` words a reasoning one by
+ * its two instants (`activity.ts:231-233`).
  *
- * @typedef {Readonly<{ type: "text" }> |
- *   Readonly<{ type: "reasoning", time: Readonly<{ created: number, completed?: number }> }>} OverlayLine
+ * @typedef {Readonly<{ type: "text", text: "" }> |
+ *   Readonly<{ type: "reasoning", text: "",
+ *     time: Readonly<{ created: number, completed?: number }> }>} OverlayLine
  *
  * @typedef {OverlayTool | OverlayLine} OverlayPart
  *
- * One assistant message's overlay: the tool parts its events opened, by tool id, and the text and
- * reasoning ones, by the ordinal their events number them with. Two maps because the two kinds
- * advance by different fields — a status ladder against a single completion instant.
+ * One assistant message's overlay: every part its events opened, each under a key its own kind spells
+ * — a tool by its tool id, a line by its type and the ordinal its events number it with — in one map,
+ * so the map's insertion order is the order the parts arrived. That order is what the merge appends a
+ * part the read has not published in, and the activity line words the last part, so a tool opened
+ * after a reasoning part has to stay after it (P38).
  *
- * @typedef {Readonly<{
- *   tools: Map<string, OverlayTool>,
- *   lines: Map<string, OverlayLine>,
- * }>} MessageOverlay
+ * @typedef {Readonly<{ parts: Map<string, OverlayPart> }>} MessageOverlay
  *
  * The end of one delivery, as the host schedules it: `task.defer` runs at the end of the current
  * handler or event batch (`api.md:45-55`), which is what makes a batch countable.
@@ -173,9 +229,9 @@ function createFleetLive(ctx, data, defer, onBeam) {
   const App = ctx.GetService("App");
 
   /**
-   * The root the projection currently describes. The next event names its own session's root, and one
-   * that names another family is what drops what the projection held: the route itself is the
-   * adapter's to read (§3.4.3 rule 3).
+   * The root the projection currently describes. The route is the adapter's own record, so it is
+   * read from there: a route that names another family drops what the projection held as it happens,
+   * not when an event happens to name that family (§3.4.3 rule 3).
    */
   /** @type {string | null} */
   let familyRoot = null;
@@ -241,7 +297,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const known = parts.get(sessionID)?.get(messageID);
     if (known !== undefined) return known;
     /** @type {MessageOverlay} */
-    const created = { tools: new Map(), lines: new Map() };
+    const created = { parts: new Map() };
     const messages = parts.get(sessionID) ?? new Map();
     messages.set(messageID, created);
     parts.set(sessionID, messages);
@@ -302,7 +358,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
    * @returns {OverlayTool | undefined}
    */
   function project(type, held, payload, at) {
-    if (RANK[held.state.status] > RANK.running) return undefined;
+    if (TOOL_STATE_RANK[held.state.status] > TOOL_STATE_RANK.running) return undefined;
     // A session event carries a tool's input only once it is known, and a part that is not streaming
     // always has one (`session-message.ts:141-149`): an absent one is the empty object. A streaming
     // part knows neither yet.
@@ -338,7 +394,9 @@ function createFleetLive(ctx, data, defer, onBeam) {
     if (stale(payload.sessionID, messageID)) return;
     const key = type + "\n" + messageID + "\n" + toolID;
     if (seen.has(key)) return;
-    const held = parts.get(payload.sessionID)?.get(messageID)?.tools.get(toolID);
+    const place = toolKey(toolID);
+    const overlay = parts.get(payload.sessionID)?.get(messageID);
+    const held = overlay === undefined ? undefined : toolAt(overlay, place);
     if (held === undefined) {
       // `.input.started` is the one event that names a part, and every later event needs that name
       // to classify it: a batch whose oldest events were dropped opens nothing, as 0.2.2 did.
@@ -351,14 +409,14 @@ function createFleetLive(ctx, data, defer, onBeam) {
         state: { status: "streaming", input: "" },
         time: { created: at },
       };
-      overlayOf(payload.sessionID, messageID).tools.set(toolID, opened);
+      overlayOf(payload.sessionID, messageID).parts.set(place, opened);
       seen.add(key);
       wrote = true;
       return;
     }
     const next = project(type, held, payload, at);
     if (next === undefined) return;
-    overlayOf(payload.sessionID, messageID).tools.set(toolID, next);
+    overlayOf(payload.sessionID, messageID).parts.set(place, next);
     seen.add(key);
     wrote = true;
   }
@@ -375,11 +433,13 @@ function createFleetLive(ctx, data, defer, onBeam) {
    * @returns {OverlayLine}
    */
   function lineState(type, held, at) {
-    if (!type.startsWith("session.reasoning.")) return held ?? { type: "text" };
+    if (!type.startsWith("session.reasoning.")) return held ?? { type: "text", text: "" };
     /** A line part's key carries its type, so a held copy here is the reasoning one. */
     const time = held?.type === "reasoning" ? held.time : undefined;
-    if (!type.endsWith(".ended")) return held ?? { type: "reasoning", time: { created: at } };
-    return { type: "reasoning", time: { created: time?.created ?? at, completed: at } };
+    if (!type.endsWith(".ended")) {
+      return held ?? { type: "reasoning", text: "", time: { created: at } };
+    }
+    return { type: "reasoning", text: "", time: { created: time?.created ?? at, completed: at } };
   }
 
   /**
@@ -399,11 +459,13 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const key = type + "\n" + messageID + "\n" + ordinal;
     if (seen.has(key)) return;
     /** The part's whole identity: its type and the ordinal its events number it with. */
-    const part = (type.startsWith("session.reasoning.") ? "reasoning" : "text") + "\n" + ordinal;
-    const held = parts.get(payload.sessionID)?.get(messageID)?.lines.get(part);
+    const kind = type.startsWith("session.reasoning.") ? "reasoning" : "text";
+    const place = lineKey(kind, ordinal);
+    const overlay = parts.get(payload.sessionID)?.get(messageID);
+    const held = overlay === undefined ? undefined : lineAt(overlay, place);
     const next = lineState(type, held, at);
     if (next === held) return;
-    overlayOf(payload.sessionID, messageID).lines.set(part, next);
+    overlayOf(payload.sessionID, messageID).parts.set(place, next);
     seen.add(key);
     wrote = true;
   }
@@ -443,10 +505,9 @@ function createFleetLive(ctx, data, defer, onBeam) {
   }
 
   /**
-   * The step-boundary reconcile. The overlay for one assistant message goes only once the landed
-   * page carries that message completed *and* the session's version has moved past the one the
-   * boundary saw — a frame therefore never shows the overlay gone against a pre-step page. The
-   * read is what moves the version; the event only says which version to wait for (§3.4.2).
+   * The step-boundary reconcile: the digits a step's events reported are dropped once a page newer
+   * than the boundary that named them has landed, because that page carries the same numbers itself.
+   * The read is what moves the version; the event only says which version to wait for (§3.4.2).
    *
    * @param {string} sessionID
    * @returns {void}
@@ -456,70 +517,63 @@ function createFleetLive(ctx, data, defer, onBeam) {
     if (at === undefined) return;
     const version = Sessions.Get(sessionID)?.messagesVersion;
     if (version === undefined || version === at) return;
-    const landed = transcript(sessionID);
-    const messages = parts.get(sessionID);
-    if (messages !== undefined) {
-      for (const [messageID] of messages) {
-        const message = landed.find((entry) => entry.id === messageID);
-        if (message === undefined || message.type !== "assistant") continue;
-        if (message.time?.completed === undefined) continue;
-        messages.delete(messageID);
-      }
-      if (messages.size === 0) parts.delete(sessionID);
-    }
     digits.delete(sessionID);
     pending.delete(sessionID);
   }
 
   /**
-   * One assistant message's content with the overlay applied. A tool part both sides carry keeps the
-   * further-along state and an equal state keeps the read's copy, because the version vouches for it
-   * (§3.4.2). A text or reasoning part has no status to weigh, and the read's copy of it carries no
-   * id either: the ordinal its events number it with is what pairs the two copies, and while the
-   * message is open the overlay's is the further-along one (§3.4.2 change 3). A part only the overlay
-   * carries follows at the end, in arrival order.
+   * One open assistant message's content with the overlay applied. A tool part both sides carry keeps
+   * the further-along state and an equal state keeps the read's copy, because the read's version
+   * vouches for it (§3.4.2). A text or reasoning part carries no status to weigh: the read's copy
+   * stands, and the overlay's only takes its place when the events have ended a reasoning part the
+   * read still has open. A part only the overlay carries follows at the end, in arrival order, so the
+   * order the events opened parts in is the order the activity line reads them in (P38).
    *
-   * @param {Assistant["content"]} content
+   * @param {Assistant} message
    * @param {MessageOverlay} overlay
    * @returns {Array<Assistant["content"][number] | OverlayPart>}
    */
-  function mergeContent(content, overlay) {
+  function mergeContent(message, overlay) {
     /** @type {Array<Assistant["content"][number] | OverlayPart>} */
     const merged = [];
     /** The overlay's own parts a read copy already stands at, in its place. */
     const placed = new Set();
     /** How many text and reasoning parts the read has published: the ordinals the events number by. */
     const ordinals = { text: 0, reasoning: 0 };
-    for (const part of content) {
-      if (part.type !== "tool") {
-        const ordinal = ordinals[part.type];
-        ordinals[part.type] = ordinal + 1;
-        const live = overlay.lines.get(part.type + "\n" + ordinal);
+    for (const part of message.content) {
+      if (part.type === "tool") {
+        const live = toolAt(overlay, toolKey(part.id));
         if (live === undefined) {
           merged.push(part);
           continue;
         }
         placed.add(live);
-        merged.push(live);
+        merged.push(
+          TOOL_STATE_RANK[live.state.status] > TOOL_STATE_RANK[part.state.status] ? live : part,
+        );
         continue;
       }
-      const live = overlay.tools.get(part.id);
+      const ordinal = ordinals[part.type];
+      ordinals[part.type] = ordinal + 1;
+      const live = lineAt(overlay, lineKey(part.type, ordinal));
       if (live === undefined) {
         merged.push(part);
         continue;
       }
       placed.add(live);
-      merged.push(RANK[live.state.status] > RANK[part.state.status] ? live : part);
+      merged.push(laterLine(part, live) ? live : part);
     }
-    for (const live of [...overlay.tools.values(), ...overlay.lines.values()]) {
+    for (const live of overlay.parts.values()) {
       if (!placed.has(live)) merged.push(live);
     }
     return merged;
   }
 
   /**
-   * One session's transcript with the overlay applied: the list the read published, each assistant
-   * message carrying the parts the model then derives from unchanged.
+   * One session's transcript with the overlay applied: the list the read published, each open
+   * assistant message carrying the parts the model then derives from unchanged. A message the read
+   * shows completed is the read's own: the overlay for it is dropped here, where the read says so,
+   * so a stale line can never outlive the message it described (§3.4.2).
    *
    * @param {string} sessionID
    * @returns {Transcript}
@@ -533,12 +587,16 @@ function createFleetLive(ctx, data, defer, onBeam) {
       if (message.type !== "assistant") return message;
       const overlay = messages.get(message.id);
       if (overlay === undefined) return message;
-      // SAFETY: an overlay part carries the transcript's own tool tag and the four fields the
-      // bundled model dereferences (§3.4.2); the variant fields no row reads stay the transcript's,
-      // and this one assertion is where the merge crosses from a projection into a session message.
+      if (message.time?.completed !== undefined) {
+        messages.delete(message.id);
+        return message;
+      }
+      // SAFETY: the parts are the transcript's own, apart from a settled tool part's variant fields —
+      // `state.content`, `state.error` — which the read carries and the projection must not: no row
+      // reads them, and this is the one place a projected part becomes part of a session message.
       return /** @type {TranscriptMessage} */ ({
         ...message,
-        content: mergeContent(message.content, overlay),
+        content: mergeContent(message, overlay),
       });
     });
   }
@@ -608,6 +666,17 @@ function createFleetLive(ctx, data, defer, onBeam) {
   }
 
   /**
+   * The root of the family the route names now, or null when it names none: the adapter walks the
+   * routed session's own parent chain, so nothing here repeats what the adapter reads.
+   *
+   * @returns {string | null}
+   */
+  function routedRoot() {
+    const routed = Sessions.Routed();
+    return routed === null || routed === undefined ? null : data.session.root(routed.id);
+  }
+
+  /**
    * Whether a session is the routed family's root or one of its direct children: the cards and the
    * lanes are the only rows a tool part feeds, and the family list is what names them.
    *
@@ -616,6 +685,9 @@ function createFleetLive(ctx, data, defer, onBeam) {
    */
   function inCards(sessionID) {
     const root = data.session.root(sessionID);
+    // A session whose family is not the one on screen has no card and no lane here, whatever it is
+    // to its own family.
+    if (root !== familyRoot) return false;
     return sessionID === root || data.session.family(root).includes(sessionID);
   }
 
@@ -631,8 +703,6 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const payload = payloadOf(event);
     const sessionID = payload.sessionID;
     if (sessionID !== undefined) {
-      const root = data.session.root(sessionID);
-      if (root !== familyRoot) reset(root);
       if (isBoundary(event.type)) boundary(sessionID);
       else if (event.type === "session.usage.updated") usage(payload);
       else if (event.type.startsWith(TOOL_EVENTS) && inCards(sessionID)) {
@@ -695,7 +765,12 @@ function createFleetLive(ctx, data, defer, onBeam) {
   function start() {
     if (started) return;
     started = true;
+    reset(routedRoot());
     subscription = Server.OnEvent(SESSION_EVENTS).Connect((event) => receive(event));
+    Sessions.RoutedChanged.Connect(() => {
+      const root = routedRoot();
+      if (root !== familyRoot) reset(root);
+    });
     Server.Connected.Connect((up) => {
       if (up) {
         woke = true;

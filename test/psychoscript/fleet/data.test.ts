@@ -64,14 +64,14 @@ function nestedOf(parentID: string): string {
 }
 
 /** One session as the window's own store holds it. */
-function session(id: string, parentId: string | undefined): StubSession {
+function session(id: string, parentId: string | undefined, messagesVersion = 1): StubSession {
   return {
     id,
     parentId,
     serverId: SERVER,
     directory: "/work",
     busy: false,
-    messagesVersion: 1,
+    messagesVersion,
   };
 }
 
@@ -444,6 +444,32 @@ describe("the family read", () => {
     expect(host.unanswered()).toEqual([]);
   });
 
+  it("answers a session's own family root, whatever family the route shows", async () => {
+    const other = "ses_other";
+    const { host, data, settle } = setup({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(other, undefined)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
+        stub.answer(nestedOf(CHILD), page([], undefined));
+        stub.answer(nestedOf(other), page([], undefined));
+      },
+    });
+    host.answer(HEAD, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // The walk answers for the root and for a child alike, and it answers for a session of another
+    // family with that family's root, not with the one on screen.
+    expect(data.session.root(ROOT)).toBe(ROOT);
+    expect(data.session.root(CHILD)).toBe(ROOT);
+    expect(data.session.root(other)).toBe(other);
+    // A session this window has never loaded has no chain to walk, so it is its own root.
+    expect(data.session.root("ses_unknown")).toBe("ses_unknown");
+  });
+
   it("names one store value per session, never an aggregate", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 1)], undefined));
@@ -478,6 +504,8 @@ describe("the paged walk", () => {
     expect(entry?.count).toBe(3);
     expect(entry?.complete).toBe(true);
     expect(entry?.revert).toBe(null);
+    // The session's own `messagesVersion`, read before the head page was asked for.
+    expect(entry?.version).toBe(1);
     // Two pages, two writes, and the child's empty page is its own single write.
     expect(host.store(historyName(ROOT)).Version()).toBe(2);
   });
@@ -510,6 +538,7 @@ describe("the paged walk", () => {
       count: 1,
       complete: true,
       revert: null,
+      version: 0,
     });
     // `msg0` is older than what the entry holds: a catch-up stops at `msg1` and never takes it.
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10), user("msg0", 5)], "older"));
@@ -580,6 +609,7 @@ describe("the paged walk", () => {
       count: 1,
       complete: true,
       revert: { messageID: "msg1" },
+      version: 0,
     });
     const seeded = host.store(historyName(ROOT)).Version();
     host.answer(HEAD, page([user("msg2", 30)], undefined));
@@ -604,6 +634,7 @@ describe("the paged walk", () => {
       count: 2,
       complete: true,
       revert: null,
+      version: 0,
     });
     host.answer(HEAD, page([user("msg2", 30)], undefined));
     host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
@@ -635,6 +666,7 @@ describe("the paged walk", () => {
         count: 3,
         complete: true,
         revert: null,
+        version: 1,
       });
     });
     data.start();
@@ -646,22 +678,26 @@ describe("the paged walk", () => {
     expect(entryOf(host, ROOT)?.count).toBe(3);
   });
 
-  it("keeps a held copy that a late page describes an earlier instant of", async () => {
-    const { host, data, settle } = setup(familyOf());
-    /** One session's shared entry holding that one message, as the walk writes it. */
-    const shared = (message: Json): Json => ({
+  it("keeps the copies a held entry was written from at its own version", async () => {
+    const { host, data, settle } = setup({
+      ...familyOf(),
+      sessions: [session(ROOT, undefined, 2), session(CHILD, ROOT)],
+    });
+    /** One session's shared entry holding that one message, read at `version`. */
+    const shared = (message: Json, version: number): Json => ({
       list: [message],
       oldest: { id: "msg2", time: 20 },
       newest: { id: "msg2", time: 20 },
       count: 1,
       complete: true,
       revert: null,
+      version,
     });
     const settled = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "completed")]);
     const running = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
-    // Another window wrote the message after its tool settled, and this window's head answer was on
-    // the wire at the same time: it carries the part still running, which is the earlier instant.
-    host.store(historyName(ROOT)).Set(shared(settled));
+    // Another window wrote the message after its tool settled, and this window's head answer is read
+    // at that same version: the page describes an instant the entry already knows past.
+    host.store(historyName(ROOT)).Set(shared(settled, 2));
     const written = host.store(historyName(ROOT)).Version();
     host.answer(HEAD, page([running], undefined));
     data.start();
@@ -672,34 +708,42 @@ describe("the paged walk", () => {
     // The page had nothing newer to say, so the walk wrote nothing at all.
     expect(host.store(historyName(ROOT)).Version()).toBe(written);
 
-    // The same holds for the message itself: one the step has completed never reads as still open.
+    // The same holds for the message itself: one the entry holds completed stays completed, because
+    // only a read at a newer version can say otherwise.
     const done = assistant("msg2", 20, 21, undefined, [toolPart("tool_1", "running")]);
-    host.store(historyName(ROOT)).Set(shared(done));
+    host.store(historyName(ROOT)).Set(shared(done, 2));
     host.answer(HEAD, page([running], undefined));
     host.change(ROOT);
     await settle();
     expect(entryOf(host, ROOT)?.list).toEqual([done]);
   });
 
-  it("takes the page's copy when it is the further-along one", async () => {
-    const { host, data, settle } = setup(familyOf());
-    const settled = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "completed")]);
-    const running = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
-    // The entry's copy was read before the part settled: the page's is the one that knows more.
+  it("replaces the held copies with a page read at a newer version", async () => {
+    const { host, data, settle } = setup({
+      ...familyOf(),
+      sessions: [session(ROOT, undefined, 2), session(CHILD, ROOT)],
+    });
+    const completed = assistant("msg2", 20, 21, undefined, [toolPart("tool_1", "completed")]);
+    // A retry rewrites the step and clears its message's completion; that is a later instant, and the
+    // newer read is the only one that can say so.
+    const retried = assistant("msg2", 20, undefined, undefined, [toolPart("tool_1", "running")]);
+    // The entry's copy was read at version 1, and this page answers version 2.
     host.store(historyName(ROOT)).Set({
-      list: [running],
+      list: [completed],
       oldest: { id: "msg2", time: 20 },
       newest: { id: "msg2", time: 20 },
       count: 1,
       complete: true,
       revert: null,
+      version: 1,
     });
-    host.answer(HEAD, page([settled], undefined));
+    host.answer(HEAD, page([retried], undefined));
     data.start();
     data.panel(true);
     await settle();
 
-    expect(entryOf(host, ROOT)?.list).toEqual([settled]);
+    expect(entryOf(host, ROOT)?.list).toEqual([retried]);
+    expect(entryOf(host, ROOT)?.version).toBe(2);
   });
 
   it("drops a page whose family changed while it was on the wire", async () => {

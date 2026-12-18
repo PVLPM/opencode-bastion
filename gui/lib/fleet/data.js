@@ -14,12 +14,12 @@
 //   message X": what a session holds is described by `oldest`/`newest`/`count`/`complete`, and a
 //   resumed walk re-reads the pages it already holds instead of storing a position.
 // - **One shared entry per session.** `Store.Memory("fleet.history.v1.<server>|<session>")` holds
-//   `{list, oldest, newest, count, complete, revert}`; every window of the app reads and writes the
-//   same one, `Changed` reports another window's write, and one complete page is written once and
-//   whole. The last window to leave a family releases its entries, and every registry write prunes
-//   the holders to the host's own count of open windows. There is no owner key, heartbeat, timer, TTL
-//   or size cap here: a walk ends at the gate, at the route or at the session's start, and an entry
-//   ends when the last window showing that family goes away.
+//   `{list, oldest, newest, count, complete, revert, version}`; every window of the app reads and
+//   writes the same one, `Changed` reports another window's write, and one complete page is written
+//   once and whole. The last window to leave a family releases its entries, and every registry write
+//   prunes the holders to the host's own count of open windows. There is no owner key, heartbeat,
+//   timer, TTL or size cap here: a walk ends at the gate, at the route or at the session's start, and
+//   an entry ends when the last window showing that family goes away.
 //
 // Read order (§3.4): the route is read from the host before any listener is attached, and the passes
 // start after them, so a `Sessions.Changed` that fires while the first page is on the wire re-reads
@@ -85,25 +85,12 @@ const SESSION_PREFIX = "/api/session";
  */
 
 /**
- * A message as the transcript route returns it. This file reads `id`, `time` and, where a page and a
- * held copy describe the same message, each tool part's own state; every other field travels to the
- * model untouched, which is what keeps the adapter from describing a message twice.
+ * A message as the transcript route returns it. This file reads `id` and `time`; every other field
+ * travels to the model untouched, which is what keeps the adapter from describing a message twice.
  *
- * @typedef {Readonly<{ id: string, type: string,
- *   time: Readonly<{ created: number, completed: number | undefined }> | undefined,
- *   content: readonly Part[] | undefined }>} Message
+ * @typedef {Readonly<{ id: string,
+ *   time: Readonly<{ created: number, completed: number | undefined }> | undefined }>} Message
  */
-
-/**
- * One part of a message, as far as the copy rule reads it: a tool part's id and the state whose
- * status only moves forward (`session-message.ts:137-172`). A text or reasoning part carries neither.
- *
- * @typedef {Readonly<{ id: string | undefined,
- *   state: Readonly<{ status: Status }> | undefined }>} Part
- */
-
-/** `ToolState`'s own tag, as far as that rule compares it. */
-/** @typedef {"streaming" | "running" | "completed" | "error"} Status */
 
 /**
  * A member's record in the shape the bundled model reads: the server's `Session.Info` with `location`
@@ -127,7 +114,8 @@ const SESSION_PREFIX = "/api/session";
 
 /**
  * What one session's shared entry holds: `list` chronological, the ids and times at its two ends,
- * whether the walk reached the session's start, and the staged revert the walk ran against.
+ * whether the walk reached the session's start, the staged revert the walk ran against, and the
+ * session's `messagesVersion` when the list was read — what orders two copies of one message.
  *
  * @typedef {Readonly<{
  *   list: readonly Message[],
@@ -136,6 +124,7 @@ const SESSION_PREFIX = "/api/session";
  *   count: number,
  *   complete: boolean,
  *   revert: RevertMark | null,
+ *   version: number | null,
  * }>} HistoryEntry
  */
 
@@ -197,6 +186,7 @@ const EMPTY = Object.freeze({
   count: 0,
   complete: false,
   revert: null,
+  version: null,
 });
 
 /**
@@ -231,41 +221,6 @@ function sameMark(a, b) {
 function stampOf(message) {
   if (message === undefined) return null;
   return { id: message.id, time: message.time?.created ?? 0 };
-}
-
-/**
- * `ToolState`'s forward-only order: `streaming < running < completed | error`, and a settled part
- * never moves again (`session-message.ts:137-172`).
- *
- * @type {Readonly<Record<Status, number>>}
- */
-const LADDER = Object.freeze({ streaming: 0, running: 1, completed: 2, error: 2 });
-
-/**
- * Whether a page's copy of a held message describes an earlier instant than the held one. Both copies
- * are that message read at two moments, and a transcript only moves forward: a message's
- * `time.completed` never clears, and a part's state climbs the ladder above and never comes back down.
- * Without this, an answer that was on the wire while a step settled writes the earlier copy back over
- * the newer one, and a completed step repaints as running until the next turn (§3.4.2).
- *
- * @param {Message} held
- * @param {Message} page
- * @returns {boolean}
- */
-function behind(held, page) {
-  if (held.time?.completed !== undefined && page.time?.completed === undefined) return true;
-  /** @type {Map<string, Part>} */
-  const published = new Map();
-  for (const part of page.content ?? []) {
-    if (part.id !== undefined) published.set(part.id, part);
-  }
-  for (const part of held.content ?? []) {
-    const status = part.state?.status;
-    const earlier = part.id === undefined ? undefined : published.get(part.id)?.state?.status;
-    if (status === undefined || earlier === undefined) continue;
-    if (LADDER[earlier] < LADDER[status]) return true;
-  }
-  return false;
 }
 
 /**
@@ -480,14 +435,16 @@ function createFleetData(ctx, spawn) {
 
   /**
    * Writes one page's worth of history: the whole value, once, with the ends and the count that
-   * describe it. A value the entry already holds writes nothing, because the host compares it.
+   * describe it, and the version its newest copy was read at. A value the entry already holds writes
+   * nothing, because the host compares it.
    *
    * @param {string} sessionID
    * @param {readonly Message[]} list
    * @param {boolean} complete
+   * @param {number | null} version
    * @returns {void}
    */
-  function write(sessionID, list, complete) {
+  function write(sessionID, list, complete, version) {
     /** @type {HistoryEntry} */
     const entry = {
       list,
@@ -496,6 +453,7 @@ function createFleetData(ctx, spawn) {
       count: list.length,
       complete,
       revert: markOf(meta.get(sessionID)),
+      version,
     };
     entries.set(sessionID, entry);
     wrote.add(sessionID);
@@ -868,6 +826,12 @@ function createFleetData(ctx, spawn) {
     const prior = adopt(sessionID);
     /** The base the walk extends: the prior entry, or the empty one a revert replaced it with. */
     let base = prior;
+    /**
+     * The `messagesVersion` this walk reads its pages at, taken before the head page is asked for.
+     * Every window of the app reads the same number for the same session, so it is what orders two
+     * copies of one message across them; a session this window's store does not hold has none.
+     */
+    const version = Sessions.Get(sessionID)?.messagesVersion ?? null;
     /** @type {Message[]} The messages older than what is held, in walk order: the newest first. */
     const older = [];
     /** @type {Message[]} The messages newer than what is held, in chronological order. */
@@ -916,18 +880,20 @@ function createFleetData(ctx, spawn) {
       }
       // The walk reads downwards, so everything it gathered is reversed to reach a chronological
       // list; the held array stays in the middle and the newer page in front of it at the end. The
-      // page carries a copy of every message it holds, but not always a newer one: an answer that was
-      // on the wire while a step settled describes the earlier instant, so a copy that is behind is
-      // dropped and the held one stands. That is what lets a step's own completion land with the read
-      // that answers its `messagesVersion` without a page ever painting it back to running (§3.4.2).
+      // page carries a copy of every message it holds, but not always a later one: an answer that was
+      // on the wire while a step settled, or while a retry rewrote it, describes the instant before.
+      // A page read at a version at or below the one the held copies were read at is that earlier
+      // copy, so it is dropped and the held one stands; a page read at a newer version replaces them,
+      // which is what lets a step's completion, and a retry's cleared completion, both land (§3.4.2).
+      const earlier = version !== null && base.version !== null && version <= base.version;
       const carried = new Map(page.items.map((message) => [message.id, message]));
       const current = base.list.map((message) => {
         const copy = carried.get(message.id);
-        return copy === undefined || behind(message, copy) ? message : copy;
+        return copy === undefined || earlier ? message : copy;
       });
       const list = [...older.toReversed(), ...current, ...newer];
       const reached = page.next === undefined;
-      write(sessionID, list, complete || reached);
+      write(sessionID, list, complete || reached, version);
       written = list[0]?.id ?? "";
       if (reached || complete) {
         again.delete(sessionID);
@@ -1157,10 +1123,18 @@ function createFleetData(ctx, spawn) {
        */
       get: (sessionID) => meta.get(sessionID),
       /**
+       * The root of the family a session belongs to, walked up through the sessions this window has
+       * loaded — the same walk the route's own root comes from, and the reason it answers for a
+       * session of another family too. A session the window has never loaded is its own root: the
+       * furthest ancestor it knows is all there is.
+       *
        * @param {string} sessionID
        * @returns {string}
        */
-      root: (sessionID) => rootID ?? sessionID,
+      root: (sessionID) => {
+        const session = Sessions.Get(sessionID);
+        return session === null || session === undefined ? sessionID : rootOf(session).id;
+      },
       /**
        * @param {string} sessionID
        * @returns {readonly string[]}
