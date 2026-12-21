@@ -788,6 +788,13 @@ describe("the session header slot", () => {
     // P103: the button's name repeats exactly the figures the line shows.
     expect(drawn?.props.label).toBe("Resource Monitor: CPU 30%, RAM 512 MB");
     expect(drawn?.props.role).toBe("button");
+    // DESIGN.md:443-447: RAM follows the CPU by 7 pt, in the muted token, not a second gap.
+    expect(drawn?.props.gap).toBe(7);
+    const ram = atKey(drawn, "ram");
+    expect(ram?.props.ml).toBeUndefined();
+    expect(ram?.children[0]?.props.color).toBe("text-muted");
+    expect(ram?.children[1]?.props.color).toBe("text-muted");
+    expect(atKey(drawn, "cpu")?.children[1]?.props.color).toBe("text-base");
   });
 
   it("drops the memory figure in the compact form, keeping the CPU one", async () => {

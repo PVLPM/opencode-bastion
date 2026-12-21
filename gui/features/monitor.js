@@ -37,14 +37,13 @@ const MEMO_KEY = "monitor";
 /** The one activation key the readout takes. */
 const OPEN_KEYS = ["Enter"];
 
-// The readout's measurements: 8 between the figures, 4 between a figure and its name, and the
-// 7 points that separate the memory figure from the CPU one (DESIGN.md:443-447).
-const READOUT = Object.freeze({ gap: 8, align: "center", px: 5, py: 6 });
+// The readout's measurements: 7 points between the CPU and memory figures, 4 between a figure and
+// its name, and the button's own padding (DESIGN.md:443-447).
+const READOUT = Object.freeze({ gap: 7, align: "center", px: 5, py: 6 });
 const METRIC = Object.freeze({ gap: 4, align: "center" });
 const MARK = Object.freeze({ size: 11, color: "text-muted" });
-const MARK_MUTED = Object.freeze({ size: 11, color: "text-weak" });
 const FIGURE = Object.freeze({ size: 12, color: "text-base", tabular: true });
-const FIGURE_MUTED = Object.freeze({ size: 12, color: "text-weak", tabular: true });
+const FIGURE_MUTED = Object.freeze({ size: 12, color: "text-muted", tabular: true });
 
 /**
  * One figure the bundle formatted: a metric while a number backs it, so a host that animates
@@ -105,8 +104,8 @@ function header(ui, client, props, at) {
   // The title needs the room first: memory leaves before the CPU figure does.
   if (props.compact !== true) {
     children.push(
-      ui.row({ ...METRIC, key: "ram", ml: 7 }, [
-        ui.text("RAM", MARK_MUTED, { key: "mark" }),
+      ui.row({ ...METRIC, key: "ram" }, [
+        ui.text("RAM", MARK, { key: "mark" }),
         figure(ui, memory, memoryText, FIGURE_MUTED),
       ]),
     );
