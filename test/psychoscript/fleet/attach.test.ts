@@ -105,10 +105,10 @@ function setup(options: {
     sessions: options.sessions,
     routed: options.routed,
   });
-  host.answer(`/api/session/${ROOT}`, outcomeInfo(ROOT, options.rootOutcome));
+  host.answer(`/api/session/${ROOT}`, { data: outcomeInfo(ROOT, options.rootOutcome) });
   host.answer(`/api/session?parentID=${ROOT}&limit=200`, {
     data: options.children ?? [],
-    cursor: {},
+    cursor: { previous: null, next: null },
   });
   attach.attachPill(host.ctx, {
     enabled: () => options.enabled ?? true,

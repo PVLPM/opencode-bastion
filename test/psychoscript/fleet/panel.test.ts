@@ -100,7 +100,7 @@ function seedFamily(
   children: ReadonlyArray<Json>,
   grandchildren: ReadonlyArray<Json> = [],
 ): void {
-  host.answer(`/api/session/${ROOT}`, root);
+  host.answer(`/api/session/${ROOT}`, { data: root });
   host.answer(`/api/session?parentID=${ROOT}&limit=200`, wirePage(children));
   for (const child of children) {
     const id = isJsonRecord(child) && isJsonString(child["id"]) ? child["id"] : "";

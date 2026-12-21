@@ -39,7 +39,9 @@ describe("the panel while its window is hidden", () => {
       now: T0,
     });
     seedCatalogs(host);
-    host.answer(`/api/session/${ROOT}`, wireInfo({ id: ROOT, agent: "build", created: T0 }));
+    host.answer(`/api/session/${ROOT}`, {
+      data: wireInfo({ id: ROOT, agent: "build", created: T0 }),
+    });
     host.answer(
       `/api/session?parentID=${ROOT}&limit=200`,
       wirePage([wireInfo({ id: CHILD, parentID: ROOT, agent: "fixer", created: T0 })]),

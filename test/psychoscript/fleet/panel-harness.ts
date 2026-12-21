@@ -441,7 +441,7 @@ export function wireAssistant(
 
 /** One transcript page, newest first, as `order=desc` answers it. */
 export function wirePage(items: ReadonlyArray<Json>): Json {
-  return { data: [...items], cursor: {} };
+  return { data: [...items], cursor: { previous: null, next: null } };
 }
 
 export interface MountPanelOptions {

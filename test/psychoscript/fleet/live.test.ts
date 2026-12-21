@@ -160,7 +160,7 @@ function answer(values: AnswerValues): Json {
 
 /** One transcript page: newest first, as `order=desc` answers it. */
 function page(items: ReadonlyArray<Json>, next: string | undefined): Json {
-  return next === undefined ? { data: items, cursor: {} } : { data: items, cursor: { next } };
+  return { data: items, cursor: { previous: null, next: next ?? null } };
 }
 
 /** The assistant message the turn is writing; `completed` is what moves the session's version. */
@@ -231,7 +231,7 @@ async function started(options: Setup = {}): Promise<Harness> {
       beams.push(beam);
     },
   );
-  host.answer(ROOT_GET, answer({ id: ROOT, agent: "build" }));
+  host.answer(ROOT_GET, { data: answer({ id: ROOT, agent: "build" }) });
   host.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined));
   host.answer(`/api/session?parentID=${CHILD}&limit=200`, page([], undefined));
   host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
@@ -804,7 +804,7 @@ describe("the live layer", () => {
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],
       seed: (host) => {
         host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
-        host.answer(`/api/session/${OTHER}`, answer({ id: OTHER }));
+        host.answer(`/api/session/${OTHER}`, { data: answer({ id: OTHER }) });
         host.answer(`/api/session?parentID=${OTHER}&limit=200`, page([], undefined));
         host.answer(`/api/session/${OTHER}/message?limit=200&order=desc`, page([], undefined));
       },

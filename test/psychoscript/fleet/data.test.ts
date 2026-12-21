@@ -135,9 +135,17 @@ function answer(values: AnswerValues): Json {
   return info as unknown as Json;
 }
 
-/** One transcript page: newest first, as `order=desc` and a cursor both answer it. */
+/**
+ * One transcript or family page, as the server answers it: newest first for `order=desc`, and a
+ * cursor that is always present, its ends null when there is no page on that side.
+ */
 function page(items: ReadonlyArray<Json>, next: string | undefined): Json {
-  return next === undefined ? { data: items, cursor: {} } : { data: items, cursor: { next } };
+  return { data: items, cursor: { previous: null, next: next ?? null } };
+}
+
+/** One `Session.Info` as the get route answers it: the record is wrapped in `data`. */
+function one(values: AnswerValues): Json {
+  return { data: answer(values) };
 }
 
 /** A user message, the id a diff range and a turn anchor both use. */
@@ -291,7 +299,7 @@ function familyOf(): Setup {
   return {
     sessions: [session(ROOT, undefined), session(CHILD, ROOT)],
     seed: (host) => {
-      host.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view", agent: "build" }));
+      host.answer(ROOT_GET, one({ id: ROOT, title: "Port the view", agent: "build" }));
       host.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined));
       // A child is asked for children of its own, even when it has none: that is how a nested
       // session is found at all.
@@ -321,7 +329,7 @@ function grandchildFamily(): Setup {
   return {
     sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(GRANDCHILD, CHILD)],
     seed: (host) => {
-      host.answer(ROOT_GET, answer({ id: ROOT, tokens: NO_TOKENS }));
+      host.answer(ROOT_GET, one({ id: ROOT, tokens: NO_TOKENS }));
       host.answer(
         FAMILY,
         page([answer({ id: CHILD, parentID: ROOT, tokens: NO_TOKENS })], undefined),
@@ -343,7 +351,7 @@ describe("the family read", () => {
     const { host, data, settle } = setup({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT)],
       seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+        stub.answer(ROOT_GET, one({ id: ROOT, title: "Port the view" }));
         stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], "c1"));
         stub.answer(
           `${FAMILY}&cursor=c1`,
@@ -372,7 +380,7 @@ describe("the family read", () => {
     const { data, settle } = setup({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT)],
       seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT, omitLocation: true }));
+        stub.answer(ROOT_GET, one({ id: ROOT, omitLocation: true }));
         stub.answer(
           FAMILY,
           page([answer({ id: CHILD, parentID: ROOT, omitLocation: true })], undefined),
@@ -480,7 +488,7 @@ describe("the family read", () => {
       hostWindows: 1,
       holdStoreChanged: false,
     });
-    host.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+    host.answer(ROOT_GET, one({ id: ROOT, title: "Port the view" }));
     host.answer(FAMILY, page([], undefined));
     let fail = true;
     const data = createFleetData(host.ctx, (run) => {
@@ -513,7 +521,7 @@ describe("the family read", () => {
     expect(data.session.get(ROOT)?.title).toBe("Port the view");
 
     // The next read answers a newer root record, then fails on the family list below it.
-    host.answer(ROOT_GET, answer({ id: ROOT, title: "Renamed", cost: 0.5 }));
+    host.answer(ROOT_GET, one({ id: ROOT, title: "Renamed", cost: 0.5 }));
     host.refuse(FAMILY);
     host.change(ROOT);
     await settle();
@@ -529,10 +537,10 @@ describe("the family read", () => {
     const { host, data, settle } = setup({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(other, undefined)],
       seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+        stub.answer(ROOT_GET, one({ id: ROOT, title: "Port the view" }));
         stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
         stub.answer(nestedOf(CHILD), page([], undefined));
-        stub.answer(`/api/session/${other}`, answer({ id: other }));
+        stub.answer(`/api/session/${other}`, one({ id: other }));
         stub.answer(nestedOf(other), page([], undefined));
       },
     });
@@ -592,7 +600,7 @@ describe("the family read", () => {
     const { host, data, settle } = setup({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(other, undefined)],
       seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(ROOT_GET, one({ id: ROOT }));
         stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
         stub.answer(nestedOf(CHILD), page([], undefined));
         stub.answer(nestedOf(other), page([], undefined));
@@ -619,7 +627,7 @@ describe("the family read", () => {
       sessions: [session(a, a)],
       routed: a,
       seed: (stub) => {
-        stub.answer(`/api/session/${a}`, answer({ id: a }));
+        stub.answer(`/api/session/${a}`, one({ id: a }));
         stub.answer(`/api/session?parentID=${a}&limit=200`, page([], undefined));
       },
     });
@@ -690,6 +698,30 @@ describe("the paged walk", () => {
       `/api/session/${ROOT}/message?limit=200&cursor=c1`,
       `/api/session/${CHILD}/message?limit=200&order=desc`,
     ]);
+  });
+
+  it("stops at a last page whose cursor is present with a null next", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    const asked = new Map<string, number>();
+    const repeated: string[] = [];
+    host.tap((path) => {
+      const count = (asked.get(path) ?? 0) + 1;
+      asked.set(path, count);
+      // The server's last page answers `{previous: null, next: null}`; asking it again is the bug
+      // this test names, and a refusal on the second ask ends that loop instead of hanging.
+      if (count > 1) {
+        repeated.push(path);
+        host.refuse(path);
+      }
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(repeated).toEqual([]);
+    expect(entryOf(host, ROOT)?.complete).toBe(true);
   });
 
   it("adopts a complete entry and fetches only what is newer than its newest", async () => {
@@ -763,7 +795,7 @@ describe("the paged walk", () => {
       ...seed,
       seed: (stub) => {
         seed.seed?.(stub);
-        stub.answer(ROOT_GET, answer({ id: ROOT, revert: { messageID: "msg9" } }));
+        stub.answer(ROOT_GET, one({ id: ROOT, revert: { messageID: "msg9" } }));
       },
     });
     host.store(historyName(ROOT)).Set({
@@ -938,7 +970,7 @@ describe("the paged walk", () => {
     const parked = startNext();
     // The revert lands while that page is out. Only a read of the family moves the record, so this is
     // the revert arriving between one page's request and its merge.
-    host.answer(ROOT_GET, answer({ id: ROOT, revert: { messageID: "msg1" } }));
+    host.answer(ROOT_GET, one({ id: ROOT, revert: { messageID: "msg1" } }));
     host.change(ROOT);
     await settle();
     host.answerRequest();
@@ -993,10 +1025,10 @@ describe("the paged walk", () => {
     const { host, data, settle, startNext } = setup({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(other, undefined)],
       seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(ROOT_GET, one({ id: ROOT }));
         stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
         stub.answer(nestedOf(CHILD), page([], undefined));
-        stub.answer(`/api/session/${other}`, answer({ id: other }));
+        stub.answer(`/api/session/${other}`, one({ id: other }));
         stub.answer(nestedOf(other), page([], undefined));
       },
     });
@@ -1096,9 +1128,9 @@ describe("the paged walk", () => {
     const { host, data, settle } = setup({
       sessions: [session(ROOT, undefined), session(other, undefined)],
       seed: (stub) => {
-        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(ROOT_GET, one({ id: ROOT }));
         stub.answer(FAMILY, page([], undefined));
-        stub.answer(`/api/session/${other}`, answer({ id: other }));
+        stub.answer(`/api/session/${other}`, one({ id: other }));
         stub.answer(`/api/session?parentID=${other}&limit=200`, page([], undefined));
       },
     });
@@ -1124,7 +1156,7 @@ it("walks again after a pass whose spawn threw", async () => {
     hostWindows: 1,
     holdStoreChanged: false,
   });
-  host.answer(ROOT_GET, answer({ id: ROOT }));
+  host.answer(ROOT_GET, one({ id: ROOT }));
   host.answer(FAMILY, page([], undefined));
   host.answer(HEAD, page([user("msg1", 10)], undefined));
   let spawns = 0;
@@ -1191,7 +1223,7 @@ describe("the holder registry", () => {
     host.answer(HEAD, page([user("msg1", 10)], undefined));
     host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
     host.answer(`/api/session?parentID=${watcher}&limit=200`, page([], undefined));
-    host.answer(`/api/session/${watcher}`, answer({ id: watcher }));
+    host.answer(`/api/session/${watcher}`, one({ id: watcher }));
     data.start();
     data.panel(true);
     await settle();
@@ -1310,7 +1342,7 @@ describe("a reconnect", () => {
     // Nothing in the window's own store moves for this: only a read of the family can see it.
     host.answer(
       ROOT_GET,
-      answer({ id: ROOT, title: "Port the view", cost: 0.5, outcome: "succeeded" }),
+      one({ id: ROOT, title: "Port the view", cost: 0.5, outcome: "succeeded" }),
     );
     host.connected.fire(false);
     host.connected.fire(true);
@@ -1372,7 +1404,7 @@ describe("the records the model reads", () => {
       seed: (stub) => {
         stub.answer(
           ROOT_GET,
-          answer({
+          one({
             id: ROOT,
             agent: "build",
             title: "Port",

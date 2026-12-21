@@ -178,12 +178,12 @@ function attachPill(ctx, options) {
 
     /** @type {Map<string, OutcomeRecord>} */
     const outcomes = new Map();
-    // SAFETY: the get route answers one `Session.Info` (protocol session.ts:279-300); only its
-    // outcome and idle time are read here, and a shape without them simply names no outcome.
-    const rootInfo = /** @type {OutcomeRecord | undefined} */ (
+    // SAFETY: the get route answers `{ data: Session.Info }` (protocol session.ts:279-300); only
+    // its outcome and idle time are read here, and a shape without them simply names no outcome.
+    const rootAnswer = /** @type {Readonly<{ data: OutcomeRecord }> | undefined} */ (
       readFamily("/api/session/" + encodeURIComponent(root.id))
     );
-    if (rootInfo !== undefined && rootInfo !== null) outcomes.set(root.id, rootInfo);
+    if (rootAnswer !== undefined) outcomes.set(root.id, rootAnswer.data);
     // SAFETY: the list route answers `{ data, cursor }` (protocol session.ts:147-165), one page
     // of it being the pill's whole read; only each item's outcome and idle time are read here.
     const page = /** @type {Readonly<{ data?: readonly OutcomeRecord[] }> | undefined} */ (

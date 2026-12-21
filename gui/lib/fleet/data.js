@@ -84,10 +84,11 @@ const SESSION_PREFIX = "/api/session";
  */
 
 /**
- * A paged route's answer: its items and the cursor that reaches the next page.
+ * A paged route's answer: its items and the cursor that reaches the next page. The cursor is
+ * always present, and `next` is null on the last page, so "no next page" is null, not absence.
  *
  * @template T
- * @typedef {Readonly<{ data: readonly T[], cursor: Readonly<{ next: string | undefined }> }>} PageAnswer
+ * @typedef {Readonly<{ data: readonly T[], cursor: Readonly<{ next: string | null | undefined }> }>} PageAnswer
  */
 
 /**
@@ -596,11 +597,11 @@ function createFleetData(ctx, spawn) {
     const revert = markOf(meta.get(sessionID));
     const answer = await Server.RequestAsync("GET", path);
     if (!answer.ok) return undefined;
-    // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`
+    // SAFETY: the transcript route answers `{ data, cursor: { next, previous } }`
     // (protocol message.ts:105-115) and every item is one of the session's messages.
     /** @type {PageAnswer<Message>} */
     const body = answer.json;
-    return { items: body.data, next: body.cursor.next, at, revert };
+    return { items: body.data, next: body.cursor.next ?? undefined, at, revert };
   }
 
   /**
@@ -616,12 +617,12 @@ function createFleetData(ctx, spawn) {
     const path = cursor === null ? base : base + "&cursor=" + encodeURIComponent(cursor);
     const answer = await Server.RequestAsync("GET", path);
     if (!answer.ok) return undefined;
-    // SAFETY: the list route answers `{ data, cursor: { next?, previous? } }` (protocol
+    // SAFETY: the list route answers `{ data, cursor: { next, previous } }` (protocol
     // session.ts:147-165), each item a `Session.Info`. Its `location` is public when it is there
     // and absent on the 2.6.4 answers that threw (carry-over 6); `memberOf` is what narrows it.
     /** @type {PageAnswer<SessionAnswer>} */
     const body = answer.json;
-    return { items: body.data.map(memberOf), next: body.cursor.next };
+    return { items: body.data.map(memberOf), next: body.cursor.next ?? undefined };
   }
 
   /**
@@ -751,12 +752,12 @@ function createFleetData(ctx, spawn) {
         );
         if (!current()) return;
         if (!answer.ok) return;
-        // SAFETY: the get route answers one `Session.Info` (protocol session.ts:279-300). It does
-        // not always carry a public `location` — the 2.6.4 mount this file once threw on read one
-        // with none — so the claim is narrowed by `memberOf`, not assumed here.
-        /** @type {SessionAnswer} */
-        const info = answer.json;
-        const record = memberOf(info);
+        // SAFETY: the get route answers `{ data: Session.Info }` (protocol session.ts:279-300). It
+        // does not always carry a public `location` — the 2.6.4 mount this file once threw on read
+        // one with none — so the claim is narrowed by `memberOf`, not assumed here.
+        /** @type {Readonly<{ data: SessionAnswer }>} */
+        const body = answer.json;
+        const record = memberOf(body.data);
         const children = await readChildren(root, current);
         if (children === undefined) return;
         /** @type {Member[]} */
