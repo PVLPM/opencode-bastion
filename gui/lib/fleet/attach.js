@@ -9,7 +9,7 @@
 // false success, and a child the app's store has not seen yet does not count — exactly as 0.2.2
 // read the same store.
 
-const { deriveStatus, pillView } = require("../model.bundle.js");
+const { deriveStatus, liveStatus, pillView } = require("../model.bundle.js");
 const { rootOf } = require("./root.js");
 
 /**
@@ -56,9 +56,10 @@ function capitalize(value) {
  * @param {SessionRecord} session
  * @param {"succeeded" | "failed" | "interrupted" | undefined} outcome
  * @param {number | undefined} [idleAt]
+ * @param {boolean} [connected]
  * @returns {AgentStatus}
  */
-function statusOf(session, outcome, idleAt) {
+function statusOf(session, outcome, idleAt, connected = true) {
   const base = {
     running: session.status === "busy" || session.busy === true,
     permissions: session.status === "waiting-permission" ? 1 : 0,
@@ -72,13 +73,12 @@ function statusOf(session, outcome, idleAt) {
     /** @type {{ type: string, message: string, status?: number }} */
     const error = { type: "Error", message: "" };
     if (session.lastErrorStatus !== undefined) error.status = session.lastErrorStatus;
-    return deriveStatus({
-      ...base,
-      messages: [],
-      currentError: { at, error },
-    }).status;
+    return liveStatus(
+      deriveStatus({ ...base, messages: [], currentError: { at, error } }).status,
+      connected,
+    );
   }
-  return deriveStatus({ ...base, messages: [] }).status;
+  return liveStatus(deriveStatus({ ...base, messages: [] }).status, connected);
 }
 
 /**
@@ -88,16 +88,17 @@ function statusOf(session, outcome, idleAt) {
  * @param {"succeeded" | "failed" | "interrupted" | undefined} outcome
  * @param {number | undefined} idleAt
  * @param {string} currentID
+ * @param {boolean} connected
  * @returns {AgentView}
  */
-function memberView(session, outcome, idleAt, currentID) {
+function memberView(session, outcome, idleAt, currentID, connected) {
   return {
     sessionID: session.id,
     agent: capitalize(session.agent ?? "unknown"),
     title: session.title,
     model: undefined,
     effort: undefined,
-    status: statusOf(session, outcome, idleAt),
+    status: statusOf(session, outcome, idleAt, connected),
     statusDetail: undefined,
     activity: undefined,
     task: undefined,
@@ -129,6 +130,14 @@ function attachPill(ctx, options) {
   // The family list's version: a script signal fired by the sessions this window holds, so the
   // resource ticket moves exactly when a member's record does.
   const familyVersion = ctx.CreateSignal();
+  // The host's connection state, latched from its signal: `show` is synchronous, and the signal is
+  // an event source with no current-value read, so the last report is what the pill holds. It
+  // starts connected, the state a window that just mounted is in.
+  let connected = true;
+  Server.Connected.Connect((up) => {
+    connected = up;
+    familyVersion.Fire();
+  });
   Sessions.Changed.Connect(() => {
     familyVersion.Fire();
   });
@@ -151,9 +160,10 @@ function attachPill(ctx, options) {
    * routed session's own ancestor, walked up through the sessions this window holds.
    *
    * @param {Session} routed
+   * @param {boolean} connected
    * @returns {FleetView | undefined}
    */
-  function pillFleet(routed) {
+  function pillFleet(routed, connected) {
     const root = rootOf(routed, (id) => Sessions.Get(id));
     const children = Sessions.List().filter((session) => session.parentId === root.id);
     if (children.length === 0) return undefined;
@@ -179,7 +189,7 @@ function attachPill(ctx, options) {
      */
     function viewOf(session) {
       const record = outcomes.get(session.id);
-      return memberView(session, record?.outcome, record?.time?.idle, routed.id);
+      return memberView(session, record?.outcome, record?.time?.idle, routed.id, connected);
     }
     /** @type {AgentView[]} */
     const active = [];
@@ -201,7 +211,7 @@ function attachPill(ctx, options) {
       const routed = Sessions.Routed();
       if (routed === null || routed === undefined) return undefined;
       if (props !== null && props !== undefined && props.sessionId !== routed.id) return undefined;
-      const shown = pillView(pillFleet(routed));
+      const shown = pillView(pillFleet(routed, connected));
       if (shown === undefined) return undefined;
       /** @type {ComposerPillView} */
       const line = { label: shown.label, icon: shown.icon, title: "Agent Status" };

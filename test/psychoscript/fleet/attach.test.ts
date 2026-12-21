@@ -195,6 +195,16 @@ describe("the pill's record-level status", () => {
       "failed",
     );
   });
+
+  it("reads a live status as unknown while the host is disconnected, and a finished one unchanged", () => {
+    expect(attach.statusOf({ status: "busy", busy: true }, undefined, undefined, false)).toBe(
+      "unknown",
+    );
+    expect(
+      attach.statusOf({ status: "waiting-permission", busy: false }, undefined, undefined, false),
+    ).toBe("unknown");
+    expect(attach.statusOf({ status: "idle", busy: false }, "succeeded", 100, false)).toBe("done");
+  });
 });
 
 describe("the pill contribution", () => {
@@ -284,6 +294,23 @@ describe("the pill contribution", () => {
       tone: "success",
       title: "Agent Status",
     });
+  });
+
+  it("stops presenting a live family while disconnected, and repaints on reconnect", () => {
+    const { host, show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "busy", busy: true }),
+        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A)],
+    });
+
+    expect(show(ROOT)?.label).toBe("2 agents · 2 running");
+    host.connected.fire(false);
+    expect(show(ROOT)?.label).toBe("2 agents");
+    host.connected.fire(true);
+    expect(show(ROOT)?.label).toBe("2 agents · 2 running");
   });
 
   it("still shows the routed child's family when the window routes a child", () => {

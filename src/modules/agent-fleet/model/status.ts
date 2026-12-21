@@ -143,6 +143,15 @@ function idleStatus(input: StatusInput): StatusResult {
   return { status: "unknown", detail: undefined, errorKind: undefined };
 }
 
+/**
+ * A status a disconnected host can still vouch for: a live one (running or waiting) becomes
+ * unknown, because stale activity must not be presented as current; a finished one stands.
+ */
+export function liveStatus(status: AgentStatus, connected: boolean): AgentStatus {
+  if (connected) return status;
+  return status === "running" || status === "waiting" ? "unknown" : status;
+}
+
 export function deriveStatus(input: StatusInput): StatusResult {
   if (input.forms > 0) {
     return { status: "waiting", detail: "Waiting for your answer", errorKind: undefined };

@@ -9,7 +9,7 @@ import { deriveActivity, firstLine } from "./activity";
 import { delegations } from "./delegations";
 import { priceSession, usageRecords, type SessionPrice } from "./pricing";
 import { promptText } from "./prompt";
-import { deriveStatus, latestAssistant } from "./status";
+import { deriveStatus, latestAssistant, liveStatus } from "./status";
 import type { AgentView, FleetView, LineStats, ModelLabel, Money, TokenStats } from "./types";
 import { contextUsage, sessionInterval, tokenTotal } from "./usage";
 
@@ -179,9 +179,8 @@ function agentView(
   });
   // A disconnected host cannot confirm a live status; keep the historical
   // tokens, cost and task, but do not present stale activity as current.
-  const disconnected =
-    !input.connected && (derived.status === "running" || derived.status === "waiting");
-  const status = disconnected ? "unknown" : derived.status;
+  const status = liveStatus(derived.status, input.connected);
+  const disconnected = status !== derived.status;
   const interval = sessionInterval(snapshot.info, snapshot.running && !disconnected);
   const assistantModel = latestAssistantModel(snapshot.messages);
   const model = assistantModel ?? snapshot.info.model;
