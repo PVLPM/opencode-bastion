@@ -166,20 +166,23 @@ function register(deps: FleetDeps): Registered {
           RoutedChanged: signal,
         };
       if (name === "Models") return { Changed: signal };
-      if (name === "Store")
-        return {
-          Memory: <Value>(_name: string, initial: Value) => ({
-            Get: () => initial,
-            Set: () => undefined,
-            Version: () => 0,
-            Changed: signal,
-          }),
-        };
+      if (name === "Store") {
+        const value = <Value>(_name: string, initial: Value) => ({
+          Get: () => initial,
+          Set: () => undefined,
+          Version: () => 0,
+          Changed: signal,
+        });
+        return { Memory: value, Value: value };
+      }
       if (name === "App")
         return {
           VisibilityChanged: signal,
           HostWindowClosed: signal,
           HostWindowCount: () => 1,
+          ReducedMotion: () => false,
+          ReducedMotionChanged: signal,
+          Announce: () => undefined,
         };
       return { Warn: () => undefined };
     },

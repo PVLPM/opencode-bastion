@@ -653,4 +653,49 @@ describe("the panel's prices wiring", () => {
     expect(priceCalls(second.host).length).toBeGreaterThan(0);
     expect(ofKind(secondDrawn, "metric").map((m) => m.props["text"])).toContain("~$3.00");
   });
+
+  it("mounts lanes and wires zoom, resize announcements and reduced motion", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      seedDetailsFamily,
+    );
+    await draw(mounted);
+    const node = mounted.render({ width: 560, height: 800 });
+
+    expect(
+      ofKind(node, "segmented").some((segment) => segment.props["label"] === "Time scale"),
+    ).toBe(true);
+    const canvasKeys = ofKind(node, "canvas").map((canvas) => canvas.props["key"]);
+    expect(canvasKeys).toEqual(
+      expect.arrayContaining(["lanes-connectors-quiet", "lanes-connectors-accent"]),
+    );
+    const handle = ofKind(node, "box").find((box) => box.props["key"] === "lanes-height");
+    expect(handle?.props["label"]).toBe("Agent Lanes height, 176 px (96–640)");
+
+    const zoomIn = ofKind(node, "iconButton").find(
+      (button) => button.props["key"] === "lanes-zoom-in",
+    );
+    const zoom = zoomIn?.props["onPress"] as unknown as () => void;
+    zoom();
+    expect(mounted.host.store("fleet.zoom").Get()).toBe(10);
+
+    const region = ofKind(node, "frame").find((frame) => frame.props["key"] === "lanes");
+    const key = region?.props["onKey"] as unknown as (event: {
+      key: string;
+      keyName: string;
+    }) => void;
+    key({ key: "lanes-height", keyName: "ArrowUp" });
+    expect(mounted.host.announcements().map((entry) => entry.message)).toContain(
+      "Agent Lanes height, 200 px",
+    );
+
+    mounted.setReducedMotion(true);
+    await mounted.task.settle();
+    expect(mounted.task.pendingFrames()).toBe(0);
+  });
 });

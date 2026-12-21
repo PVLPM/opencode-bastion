@@ -7,7 +7,7 @@ import type {
   LaneBox,
   LanesGeometry,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
-import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
+import type { Beam, LanesView } from "../../../src/modules/agent-fleet/model/types";
 import { flush } from "../stub-host";
 import { type Node, type UiSurface, recordingUi, texts } from "./panel-harness";
 
@@ -54,6 +54,7 @@ interface ActiveBeam {
   readonly elapsed: number;
 }
 interface Motion {
+  readonly addBeam: (beam: Beam) => boolean;
   readonly start: (key: string, curve: string, duration: number, delay?: number) => boolean;
   readonly move: (
     key: string,
@@ -841,6 +842,34 @@ describe("the native lanes region", () => {
     on<KeyEvent>(tip, "onKey")({ keyName: "Escape" });
     expect(host.tip.state().open).toBe(false);
     expect(host.focus).toHaveBeenCalledWith("lane-block:child-a");
+  });
+
+  it("pins a beam to its handoff through the last frame and then expires it", async () => {
+    const host = setup();
+    const lanes = makeLanes();
+    host.mount({ lanes });
+    const beam: Beam = {
+      id: "out:ses_child:call-a",
+      sessionID: "ses_child",
+      direction: "out",
+    };
+    expect(host.motion.addBeam(beam)).toBe(true);
+    let node = host.mount({ lanes });
+    const id = "lane-beam:out:ses_child:call-a";
+    const first = required(keyed(node, id), id).props["pin"];
+    expect(keyed(node, "lane-beam-glow:out:ses_child:call-a")).toBeDefined();
+
+    await host.flushFrames();
+    await host.resolveNext(0.34);
+    node = host.mount({ lanes });
+    const middle = required(keyed(node, id), id).props["pin"];
+    expect(middle).not.toEqual(first);
+    await host.resolveNext(0.34);
+    node = host.mount({ lanes });
+    expect(keyed(node, id)).toBeDefined();
+    await host.resolveNext(0.01);
+    node = host.mount({ lanes });
+    expect(keyed(node, id)).toBeUndefined();
   });
 
   it("draws semantic status edges and a dashed unknown outline", async () => {

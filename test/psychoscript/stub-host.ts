@@ -123,6 +123,7 @@ interface ModelsService {
 
 interface StoreService {
   readonly Memory: <Value>(name: string, initial: Value) => StoreValueStub<Value>;
+  readonly Value: <Value>(name: string, initial: Value) => StoreValueStub<Value>;
 }
 
 interface SystemService {
@@ -177,6 +178,9 @@ interface AppService {
   readonly VisibilityChanged: StubSignal<boolean>;
   readonly HostWindowClosed: StubSignal<number>;
   readonly HostWindowCount: () => number;
+  readonly ReducedMotion: () => boolean;
+  readonly ReducedMotionChanged: StubSignal<boolean>;
+  readonly Announce: (message: string, politeness?: string) => void;
 }
 
 type Service =
@@ -304,6 +308,8 @@ export interface StubOptions {
   readonly routed?: string;
   /** Whether the host window is visible, as `App.VisibilityChanged` last reported it. */
   readonly visible?: boolean;
+  /** The effective reduced-motion preference, before any change signal. */
+  readonly reducedMotion?: boolean;
   /** The host's count of open main windows. */
   readonly hostWindows?: number;
   /**
@@ -401,6 +407,10 @@ export interface StubHost {
   readonly store: (name: string) => StoreValueStub<Json | undefined>;
   /** Shows or hides the window, as `App.VisibilityChanged` reports it. */
   readonly show: (visible: boolean) => void;
+  /** Sets the effective reduced-motion preference and fires its change signal. */
+  readonly setReducedMotion: (on: boolean) => void;
+  /** Every accessibility announcement, in order. */
+  readonly announcements: () => ReadonlyArray<Readonly<{ message: string; politeness: string }>>;
   /** Sets the host's open-window count and fires `HostWindowClosed` with what remains. */
   readonly closeWindow: (remaining: number) => void;
   /** Answers the held read at `index`, oldest first, with the settings the server stores. */
@@ -475,7 +485,9 @@ export function createStubHost(options: StubOptions): StubHost {
   /** The host caches a read until its version moves, so a second identical read costs nothing. */
   const cached = new Map<string, StubResource>();
   let shown = options.visible ?? true;
+  let reducedMotion = options.reducedMotion ?? false;
   let windows = options.hostWindows ?? 1;
+  const announcements: Array<Readonly<{ message: string; politeness: string }>> = [];
   let serial = 0;
   /** What a test wants to do while a request is in flight. */
   let hook: ((path: string) => void) | undefined;
@@ -483,6 +495,7 @@ export function createStubHost(options: StubOptions): StubHost {
   const sessionChanged = stubSignal<StubSession | null>();
   const modelsChanged = stubSignal<undefined>();
   const visibility = stubSignal<boolean>();
+  const reducedMotionChanged = stubSignal<boolean>();
   const windowClosed = stubSignal<number>();
 
   /**
@@ -668,6 +681,7 @@ export function createStubHost(options: StubOptions): StubHost {
 
   const StoreService: StoreService = {
     Memory: memory,
+    Value: memory,
   };
 
   const SystemService: SystemService = {
@@ -752,6 +766,11 @@ export function createStubHost(options: StubOptions): StubHost {
           VisibilityChanged: visibility,
           HostWindowClosed: windowClosed,
           HostWindowCount: () => windows,
+          ReducedMotion: () => reducedMotion,
+          ReducedMotionChanged: reducedMotionChanged,
+          Announce: (message, politeness = "polite") => {
+            announcements.push({ message, politeness });
+          },
         };
       }
       if (name === "Sessions") return SessionsService;
@@ -857,6 +876,12 @@ export function createStubHost(options: StubOptions): StubHost {
       shown = visible;
       visibility.fire(visible);
     },
+    setReducedMotion: (on) => {
+      if (reducedMotion === on) return;
+      reducedMotion = on;
+      reducedMotionChanged.fire(on);
+    },
+    announcements: () => announcements,
     closeWindow: (remaining) => {
       windows = remaining;
       windowClosed.fire(remaining);

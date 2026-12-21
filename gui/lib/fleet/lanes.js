@@ -53,7 +53,7 @@ const { tipHeightForRows, tipNode, tipPlacement } = require("./tip.js");
  *   enterTip: () => void,
  * }>} TipController
  */
-/** @typedef {Readonly<{ Date: (ms: number, style: string) => string, Number: (value: number) => string }>} ClockI18n */
+/** @typedef {Readonly<{ Date: I18nService["Date"], Number: I18nService["Number"] }>} ClockI18n */
 /**
  * @typedef {Readonly<{
  *   state: StoreValue<Readonly<{ open: boolean, height: number }>>,

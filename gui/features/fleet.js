@@ -6,7 +6,7 @@
 // the cards, and the seam where the lanes region mounts (T5b's).
 //
 // Mounting (once per panel mount, in this order):
-//   createFleetData(ctx, task.spawn) -> createFleetLive(ctx, data, task.defer, beams.push)
+//   createFleetData(ctx, task.spawn) -> createFleetLive(ctx, data, task.defer, motion.addBeam)
 //   -> data.start(), live.start() — then the panel renders from `live.fleet` only.
 //
 // Three rules the ports of this module have always kept, restated where they are made:
@@ -17,18 +17,21 @@
 //   does not rebuild: the memo version reads the last version seen while visible, and showing the
 //   window again rebuilds exactly once.
 //
-// Presentation state is `Store` and nothing else: `fleet.details`, the card details latch, in
-// `Store.Memory`. The panel's own `Store` writes are read back by value, never awaited — a test
-// (and the host) may or may not deliver a window its own write's `Changed`.
+// Presentation state is Store-backed (`fleet.details`, `fleet.lanes`, `fleet.zoom`) with local
+// mirrors for immediate rendering. The panel's own `Store` writes are read back by value, never
+// awaited — a test (and the host) may or may not deliver a window its own write's `Changed`.
 
 const { attachPill } = require("../lib/fleet/attach");
+const { createFrameLoop } = require("../lib/fleet/beams");
 const { buildCard } = require("../lib/fleet/card");
 const { createFleetData } = require("../lib/fleet/data");
 const { createFleetLive } = require("../lib/fleet/live");
 const { createFleetPrices } = require("../lib/fleet/prices");
+const { DEFAULT_LANES_HEIGHT, createLanesRegion } = require("../lib/fleet/lanes");
 const { createTipController } = require("../lib/fleet/tip");
 const { createRpc } = require("../lib/rpc");
 const {
+  DEFAULT_DETAIL_ZOOM,
   buildFleetRead,
   buildLanesRead,
   formatMoney,
@@ -40,6 +43,7 @@ const { clockWanted, createFleetClock } = require("../lib/fleet-view/clock");
 const {
   FAMILY_TOKENS_TIP,
   NO_SESSION,
+  blockTip,
   familyCount,
   memberVersion,
   members,
@@ -57,6 +61,7 @@ const {
  * @typedef {import("../lib/fleet-view/view.js").ClockI18n} ClockI18n
  * @typedef {Readonly<{ Version: () => number }>} Changed
  * @typedef {Readonly<{ ui: UiLibrary, settings: SettingsView, changed: Changed }>} FleetDeps
+ * @typedef {ReturnType<typeof createLanesRegion>} LanesRegion
  */
 
 const PANEL_ID = "fleet";
@@ -180,19 +185,35 @@ function header(ui, fleet, width, onWaiting) {
 }
 
 /**
- * The seam where the lanes region mounts (T5b). The region exists only when the bundle's lanes
- * name a first block; until T5b lands it, the call site is here and the region is absent.
+ * The one lanes mount seam. The region exists only when the bundle's lanes name a first block.
  *
+ * @param {LanesRegion} region
+ * @param {UiLibrary} ui
+ * @param {View} view
  * @param {LanesView | undefined} lanes
- * @param {ReturnType<typeof createTipController>} tip
- * @param {unknown[]} beams
+ * @param {number} now
+ * @param {number} width
+ * @param {number} height
+ * @param {boolean} active
+ * @param {ClockI18n | undefined} i18n
  * @returns {UiNode | undefined}
  */
-function lanesMount(lanes, tip, beams) {
-  void tip;
-  void beams;
+function lanesMount(region, ui, view, lanes, now, width, height, active, i18n) {
   if (lanes === undefined || lanes.from === undefined) return undefined;
-  return undefined;
+  return region.mount(ui, view, lanes, now, width, height, active, i18n);
+}
+
+/**
+ * @param {View} view
+ * @param {string} key
+ * @param {string | number | boolean | null | undefined} version
+ * @param {() => UiNode} build
+ * @returns {UiNode}
+ */
+function memoNode(view, key, version, build) {
+  const node = view.Memo(key, version, build);
+  // SAFETY: the header and card-list builders always return their container node.
+  return /** @type {UiNode} */ (node);
 }
 
 /**
@@ -206,6 +227,7 @@ function lanesMount(lanes, tip, beams) {
  *   now: number,
  *   dark: boolean,
  *   width: number,
+ *   view: View,
  *   versions: ReadonlyMap<string, string>,
  *   i18n: ClockI18n | undefined,
  *   openable: (sessionID: string) => boolean,
@@ -219,45 +241,55 @@ function lanesMount(lanes, tip, beams) {
  */
 function familyPanel(ui, fleet, lanesNode, at) {
   const rows = members(fleet);
-  const nodes = ui.each(
-    rows,
-    "sessionID",
-    (member) => at.versions.get(member.sessionID) ?? "",
-    (member, index) =>
-      buildCard(ui, member, {
-        now: at.now,
-        dark: at.dark,
-        content: contentWidth(at.width, index === 0),
-        openable: at.openable(member.sessionID),
-        open: at.open,
-        i18n: at.i18n,
-        detailsOpen: at.detailsOpen(member.sessionID),
-        detailsRevealed: at.detailsRevealed(member.sessionID),
-        toggleDetails: at.toggleDetails,
-      }),
-  );
-  const list = [];
-  if (nodes[0] !== undefined) list.push(nodes[0]);
-  const children = nodes.slice(1);
-  if (children.length > 0) {
-    const activeCount = fleet.active.length;
-    /** @type {UiNode[]} */
-    const branchChildren = children.slice(0, activeCount);
-    if (fleet.inactive.length > 0) {
-      branchChildren.push(
-        ui.row(GROUP, { key: "finished" }, [
-          ui.text("Finished", GROUP_NAME, { key: "name" }),
-          ui.text(String(fleet.inactive.length), GROUP_NAME, { key: "count" }),
-        ]),
-      );
+  const listVersion = JSON.stringify([
+    at.width,
+    at.dark,
+    fleet.active.length,
+    fleet.inactive.length,
+    rows.map((member) => [member.sessionID, at.versions.get(member.sessionID) ?? ""]),
+  ]);
+  const cards = memoNode(at.view, "fleet-card-list", listVersion, () => {
+    const nodes = ui.each(
+      rows,
+      "sessionID",
+      (member) => at.versions.get(member.sessionID) ?? "",
+      (member, index) =>
+        buildCard(ui, member, {
+          now: at.now,
+          dark: at.dark,
+          content: contentWidth(at.width, index === 0),
+          openable: at.openable(member.sessionID),
+          open: at.open,
+          i18n: at.i18n,
+          detailsOpen: at.detailsOpen(member.sessionID),
+          detailsRevealed: at.detailsRevealed(member.sessionID),
+          toggleDetails: at.toggleDetails,
+        }),
+    );
+    const list = [];
+    if (nodes[0] !== undefined) list.push(nodes[0]);
+    const children = nodes.slice(1);
+    if (children.length > 0) {
+      const activeCount = fleet.active.length;
+      /** @type {UiNode[]} */
+      const branchChildren = children.slice(0, activeCount);
+      if (fleet.inactive.length > 0) {
+        branchChildren.push(
+          ui.row(GROUP, { key: "finished" }, [
+            ui.text("Finished", GROUP_NAME, { key: "name" }),
+            ui.text(String(fleet.inactive.length), GROUP_NAME, { key: "count" }),
+          ]),
+        );
+      }
+      branchChildren.push(...children.slice(activeCount));
+      list.push(ui.col(BRANCH, { key: "branch" }, branchChildren));
     }
-    branchChildren.push(...children.slice(activeCount));
-    list.push(ui.col(BRANCH, { key: "branch" }, branchChildren));
-  }
-  const sections = [
+    return ui.col(LIST, { key: "cards" }, list);
+  });
+  const head = memoNode(at.view, "fleet-header", JSON.stringify([fleet, at.width]), () =>
     header(ui, fleet, at.width - PANEL_INSET, at.cycleWaiting),
-    ui.col(LIST, { key: "cards" }, list),
-  ];
+  );
+  const sections = [head, cards];
   if (lanesNode !== undefined) sections.push(lanesNode);
   return ui.col(PANEL, { key: "panel" }, sections);
 }
@@ -319,6 +351,22 @@ function register(ctx, deps) {
   });
   /** Whether the panel's tab drew the last frame, which is what the clock redraws. */
   let drawing = false;
+  let visible = true;
+  let reduced = App.ReducedMotion();
+  const motion = createFrameLoop({
+    wait: () => task.wait(),
+    spawn: (run) => {
+      task.spawn(run);
+    },
+    defer: (run) => {
+      task.defer(run);
+    },
+    fire: () => {
+      redraw.Fire();
+    },
+    visible: () => drawing && visible && enabled(),
+    reduced: () => reduced,
+  });
 
   /**
    * The module toggle, read from the one settings source. An uncommitted view has no value to
@@ -333,9 +381,6 @@ function register(ctx, deps) {
   }
 
   // The mount, in carry-over 1's order: the adapter, the live layer over it, then both started.
-  // `beams` is T5b's array: declared and handed over now, drawn by nobody yet.
-  /** @type {unknown[]} */
-  const beams = [];
   const data = createFleetData(ctx, (run) => {
     task.spawn(run);
   });
@@ -346,7 +391,7 @@ function register(ctx, deps) {
       task.defer(run);
     },
     (beam) => {
-      beams.push(beam);
+      motion.addBeam(beam);
     },
   );
   data.start();
@@ -418,21 +463,43 @@ function register(ctx, deps) {
     },
   });
 
+  const lanesRegion = createLanesRegion({
+    state: Store.Memory("fleet.lanes", { open: true, height: DEFAULT_LANES_HEIGHT }),
+    zoom: Store.Value("fleet.zoom", DEFAULT_DETAIL_ZOOM),
+    announce: (message, politeness) => {
+      App.Announce(message, politeness);
+    },
+    focus: (key) => {
+      Layout.Focus(key);
+    },
+    invalidate: () => {
+      redraw.Fire();
+    },
+    motion,
+    tip,
+    tipText: blockTip,
+  });
+
   // The visibility latch (carry-over 4): while the window is hidden the live layer still
   // receives its events and the data version still moves, but the memo reads the version last
   // seen while visible. Showing the window again takes the current version once and rebuilds.
-  let visible = true;
   let seenVersion = live.fleet.changed.Version();
   /** The last frame version offered while visible; hidden renders offer this same version back. */
   let seenFrame = "";
   App.VisibilityChanged.Connect((shown) => {
     visible = shown;
+    motion.sync();
     if (!shown) {
       tip.close();
       clock.sync(false);
       return;
     }
     seenVersion = live.fleet.changed.Version();
+    redraw.Fire();
+  });
+  App.ReducedMotionChanged.Connect((next) => {
+    reduced = next;
+    motion.sync();
     redraw.Fire();
   });
 
@@ -559,6 +626,8 @@ function register(ctx, deps) {
   // A withdrawn half keeps no wake and no tip: the next window's clock starts its own.
   ctx.Disposing.Connect(() => {
     clock.dispose();
+    lanesRegion.dispose();
+    motion.dispose();
     tip.close();
   });
 
@@ -581,11 +650,13 @@ function register(ctx, deps) {
     onClose: () => {
       drawing = false;
       clock.sync(false);
+      motion.sync();
       tip.close();
       live.fleet.panel(false);
     },
     render: (view, props) => {
       drawing = props.active === true;
+      reduced = view.reducedMotion;
       live.fleet.panel(drawing && enabled());
       // Without the host's nodes and the shared view the panel has nothing to draw and nothing
       // true to draw it from: no frame, no clock, and no memo to keep.
@@ -608,7 +679,7 @@ function register(ctx, deps) {
       const width = props.width;
       // Every input the frame reads is either in this version or read inside the build below.
       // Hidden renders never evaluate any of them afresh; showing takes one new version once.
-      const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${priceSettles}:${drawing}:${dark}:${width}`;
+      const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
       seenFrame = version;
       return view.Memo(MEMO, version, () => {
         const now = System.Now();
@@ -637,6 +708,7 @@ function register(ctx, deps) {
           now,
           dark,
           width,
+          view,
           versions,
           i18n: I18n,
           openable,
@@ -646,7 +718,22 @@ function register(ctx, deps) {
           detailsRevealed: (/** @type {string} */ sessionID) => Object.hasOwn(details, sessionID),
           toggleDetails,
         };
-        return familyPanel(ui, fleet, lanesMount(parts.lanes, tip, beams), at);
+        return familyPanel(
+          ui,
+          fleet,
+          lanesMount(
+            lanesRegion,
+            ui,
+            view,
+            parts.lanes,
+            now,
+            props.width,
+            props.height,
+            drawing,
+            I18n,
+          ),
+          at,
+        );
       });
     },
   });

@@ -163,7 +163,9 @@ export function recordingUi(): RecordedUi {
 interface FakeTask {
   readonly settle: () => Promise<void>;
   readonly pendingDelays: () => number;
+  readonly pendingFrames: () => number;
   readonly runDelays: (seconds: number) => void;
+  readonly runFrame: (seconds: number) => Promise<void>;
   readonly remove: () => void;
 }
 
@@ -171,6 +173,7 @@ function fakeTask(): FakeTask {
   const spawns: Array<() => Promise<void>> = [];
   const defers: Array<() => void> = [];
   const delays = new Map<number, { readonly seconds: number; readonly run: () => void }>();
+  const frames: Array<(seconds: number) => void> = [];
   let next = 1;
   // SAFETY: `task` is the window half's documented global; this supplies it for the duration of a
   // test instead of waiting on a real frame clock. Handles are opaque numbers here.
@@ -196,14 +199,22 @@ function fakeTask(): FakeTask {
     cancel: (handle: number) => {
       delays.delete(handle);
     },
-    wait: () => Promise.resolve(0),
+    wait: () =>
+      new Promise<number>((resolve) => {
+        frames.push(resolve);
+      }),
   };
   return {
     settle: async () => {
       for (let round = 0; round < 50; round += 1) {
         while (spawns.length > 0 || defers.length > 0) {
           const runs = spawns.splice(0, spawns.length);
-          for (const run of runs) await run();
+          for (const run of runs) {
+            const promise = run();
+            // A motion loop takes one deterministic second and then expires every current transition.
+            for (const resolve of frames.splice(0)) resolve(1);
+            await promise;
+          }
           const deferred = defers.splice(0, defers.length);
           for (const run of deferred) run();
           await flush();
@@ -214,6 +225,11 @@ function fakeTask(): FakeTask {
       throw new Error("the fake task queues never settled");
     },
     pendingDelays: () => delays.size,
+    pendingFrames: () => frames.length,
+    runFrame: async (seconds) => {
+      for (const resolve of frames.splice(0)) resolve(seconds);
+      await flush();
+    },
     runDelays: (seconds) => {
       const due: Array<{ readonly seconds: number; readonly run: () => void }> = [];
       delays.forEach((entry, id) => {
@@ -224,6 +240,7 @@ function fakeTask(): FakeTask {
       for (const entry of due) entry.run();
     },
     remove: () => {
+      for (const resolve of frames.splice(0)) resolve(0);
       // SAFETY: the same global this harness installed, removed so it cannot leak into another test.
       delete (globalThis as unknown as { task?: unknown }).task;
     },
@@ -417,6 +434,7 @@ export interface MountPanelOptions {
   readonly host: StubHost;
   readonly dark?: boolean;
   readonly agentFleet?: boolean;
+  readonly reducedMotion?: boolean;
 }
 
 export interface MountedPanel {
@@ -427,6 +445,7 @@ export interface MountedPanel {
   readonly pill: PillSpecStub;
   readonly settings: ReturnType<typeof settingsModule.createSettingsView>;
   readonly fireSettings: () => void;
+  readonly setReducedMotion: (on: boolean) => void;
   readonly render: (props?: Partial<PanelPropsStub>) => Node | null;
   /** How often the panel's memo built its tree: the rebuild counter the visibility test reads. */
   readonly panelBuilds: () => number;
@@ -460,6 +479,8 @@ export function mountPanel(options: MountPanelOptions): MountedPanel {
     },
   );
   settings.apply({ agentFleet: options.agentFleet ?? true, resourceMonitor: true });
+  let reduced = options.reducedMotion ?? false;
+  if (options.reducedMotion !== undefined) options.host.setReducedMotion(reduced);
 
   fleetModule.register(options.host.ctx, {
     ui: ui.ui,
@@ -480,7 +501,9 @@ export function mountPanel(options: MountPanelOptions): MountedPanel {
   let builds = 0;
   const view: PanelViewStub = {
     dark: options.dark ?? true,
-    reducedMotion: false,
+    get reducedMotion() {
+      return reduced;
+    },
     Memo: (key, version, build) => {
       if (memo.has(key) && memo.get(key) === version) return kept.get(key) ?? null;
       memo.set(key, version);
@@ -500,6 +523,10 @@ export function mountPanel(options: MountPanelOptions): MountedPanel {
     settings,
     fireSettings: () => {
       changedVersion += 1;
+    },
+    setReducedMotion: (on) => {
+      reduced = on;
+      options.host.setReducedMotion(on);
     },
     render: (props = {}) => panel.render(view, { ...PANEL_DEFAULTS, ...props }),
     panelBuilds: () => builds,
