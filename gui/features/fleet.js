@@ -656,6 +656,8 @@ function register(ctx, deps) {
     id: PANEL_ID,
     title: "Agent Fleet",
     description: "The routed session's agents, their usage and their lanes",
+    // 0.2.2's tab label drew the panel's mark beside its name; the contract's tab takes an icon.
+    icon: "agent-fleet",
     // The `session.panel` row is this port's placement, and it carries the command's keybind. A
     // launcher defaults to true, so leaving it set would list the same panel a second time in the +
     // menu and the New tab view.
