@@ -104,9 +104,9 @@ const NEEDS = Object.freeze({
   role: "button",
   focusable: true,
   hover: "surface-hover",
-  keys: ["Enter", "Space"],
+  keys: ["Enter"],
 });
-const NEEDS_DOT = Object.freeze({ w: 7, h: 7, radius: 3.5, bg: "status-warning" });
+const NEEDS_DOT = Object.freeze({ w: 7, h: 7, radius: 3.5, fill: "status-warning" });
 const NEEDS_TEXT = Object.freeze({ size: 12, weight: 530, color: "status-warning" });
 const LIST = Object.freeze({
   gap: 6,
