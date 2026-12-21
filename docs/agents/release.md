@@ -84,10 +84,12 @@ permitted.
 
 ## Package contents
 
-The tarball ships exactly eight files: `LICENSE`, `README.md`, `package.json`,
-`dist/server.js`, `dist/rpc.js`, `dist/tui.js`, `dist/shared.js` and
-`dist/gui-experimental.cjs`. Source maps, `src`, `docs`, `preview`, `scripts`,
-`test` and `.github` are rejected by `verify-package-contents.mjs`, which also
+The tarball ships the four `dist/*.js` parts (`server`, `rpc`, `tui` and the
+`shared` chunk), the `gui/` plugin folder (`plugin.toml`, `init.js`, `features/`,
+`lib/` with the generated model bundle, and `icons/`), `LICENSE`, `README.md`,
+`THIRD_PARTY_NOTICES.md`, and the `package.json` npm always packs.
+`verify-package-contents.mjs` is the source of truth for that list: it rejects
+source maps, `src`, `docs`, `preview`, `scripts`, `test` and `.github`, and also
 enforces the four `exports` entries (`.`, `./rpc`, `./tui`, `./gui-experimental`),
 the `@opencode/plugin >=2.6.4` peer range, `engines.node >=22.18.0`, and a
 tarball under 1 MiB.
@@ -98,12 +100,12 @@ the README at a local image.
 
 ## The packed smoke is not Desktop
 
-`smoke-packed-package.mjs` installs the tarball with `--legacy-peer-deps` plus
-`solid-js`, writes a temporary host-shaped `@opencode/plugin` stub exposing `.`,
-`./rpc`, `./tui` and `./gui`, requires `opencode-bastion/gui-experimental` with
-Node's `browser` condition and a minimal `window.document`, and imports the ESM
-parts to check their default export and id. The RPC and TUI parts load under
-Node; the server part loads under Bun, because it statically imports `bun:ffi`
+`smoke-packed-package.mjs` verifies the tarball's contents, installs it with
+`--legacy-peer-deps` plus `solid-js`, writes a temporary host-shaped
+`@opencode/plugin` stub exposing `.`, `./rpc`, `./tui` and `./gui`, asserts the
+packed `exports` and `files` metadata, and imports the ESM parts to check their
+default export and id. The RPC and TUI parts load under Node; the server part
+loads under Bun, because it statically imports `bun:ffi`
 through the collectors and Bun is the runtime the host runs it in. It proves the
 artifact loads; it is not the real Desktop or TUI runtime, does not render the
 panel, and does not replace testing in OpenCode Desktop 2.4.x or 2.5.x.

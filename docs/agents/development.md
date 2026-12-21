@@ -27,7 +27,7 @@ them globally or substitute newer `npx` copies.
 
 | Command | What it does |
 | --- | --- |
-| `pnpm build` | Vite bundles: the Desktop GUI bundle plus the server, RPC and TUI parts |
+| `pnpm build` | Vite bundles the server, RPC and TUI parts and the GUI model bundle, then checks both |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm check:gui` | `tsc --noEmit` over `gui/`, against the vendored contract declarations |
 | `pnpm test` | Vitest: model (node) and DOM (happy-dom) projects |
@@ -49,7 +49,6 @@ Run `pnpm verify` before a commit. During work, targeted runs are fine:
 | Path | Role |
 | --- | --- |
 | `src/server.ts` | Server entry: settings RPC over plugin storage, module registry |
-| `src/gui.tsx` | Desktop GUI entry: `SettingsPage` and enabled modules' GUI contributions |
 | `src/tui.ts` | TUI entry: toggle commands and enabled modules' TUI contributions |
 | `src/rpc.ts` | RPC contracts: `settings.get`, `settings.set`, `settings.changed` |
 | `src/shared/` | Module contract and host, settings store and client, TUI toggle commands |
@@ -73,8 +72,8 @@ and both color schemes:
 pnpm exec vite --config preview/vite.config.ts
 ```
 
-It serves on `http://localhost:5199` (strict port). Do not use the root
-`vite.config.ts` for the preview; that config builds the plugin bundle.
+It serves on `http://localhost:5199` (strict port). The preview has its own
+config; the parts build is `vite.parts.config.ts`.
 
 Useful URLs and controls:
 
@@ -112,12 +111,12 @@ Preview limitations, so you do not chase ghosts:
 pnpm build
 ```
 
-This writes the Desktop bundle `dist/gui-experimental.cjs`, exposed as
-`./gui-experimental`, and the ESM parts `dist/server.js`, `dist/rpc.js` and
-`dist/tui.js` (plus the `dist/shared.js` chunk they share), exposed as `.`,
-`./rpc` and `./tui`. The parts come from `vite.parts.config.ts`. Solid (and its
-subpaths), OpenTUI, the OpenCode SDK and `node:*` built-ins stay external
-because the host provides them.
+This writes the ESM parts `dist/server.js`, `dist/rpc.js` and `dist/tui.js`
+(plus the `dist/shared.js` chunk they share), exposed as `.`, `./rpc` and
+`./tui`, and the GUI model bundle `gui/lib/model.bundle.js` the Psychoscript
+folder loads. The parts come from `vite.parts.config.ts`, the model bundle from
+`vite.gui-model.config.ts`. Solid (and its subpaths), OpenTUI, the OpenCode SDK
+and `node:*` built-ins stay external because the host provides them.
 
 Add the absolute path of this folder to `plugins` in your OpenCode config
 (`~/.config/opencode/opencode.json`), then restart OpenCode Desktop:
@@ -143,22 +142,21 @@ package; restart Desktop after either.
 
 ## OpenCode 2.6 and later: the `gui/` folder
 
-Desktop 2.6 dropped the Solid GUI API that `dist/gui-experimental.cjs` is built
-on and loads desktop plugins as a Psychoscript folder instead, so on 2.6 the
-Desktop half is `gui/`: `plugin.toml` plus plain CommonJS, run by the host's Rune
-interpreter. It is a second package (`opencode-bastion-gui`); the root package
-keeps the server part, the TUI and the stored settings, so a 2.6 window wants
-both.
+Desktop 2.6 loads desktop plugins as a Psychoscript folder instead of the
+earlier Solid GUI API, so on 2.6 the Desktop half is `gui/`: `plugin.toml` plus
+plain CommonJS, run by the host's Rune interpreter. It is a second package
+(`opencode-bastion-gui`); the root package keeps the server part, the TUI and
+the stored settings, so a 2.6 window wants both.
 
 ```sh
-pnpm check:gui                     # tsc over gui/ against gui/types/*.d.ts
+pnpm check:gui                     # tsc over gui/ against types/opencode/*.d.ts
 opencode-desktop --plugin-dir /absolute/path/to/repo/gui
 ```
 
 A folder install runs at the host's trusted Dev tier, so it is enabled without a
 prompt and receives the `server-rpc` capability its manifest declares. Its
-type check is the contract, not a guess: `gui/types/` holds the host's own
-declarations (see `gui/types/NOTICE.md`).
+type check is the contract, not a guess: `types/opencode/` holds the host's own
+declarations (see `types/opencode/NOTICE.md`).
 
 ### Smoke it without a window
 

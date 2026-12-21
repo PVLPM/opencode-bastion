@@ -15,6 +15,9 @@ const bundlePath = "gui/lib/model.bundle.js";
 // refuses prose, so the notice has to travel from the package root.
 const thirdPartyNotices = "THIRD_PARTY_NOTICES.md";
 const CONTRACT = "1.22";
+// The one capability the manifest declares: settings and the price table come from the server
+// over `Server.RpcAsync`, which contract 1.22 gates behind `server-rpc`.
+const CAPABILITIES = ["server-rpc"];
 
 /** The host keeps scripts, the manifest, any `*.json` and `icons/*.svg`, nothing else. */
 const unshipped = new Set(["gui/package.json", "gui/tsconfig.json"]);
@@ -225,6 +228,15 @@ if (manifest === undefined) {
   };
   if (text("contract") !== CONTRACT) {
     fail(`gui/plugin.toml: contract must be "${CONTRACT}"; found "${text("contract")}"`);
+  }
+  const capabilities = manifest.get("capabilities");
+  if (
+    capabilities?.kind !== "array" ||
+    JSON.stringify(capabilities.items) !== JSON.stringify(CAPABILITIES)
+  ) {
+    fail(
+      `gui/plugin.toml: capabilities must be exactly ${JSON.stringify(CAPABILITIES)}; found ${JSON.stringify(capabilities?.kind === "array" ? capabilities.items : capabilities)}`,
+    );
   }
   if (text("id") !== packageJson.name) {
     fail(`gui/plugin.toml: id must equal package.json name "${packageJson.name}"`);
