@@ -549,7 +549,10 @@ function createFleetData(ctx, spawn) {
    */
   function join(root) {
     const next = holdings();
-    const tokens = next[root] ?? [];
+    // A copy: the array came out of the store, and `Set` of the value it already holds writes
+    // nothing (opencode.d.ts:8624), so pushing into it in place would change every window's read
+    // without a write. The copy makes the new list a value the store does not hold yet.
+    const tokens = [...(next[root] ?? [])];
     if (!tokens.includes(token)) tokens.push(token);
     next[root] = tokens;
     commit(next);
