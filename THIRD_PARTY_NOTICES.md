@@ -5,14 +5,13 @@ marks and the running mark. Both upstream projects are MIT-licensed, and their
 licences are reproduced in full below. Everything else in the package is this
 project's own work, under [`LICENSE`](LICENSE).
 
-The vendoring record is `src/modules/agent-fleet/gui/logos/NOTICE.md`, which also
-holds the two upstream licence texts copied here; that directory is
-development-only and is not shipped, so this file is what travels with the marks.
-Every mark listed below is byte-identical to its copy there, except
-`gui/icons/radar.svg`, which this project draws (see its section).
-`scripts/check-gui-folder.mjs` fails if `package.json` `files` stops naming this
-notice, and `scripts/verify-package-contents.mjs` fails if the packed tarball
-does not contain it.
+The vendoring record is `docs/third-party/provider-marks.md`, which also holds
+the two upstream licence texts copied here; that directory is development-only
+and is not shipped, so this file is what travels with the marks in `gui/icons/`.
+`gui/icons/radar.svg` is this project's drawing of the host mark (see its
+section). `scripts/check-gui-folder.mjs` fails if `package.json` `files` stops
+naming this notice, and `scripts/verify-package-contents.mjs` fails if the packed
+tarball does not contain it.
 
 ## models.dev — provider marks
 

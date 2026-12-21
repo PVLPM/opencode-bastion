@@ -6,29 +6,28 @@ rules.
 
 ## Layout and projects
 
-`vitest.config.ts` runs two projects:
+`vitest.config.ts` runs one node project:
 
-| Project | Environment | Includes | Notes |
-| --- | --- | --- | --- |
-| `model` | node | `test/**/*.test.ts` | Pure derivation; no DOM |
-| `dom` | happy-dom | `test/**/*.test.tsx` | Solid plugin; renders components into a real element |
+| Project | Environment | Includes            | Notes                                                                                                            |
+| ------- | ----------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `model` | node        | `test/**/*.test.ts` | Model, data, server and shared tests, plus the Psychoscript tests that load `gui/` CommonJS with `createRequire` |
 
-Both projects alias `solid-js` and `solid-js/web` to their development builds.
-This is deliberate: a test and a compiled component must share one Solid
-instance, or signals created in one copy are invisible to the other.
+The project aliases `solid-js` to its development build. This is deliberate: a
+test mounts a source inside `createRoot`, and Node would otherwise resolve the
+server build, where effects never run.
 
 ```sh
-pnpm test                        # both projects
+pnpm test                                      # the project
 pnpm test:watch
-pnpm exec vitest run test/modules/agent-fleet/model  # one project
-pnpm exec vitest run test/modules/agent-fleet/ui/fleet-panel.test.tsx
+pnpm exec vitest run test/modules/agent-fleet/model
+pnpm exec vitest run test/psychoscript
 ```
 
-`passWithNoTests` is on, so a project with no matching files does not fail the
-run.
+`passWithNoTests` is on, so a run with no matching files does not fail.
 
 Module tests live under `test/modules/<module>/`; tests for the module host,
-settings and toggle commands live under `test/shared/`.
+settings and toggle commands live under `test/shared/`; the Psychoscript view's
+tests live under `test/psychoscript/` and load `gui/` as the host does.
 
 ## Fixtures
 
@@ -38,12 +37,10 @@ settings and toggle commands live under `test/shared/`.
   test needs it.
 - `test/modules/agent-fleet/ui/fixtures.ts` and
   `test/modules/agent-fleet/ui/lane-fixtures.ts` build `FleetView` and
-  `LanesView` values directly, so DOM tests do not depend on derivation.
-- `test/modules/agent-fleet/ui/ui-stub.tsx` provides inert `Icon`, `Tooltip` and
-  `Loader` doubles. The tooltip stub is a passthrough, so assert the visible
-  child text, not tooltip popovers.
-- The preview fixtures under `preview/fixtures.ts` are for the visual gallery and
-  are not imported by tests.
+  `LanesView` values directly, so the TUI and Lanes geometry tests do not depend
+  on derivation.
+- `test/modules/resource-monitor/fixtures.ts` builds `ResourceSample` values and
+  process rows for the model, server and collector tests.
 
 Fixtures are synthetic. Never copy a real transcript into `test/`.
 
@@ -131,22 +128,6 @@ A message sync replaces that session's window and resets its older-message
 cursor, so backfill assertions read the store's list and `more`/`loading`
 behavior, never an assumption that earlier loaded pages survived.
 
-### DOM tests: ownership, cleanup and host gaps
-
-- Render with `render(() => <Panel ... />, host)` and dispose every root in
-  `afterEach`. Also clear `document.body` and delete
-  `document.documentElement.dataset.motion` so tests cannot leak state.
-- Assert DOM and data attributes (`data-status`, `aria-expanded`, `aria-label`,
-  `disabled`). When the contract is whether an animation runs, spy on
-  `Element.prototype.animate` narrowly, as the status-mark test does, not on
-  timings or keyframes. Web Animations is optional (`canAnimate()`), so animations
-  may be skipped in the test DOM.
-- `ResizeObserver` is optional and guarded in components. Pure geometry tests call
-  `laneGeometry` directly; do not try to measure a happy-dom layout as if it were
-  a browser.
-- Pass `now` explicitly. Component tests should not wait on the real clock.
-- `Tooltip` and `Loader` from the host are stubs; do not assert their internals.
-
 ### No module mocking
 
 The vendored anti-slop rule `anti-slop/no-module-mocking` rejects `vi.mock`.
@@ -188,8 +169,10 @@ These behaviors have already been wrong once and must not regress:
   catches, watchdogs or defensive rewrites.
 - A new derivation rule gets one table-driven row that names the rule, not a copy
   of a neighboring test.
-- A new UI behavior gets one DOM test for its contract (click target, disabled
-  state, disclosure behavior, label) and, when visual, a preview scene.
+- A new UI behavior gets one test for its contract (click target, disabled
+  state, disclosure behavior, label) in the TUI's unit test or in
+  `test/psychoscript/` for the Desktop view. There is no preview gallery, so
+  visual checks happen in a real Desktop 2.6 window.
 - A module change proves toggle behavior: enabling mounts once, disabling
   withdraws every contribution (pill, panel, command, menu item, style, timers)
   and enabling again mounts exactly one copy.
@@ -202,7 +185,7 @@ These behaviors have already been wrong once and must not regress:
   `settings.get`, and a failure logs once and retries when the host provides a
   new client. Corrupt or partial stored settings fall back field by field; an
   unavailable server does not.
-- Do not duplicate the same scenario across model, data and DOM layers unless
+- Do not duplicate the same scenario across model, data and view layers unless
   each layer proves a distinct boundary. The full gate is `pnpm verify`.
 
 - A Lanes geometry change proves Now at the right inset, closed blocks still

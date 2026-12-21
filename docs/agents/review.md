@@ -10,9 +10,8 @@ Ask for, or run:
 
 - `pnpm verify` output (format, Oxlint, Knip, jscpd, tsc, Vitest, build).
 - The targeted test or reproduction for the changed behavior.
-- For UI changes: the scenes, widths (320/560), themes and motion setting that
-  were checked, per `docs/agents/design.md`. Host tooltips need Desktop; the
-  preview stubs them.
+- For UI changes: the widths (320/560), themes and motion setting that were
+  checked in Desktop, per `docs/agents/design.md`; there is no preview gallery.
 - For data changes: the store state that produces the value, and what happens
   when it is absent, zero or stale.
 - For settings or module changes: what happens before the first settings answer,
@@ -30,20 +29,19 @@ one and why.
 - [ ] Agent Fleet reads the host store as its only state source: no second
       cache, event subscription, polling loop or watcher.
 - [ ] Modules never import each other; per-part files keep TUI and server code
-      out of the GUI bundle; `model/` stays pure.
-- [ ] Host imports per part: GUI = `@opencode/plugin/gui`,
-      `@opencode/plugin/rpc`, `@opencode/client/*`, `solid-js`; server =
-      `@opencode/plugin`, `@opencode/plugin/rpc`, Node/Bun built-ins; TUI =
-      `@opencode/plugin/tui`, `@opencode/plugin/rpc`, `solid-js`. New packages
-      are bundled or rejected.
+      apart; `model/` stays pure; the Psychoscript view in `gui/` reads the model
+      only through `gui/lib/model.bundle.js`.
+- [ ] Host imports per part: server = `@opencode/plugin`, `@opencode/plugin/rpc`,
+      Node/Bun built-ins; TUI = `@opencode/plugin/tui`, `@opencode/plugin/rpc`,
+      `@opentui/solid`, `solid-js`. New packages are bundled or rejected.
 - [ ] Resource Monitor: every PID is in exactly one group; totals come from that
       partition and no process is counted twice.
 - [ ] No defaults-on-failure: modules mount only after the first successful
       settings answer; a failure logs once and retries with a new client.
 - [ ] Local state is presentation only.
 - [ ] `src/modules/agent-fleet/model/` stays framework-free; derivation has a
-      unit test; `src/modules/agent-fleet/gui/` renders view models and does not
-      derive product data.
+      unit test; the Psychoscript view in `gui/` renders the bundle's values and
+      does not re-derive product data.
 - [ ] Timing is demand-driven: Agent Fleet's one-second clock runs only while a
       member is live, and diffs refresh from a completed turn unless it reports
       no changed files. Resource Monitor samples only in its collector while
@@ -157,7 +155,8 @@ These have produced real defects or are easy to get wrong:
 - [ ] One test proves one contract; table-driven where the rule is tabular.
 - [ ] The fixture is synthetic and built through the shared builders.
 - [ ] No module mocking; variation is injected.
-- [ ] DOM tests dispose roots and clean `document.body` / `data-motion`.
+- [ ] Psychoscript tests load `gui/` CommonJS through `createRequire`, inject the
+      host and leave no module mock behind.
 - [ ] The regression test fails without the fix (state how you know).
 - [ ] No test weakens a check, skips a project or relies on an arbitrary sleep.
 

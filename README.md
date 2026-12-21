@@ -160,4 +160,4 @@ counted twice.
 
 ## License
 
-MIT. Provider logos: see `src/modules/agent-fleet/gui/logos/NOTICE.md`.
+MIT. Provider logos: see `docs/third-party/provider-marks.md`.

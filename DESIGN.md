@@ -2,12 +2,12 @@
 
 OpenCode Bastion should look like part of OpenCode Desktop: quiet, native, and
 honest about what it knows. This file records the visual rules the panel follows
-and the reasons behind them. `src/modules/agent-fleet/gui/styles.css`,
-`src/modules/agent-fleet/gui/*.tsx` and
-`src/modules/agent-fleet/gui/lane-geometry.ts` are the implementation of record;
-if this file and the code disagree, the code is current and this file must be
-updated in the same change. The Resource Monitor's
-`src/modules/resource-monitor/gui/*` follows the same rule.
+and the reasons behind them. The Psychoscript view in `gui/` is the current
+implementation; the CSS and DOM specifics below describe the 0.2.2 Solid GUI,
+kept on `legacy-0.2.x` (tag `v0.2.2`), where `src/modules/agent-fleet/gui/styles.css`,
+its `*.tsx` components and `lane-geometry.ts` were the implementation of record.
+If this file and the code disagree, the code is current and this file must be
+updated in the same change.
 
 ## Principles
 
@@ -30,23 +30,23 @@ Component styles are injected with the host `Style` primitive; they must not
 style host elements outside the panel.
 
 Each color is a `--v2-*` token, then the older token, then a literal fallback for
-the standalone preview. The literal fallbacks keep the preview legible; the panel
+a host that omits the token. The literal fallbacks stay legible; the panel
 overrides a few in the light and dark schemes where the host token is not enough.
 
-| Panel variable | Native token | Fallback |
-| --- | --- | --- |
-| `--bn-text` | `--v2-text-text-base` | `#fafafa` |
-| `--bn-muted` | `--v2-text-text-muted` | `#aeaeae` |
-| `--bn-faint` | `--v2-text-text-muted` | `#5c5c5c` |
-| `--bn-icon` / `--bn-icon-muted` | `--v2-icon-icon-base` / `-muted` | `#dbdbdb` / `#808080` |
-| `--bn-icon-faint` | `--v2-icon-icon-faint` | `#5c5c5c` |
-| `--bn-layer` / `--bn-layer-2` | `--v2-background-bg-layer-01` / `-02` | `#242424` / `#2e2e2e` |
-| `--bn-border` / `--bn-border-base` | `--v2-border-border-muted` / `-base` | `#ffffff14` / `#ffffff1a` |
-| `--bn-focus` | `--v2-icon-icon-accent` | `#3b5cf6` |
-| `--bn-accent` | `--v2-icon-icon-accent` | `#a2bcff` |
+| Panel variable                               | Native token                                     | Fallback                          |
+| -------------------------------------------- | ------------------------------------------------ | --------------------------------- |
+| `--bn-text`                                  | `--v2-text-text-base`                            | `#fafafa`                         |
+| `--bn-muted`                                 | `--v2-text-text-muted`                           | `#aeaeae`                         |
+| `--bn-faint`                                 | `--v2-text-text-muted`                           | `#5c5c5c`                         |
+| `--bn-icon` / `--bn-icon-muted`              | `--v2-icon-icon-base` / `-muted`                 | `#dbdbdb` / `#808080`             |
+| `--bn-icon-faint`                            | `--v2-icon-icon-faint`                           | `#5c5c5c`                         |
+| `--bn-layer` / `--bn-layer-2`                | `--v2-background-bg-layer-01` / `-02`            | `#242424` / `#2e2e2e`             |
+| `--bn-border` / `--bn-border-base`           | `--v2-border-border-muted` / `-base`             | `#ffffff14` / `#ffffff1a`         |
+| `--bn-focus`                                 | `--v2-icon-icon-accent`                          | `#3b5cf6`                         |
+| `--bn-accent`                                | `--v2-icon-icon-accent`                          | `#a2bcff`                         |
 | `--bn-warn` / `--bn-danger` / `--bn-success` | `--v2-state-fg-warning` / `-danger` / `-success` | `#f2cf76` / `#f17471` / `#6bd586` |
-| `--bn-raised` | `--v2-elevation-raised` | `0 0 0 0.5px #ffffff29` |
-| `--bn-surface` | `--v2-background-bg-base` | `#161616` |
+| `--bn-raised`                                | `--v2-elevation-raised`                          | `0 0 0 0.5px #ffffff29`           |
+| `--bn-surface`                               | `--v2-background-bg-base`                        | `#161616`                         |
 
 - `--bn-wire` is the accent at 85%; `--bn-wire-quiet` is `--bn-icon-faint`.
 - Under `[data-color-scheme="dark"]`, cards move from the base surface to layer
@@ -77,22 +77,18 @@ it would change what it is.
   WebP because the mark is reused outside a browser, where WebP is not
   dependable. npm renders the README, so the logo reaches the package page that
   way; `package.json` has no icon field to set instead.
-- `preview/favicon.png` — 64², the preview gallery's favicon.
-- `src/modules/agent-fleet/gui/logo-32.png` — 32² for a 16px box in the side panel tab, so HiDPI
-  screens stay sharp. It is inlined with `?inline` because the package ships one
-  CommonJS file and no assets.
+- `gui/icons/agent-fleet.svg` is the panel's line mark (a root agent and its
+  direct subagents), not the Bastion logo; the host draws it as an icon.
 
 Where the mark appears, and where it deliberately does not:
 
-- **The side panel tab** carries it at 16px before the tab name. The tab is host
-  chrome outside `.bn-panel`, so `TabLabel` sets its own inline box rather than a
-  `bn-` class, and the image is decorative: the tab's accessible name is its
-  title, so alt text repeating the name would announce it twice.
 - **The panel header does not.** That line is data — agents, running, needs you,
   tokens, cost — and it has a documented drop order at narrow widths. A bright
   tile would read before the numbers it sits beside.
 - **The composer pill and the session panel menu item cannot.** Both take a host
   `IconName`, which is a closed union of host icons, so neither accepts artwork.
+- The 0.2.2 Solid side-panel tab carried a 32² PNG of the mark; that
+  implementation is on `legacy-0.2.x`.
 
 ## Card anatomy
 
@@ -181,13 +177,13 @@ the OS reduced-motion preference show the final value immediately. The estimate
 
 The card follows the marks OpenCode puts on a session tab, never a word pill.
 
-| Status | Mark | Color | Accessible name |
-| --- | --- | --- | --- |
-| Running | Soft Radar, 14×14 | `--bn-radar-color` (muted; base icon in dark) | `Running`, or `Running: Retrying (attempt N)` |
-| Waiting | 7px dot | `--bn-warn` | `Needs you: Waiting for permission` / `… for your answer` |
-| Failed | 7px dot | `--bn-danger` | `Failed: rate limit` (safe category only) |
-| Done | `check-small`, 14×14 | `--bn-icon-muted` | `Done` |
-| Unknown | 7px hollow ring, 1.5px border | `--bn-icon-muted` | `Unknown`, or `Unknown: Interrupted` |
+| Status  | Mark                          | Color                                         | Accessible name                                           |
+| ------- | ----------------------------- | --------------------------------------------- | --------------------------------------------------------- |
+| Running | Soft Radar, 14×14             | `--bn-radar-color` (muted; base icon in dark) | `Running`, or `Running: Retrying (attempt N)`             |
+| Waiting | 7px dot                       | `--bn-warn`                                   | `Needs you: Waiting for permission` / `… for your answer` |
+| Failed  | 7px dot                       | `--bn-danger`                                 | `Failed: rate limit` (safe category only)                 |
+| Done    | `check-small`, 14×14          | `--bn-icon-muted`                             | `Done`                                                    |
+| Unknown | 7px hollow ring, 1.5px border | `--bn-icon-muted`                             | `Unknown`, or `Unknown: Interrupted`                      |
 
 Waiting and failed share a dot shape and differ by tone and by their accessible
 name, which is also the tooltip. A real status change settles the new glyph in
@@ -198,13 +194,13 @@ reduced.
 
 Status evidence is fixed:
 
-| Status | Evidence |
-| --- | --- |
-| Waiting | pending permission or form for that session |
+| Status  | Evidence                                                         |
+| ------- | ---------------------------------------------------------------- |
+| Waiting | pending permission or form for that session                      |
 | Running | `status(id) === "running"` and not waiting; retrying is a detail |
-| Failed | idle outcome `failed`, or the last assistant message's error |
-| Done | idle outcome `succeeded` |
-| Unknown | idle without outcome, `interrupted`, or missing data |
+| Failed  | idle outcome `failed`, or the last assistant message's error     |
+| Done    | idle outcome `succeeded`                                         |
+| Unknown | idle without outcome, `interrupted`, or missing data             |
 
 A disconnected host cannot confirm a live state: Running and Needs you fall back
 to Unknown until the connection returns. Recorded cost, tokens, task and timeline
@@ -277,18 +273,18 @@ start, and the order is stable.
 
 ### Geometry
 
-| Measurement | Value |
-| --- | --- |
-| Time-axis height | 22px |
-| Lane height | 28px |
-| Block height / top inset | 20px / 4px |
-| Lane label column | 92px, sticky left |
-| Block radius | 4px |
-| Region minimum / default height | 96px / 176px |
-| Lanes bar height | 36px |
-| Scale control | 24px high, fit-content, no outer padding; items 24px high with 8px inline padding |
-| Room kept for cards when dragging | 160px |
-| Keyboard resize step | 24px (`Home` = minimum, `End` = maximum) |
+| Measurement                       | Value                                                                             |
+| --------------------------------- | --------------------------------------------------------------------------------- |
+| Time-axis height                  | 22px                                                                              |
+| Lane height                       | 28px                                                                              |
+| Block height / top inset          | 20px / 4px                                                                        |
+| Lane label column                 | 92px, sticky left                                                                 |
+| Block radius                      | 4px                                                                               |
+| Region minimum / default height   | 96px / 176px                                                                      |
+| Lanes bar height                  | 36px                                                                              |
+| Scale control                     | 24px high, fit-content, no outer padding; items 24px high with 8px inline padding |
+| Room kept for cards when dragging | 160px                                                                             |
+| Keyboard resize step              | 24px (`Home` = minimum, `End` = maximum)                                          |
 
 The time axis and agent names are sticky, so both stay visible while the region
 scrolls in either direction. The region is collapsible from its 36px bar and
@@ -297,13 +293,13 @@ resizable from a 9px handle above it; dragging is instant, collapsing animates
 
 ### Block appearance
 
-| Block | Surface | Meaning |
-| --- | --- | --- |
-| Done | layer 02, inset 1px border | neutral, finished |
-| Running | accent at 16% over the panel, 42% inset edge, bright 2px leading edge | live, reaching for now |
-| Waiting | warning, same treatment | live, blocked on the user |
-| Failed | danger, same treatment | ended badly |
-| Unknown | transparent, dashed 1px `--bn-border-strong` | no confirming outcome |
+| Block   | Surface                                                               | Meaning                   |
+| ------- | --------------------------------------------------------------------- | ------------------------- |
+| Done    | layer 02, inset 1px border                                            | neutral, finished         |
+| Running | accent at 16% over the panel, 42% inset edge, bright 2px leading edge | live, reaching for now    |
+| Waiting | warning, same treatment                                               | live, blocked on the user |
+| Failed  | danger, same treatment                                                | ended badly               |
+| Unknown | transparent, dashed 1px `--bn-border-strong`                          | no confirming outcome     |
 
 A live block's width extends to `now` with a 1000ms linear transition, so it
 grows at the current scale's rate (one pixel per second at the Detail floor). A
@@ -420,13 +416,13 @@ room before the now line.
 
 Hovering or focusing a block opens a popover table:
 
-| Field | Content |
-| --- | --- |
-| Provenance | One row per handoff kind that landed on the block: `Delegated by` for a delegation, `Follow-up from` for a follow-up; the value is the orchestrator agent's name |
-| Task (`Prompt` only on a root block with a recorded prompt) | The full task or prompt; falls back through the block's label to the lane title, `Not recorded` only when none exists |
-| Status | The status label |
-| Started | Local clock time, with an ISO `datetime` |
-| Duration | Block end minus start, shared duration format |
+| Field                                                       | Content                                                                                                                                                          |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Provenance                                                  | One row per handoff kind that landed on the block: `Delegated by` for a delegation, `Follow-up from` for a follow-up; the value is the orchestrator agent's name |
+| Task (`Prompt` only on a root block with a recorded prompt) | The full task or prompt; falls back through the block's label to the lane title, `Not recorded` only when none exists                                            |
+| Status                                                      | The status label                                                                                                                                                 |
+| Started                                                     | Local clock time, with an ISO `datetime`                                                                                                                         |
+| Duration                                                    | Block end minus start, shared duration format                                                                                                                    |
 
 The popover is a manual popover placed above the block when possible, else
 below, clamped to the viewport and to the scroller's frame. It is at most 340px
@@ -535,18 +531,18 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
 
 Motion answers "what changed":
 
-| Event | Motion |
-| --- | --- |
-| Activity text changes | Old line leaves up and the new rises from below: 220ms in, 180ms out, clipped to keep the row height |
+| Event                                          | Motion                                                                                                                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Activity text changes                          | Old line leaves up and the new rises from below: 220ms in, 180ms out, clipped to keep the row height                                                                                       |
 | Card joins, or moves (including into Finished) | FLIP from its old position: 240ms move ease; arrivals 280ms ease-out, 40ms stagger capped at 160ms. A card moved to Finished is not remounted, so its open details and keyboard focus stay |
-| Status changes | A real change settles the mark from scale 0.6 over 260ms; a fleet revision with the same status animates nothing |
-| Cost or token metric changes | Only changed digits roll, clipped to their cell, over 440ms; no roll on mount or an unchanged formatted value |
-| Details open/close | Height and fade, 240ms out / 260ms in, interruptible both ways |
-| Block appears | Clip-path wipe, 320ms |
-| Connector appears | Draws along its path once, 220ms |
-| Delegation or result | Beam travels the wire, 680ms |
-| Scale selection | Indicator slides in about 150ms with no bounce; no first-mount animation |
-| Fit scale | Positions settle over 160ms, only on whole-pixel changes |
+| Status changes                                 | A real change settles the mark from scale 0.6 over 260ms; a fleet revision with the same status animates nothing                                                                           |
+| Cost or token metric changes                   | Only changed digits roll, clipped to their cell, over 440ms; no roll on mount or an unchanged formatted value                                                                              |
+| Details open/close                             | Height and fade, 240ms out / 260ms in, interruptible both ways                                                                                                                             |
+| Block appears                                  | Clip-path wipe, 320ms                                                                                                                                                                      |
+| Connector appears                              | Draws along its path once, 220ms                                                                                                                                                           |
+| Delegation or result                           | Beam travels the wire, 680ms                                                                                                                                                               |
+| Scale selection                                | Indicator slides in about 150ms with no bounce; no first-mount animation                                                                                                                   |
+| Fit scale                                      | Positions settle over 160ms, only on whole-pixel changes                                                                                                                                   |
 
 Easing tokens: `--bn-ease` `cubic-bezier(0.2, 0, 0, 1)` for state changes,
 `--bn-ease-out` `cubic-bezier(0.23, 1, 0.32, 1)` for arrivals, `--bn-ease-move`

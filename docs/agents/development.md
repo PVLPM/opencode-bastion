@@ -1,7 +1,7 @@
 # Development
 
-How to set up, build, preview and load OpenCode Bastion. Read `AGENTS.md` first
-for project rules.
+How to set up, build and load OpenCode Bastion. Read `AGENTS.md` first for
+project rules.
 
 ## Prerequisites
 
@@ -25,85 +25,51 @@ them globally or substitute newer `npx` copies.
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `pnpm build` | Vite bundles the server, RPC and TUI parts and the GUI model bundle, then checks both |
-| `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm check:gui` | `tsc --noEmit` over `gui/`, against the vendored contract declarations |
-| `pnpm test` | Vitest: model (node) and DOM (happy-dom) projects |
-| `pnpm test:watch` | Vitest in watch mode |
-| `pnpm lint` | Oxlint with `.oxlintrc.json` and the vendored anti-slop plugin |
-| `pnpm format` | Biome format, writing changes |
-| `pnpm format:check` | Biome format check |
-| `pnpm knip` | Unused files, exports and dependencies |
-| `pnpm dup:check` | jscpd over `src` |
-| `pnpm verify` | The full gate: format check, lint, Knip, jscpd, typecheck, `check:gui`, tests, build |
+| Command             | What it does                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `pnpm build`        | Vite bundles the server, RPC and TUI parts and the GUI model bundle, then checks both |
+| `pnpm typecheck`    | `tsc --noEmit`                                                                        |
+| `pnpm check:gui`    | `tsc --noEmit` over `gui/`, against the vendored contract declarations                |
+| `pnpm test`         | Vitest, the node project: model, data, server, shared and Psychoscript tests          |
+| `pnpm test:watch`   | Vitest in watch mode                                                                  |
+| `pnpm lint`         | Oxlint with `.oxlintrc.json` and the vendored anti-slop plugin                        |
+| `pnpm format`       | Biome format, writing changes                                                         |
+| `pnpm format:check` | Biome format check                                                                    |
+| `pnpm knip`         | Unused files, exports and dependencies                                                |
+| `pnpm dup:check`    | jscpd over `src` and `gui`                                                            |
+| `pnpm verify`       | The full gate: format check, lint, Knip, jscpd, typecheck, build, `check:gui`, tests  |
 
 Run `pnpm verify` before a commit. During work, targeted runs are fine:
 `pnpm exec vitest run test/modules/agent-fleet/model/lanes.test.ts`,
 `pnpm typecheck`,
-`pnpm exec oxlint -c .oxlintrc.json src/modules/agent-fleet/gui`.
+`pnpm exec oxlint -c .oxlintrc.json src/modules/agent-fleet/model`.
 
 ## Repository map
 
-| Path | Role |
-| --- | --- |
-| `src/server.ts` | Server entry: settings RPC over plugin storage, module registry |
-| `src/tui.ts` | TUI entry: toggle commands and enabled modules' TUI contributions |
-| `src/rpc.ts` | RPC contracts: `settings.get`, `settings.set`, `settings.changed` |
-| `src/shared/` | Module contract and host, settings store and client, TUI toggle commands |
-| `src/modules/agent-fleet/data/fleet-source.ts` | Narrow host adapter; reads the synced store and derives the views |
-| `src/modules/agent-fleet/model/` | Pure derivation over SDK types; no Solid, no DOM |
-| `src/modules/agent-fleet/gui/` | Solid rendering of view models, panel styles, lanes geometry |
-| `preview/` | Standalone visual harness with synthetic fixtures |
-| `test/modules/`, `test/shared/` | Unit and DOM tests, fixtures, fake host |
-| `tools/oxlint/anti-slop/` | Vendored Oxlint plugin; treated as third-party |
-| `docs/agents/` | These playbooks |
+| Path                                                  | Role                                                                             |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `src/server.ts`                                       | Server entry: settings RPC over plugin storage, module registry                  |
+| `src/tui.ts`                                          | TUI entry: toggle commands and enabled modules' TUI contributions                |
+| `src/rpc.ts`                                          | RPC contracts: `settings.get`, `settings.set`, `settings.changed`                |
+| `src/shared/`                                         | Module contract and host, settings store and client, TUI toggle commands         |
+| `src/modules/agent-fleet/data/fleet-source.ts`        | Narrow host adapter; reads the synced store and derives the views                |
+| `src/modules/agent-fleet/model/`                      | Pure derivation over SDK types; no Solid, no DOM                                 |
+| `src/modules/agent-fleet/bundle.ts`                   | The model bundle entry the Psychoscript view loads                               |
+| `gui/`                                                | The Desktop half: Psychoscript folder (`plugin.toml`, CommonJS features and lib) |
+| `test/modules/`, `test/shared/`, `test/psychoscript/` | Unit, shared-host and Psychoscript tests, fixtures, fake host                    |
+| `tools/oxlint/anti-slop/`                             | Vendored Oxlint plugin; treated as third-party                                   |
+| `docs/agents/`                                        | These playbooks                                                                  |
 
 All colors, spacing and motion the panel applies are documented in `DESIGN.md`.
 
-## Preview gallery
+## Visual checks
 
-The preview runs the real `FleetPanel` with the real
-`src/modules/agent-fleet/gui` stylesheet against fixtures, in two frame widths
-and both color schemes:
-
-```sh
-pnpm exec vite --config preview/vite.config.ts
-```
-
-It serves on `http://localhost:5199` (strict port). The preview has its own
-config; the parts build is `vite.parts.config.ts`.
-
-Useful URLs and controls:
-
-- `?theme=light` opens light first (dark is the default); the header button
-  toggles it at runtime.
-- `?motion=reduce` sets `data-motion="reduce"` before the gallery mounts; the
-  header button toggles it and remounts the gallery.
-- The static scenes cover no session, no subagents, one agent, parallel agents,
-  repeated names, every status, long names, a waiting agent, a failure and a full
-  family, each at 320px and 560px.
-- The **Live activity** scene animates a running agent, fires delegation and
-  result beams, and has buttons to advance the activity line, fire a beam or
-  replay the lanes.
-- `?demo=1` opens the Agent Fleet recording scene: one panel, no gallery
-  chrome, dark and full motion. `pnpm demo:record` regenerates
-  `docs/images/agent-fleet.webp`; see `docs/agents/demo.md`.
-- `?demo=resource` opens the Resource Monitor recording scene: the session
-  header's readout over an empty body. `pnpm demo:record:rm` regenerates
-  `docs/images/resource-monitor.webp`; it replays the synthetic 60 s window
-  unless `--snapshot` names a collector snapshot.
-
-Preview limitations, so you do not chase ghosts:
-
-- The preview's host `Tooltip` stub portals a fixed bubble and clamps it to the
-  viewport (`preview/ui.tsx`), but it is not the host's popper; exact placement
-  still needs Desktop. The custom lane popover does render in the preview.
-- `preview/fonts/` is gitignored. A fresh clone falls back to the system sans
-  stack; glyph widths may differ from screenshots taken with Inter installed.
-- `preview/.screens/` is gitignored for local screenshot captures.
-- Fixtures are synthetic. Never add real session transcripts.
+The Solid preview gallery was removed with the Solid GUI, so there is no
+standalone harness any more: check the Desktop half in a real 2.6 window loaded
+from `gui/`, and the TUI in a real terminal. The 0.2.2 gallery and its fixtures
+are kept on `legacy-0.2.x` (tag `v0.2.2`) for reference. The TUI recorders in
+`preview/` still drive the real TUI (`docs/agents/demo.md`); do not add a second
+preview pipeline for the Psychoscript view without deciding it as a feature.
 
 ## Build and load into Desktop
 
@@ -198,8 +164,8 @@ server part answers the RPC.
    `FleetData` a narrow pick of what you actually read.
 3. Derive the view model in that module's `model/` with a unit test. Keep
    `undefined` for "not known" and never invent a default.
-4. Render it in the module's `gui/` or `tui/` with a fixture and, if it is
-   visual, a preview scene.
+4. Render it in the module's `tui/` with a test, or in the Psychoscript view
+   (`gui/`) with a Psychoscript test; there is no preview gallery.
 5. Run `pnpm verify`.
 
 Do not add a second subscription, cache or polling loop to answer a question the

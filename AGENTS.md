@@ -34,14 +34,14 @@ win.
 
 ## Load only the playbook you need
 
-| Task | Read in addition to this file |
-| --- | --- |
-| setup, build, preview gallery, loading the plugin | `docs/agents/development.md` |
-| tests, fixtures, fake host, regressions | `docs/agents/testing.md` |
-| UI work and visual verification | `docs/agents/design.md` and `DESIGN.md` |
-| regenerating or reviewing the README demo | `docs/agents/demo.md` |
-| reviewing a change | `docs/agents/review.md` |
-| release, npm staging, GitHub release | `docs/agents/release.md` |
+| Task                                      | Read in addition to this file           |
+| ----------------------------------------- | --------------------------------------- |
+| setup, build, loading the plugin          | `docs/agents/development.md`            |
+| tests, fixtures, fake host, regressions   | `docs/agents/testing.md`                |
+| UI work and visual verification           | `docs/agents/design.md` and `DESIGN.md` |
+| regenerating or reviewing the README demo | `docs/agents/demo.md`                   |
+| reviewing a change                        | `docs/agents/review.md`                 |
+| release, npm staging, GitHub release      | `docs/agents/release.md`                |
 
 Do not preload every playbook "just in case".
 
@@ -74,32 +74,36 @@ code navigation. Each worktree keeps its own local index:
   reads only its collector's snapshots.
 - Source layout: entries `src/{server.ts,tui.ts,rpc.ts}`, `src/shared/`
   (module contract and settings only), and
-  `src/modules/<module>/{model,data,gui,tui,collect,server}`. `model/` is pure.
+  `src/modules/<module>/{model,data,tui,collect,server}`. `model/` is pure.
   Modules never import each other, and each exposes separate per-part files
-  (`gui/`, `tui/index.ts`, `server/index.ts`): the GUI bundle must not
-  import TUI or server code.
+  (`tui/index.ts`, `server/index.ts`): the TUI and the server never share a file.
   `src/modules/resource-monitor/client.ts` sits at that module's root, outside
-  the part folders: the subscription client shared by its GUI and TUI parts. It
-  imports `solid-js`, the module's own model and type-only `src/shared/`
-  contracts, never a host runtime API.
+  the part folders: the subscription client its TUI part mounts. It imports
+  `solid-js`, the module's own model and type-only `src/shared/` contracts,
+  never a host runtime API.
+- The Desktop GUI is the Psychoscript folder `gui/` at the repository root, not
+  a `src/` part: plain CommonJS run by the host's Rune interpreter. It reads the
+  model only through the generated `gui/lib/model.bundle.js`, built from
+  `src/modules/agent-fleet/bundle.ts`, and never imports `src/`, the TUI or the
+  server directly. The bundle is the one boundary; hold it to the hand-written
+  view's rules in `scripts/check-gui-model.mjs`.
 - `src/modules/agent-fleet/model/` is framework-free derivation (pure functions
   over SDK types), with its unit tests under
   `test/modules/agent-fleet/model/`. `src/modules/agent-fleet/data/` is the
-  narrow host adapter. `src/modules/agent-fleet/gui/` renders view models only.
-  The entries wire modules into the host.
-- Allowed host imports per part: GUI = `@opencode/plugin/gui`,
-  `@opencode/plugin/rpc`, `@opencode/client/*` and `solid-js`; server =
-  `@opencode/plugin`, `@opencode/plugin/rpc` and Node/Bun built-ins; TUI =
-  `@opencode/plugin/tui`, `@opencode/plugin/rpc`, `@opentui/solid` and
-  `solid-js`. Anything else must be bundled or avoided; dev-only packages must
-  never leak into `src/`.
+  narrow host adapter. The entries wire modules into the host.
+- Allowed host imports per part: server = `@opencode/plugin`,
+  `@opencode/plugin/rpc` and Node/Bun built-ins; TUI = `@opencode/plugin/tui`,
+  `@opencode/plugin/rpc`, `@opentui/solid` and `solid-js`. Anything else must be
+  bundled or avoided; dev-only packages must never leak into `src/`.
 - Resource Monitor: every PID belongs to exactly one group, and totals come from
   that partition, so nothing is counted twice.
 - Local state is presentation only: disclosures, ticker transitions, lane scale,
   height, scroll and inspection, and beams keyed by observed transitions. It is
   never a second copy of host data.
-- Use native OpenCode theme tokens in CSS with fallbacks; namespace classes `bn-`.
-  Styles must not reach host components outside the panel.
+- The Psychoscript view draws with the host's `ui` nodes, canvas and theme values;
+  it carries no stylesheet and no `bn-` classes. Do not patch host components or
+  global selectors. The 0.2.2 Solid GUI's `bn-` CSS rules live on
+  `legacy-0.2.x` (tag `v0.2.2`) and are not current code.
 - Timing is demand-driven: Agent Fleet's one-second clock runs only while a
   member is running or waiting, and file diffs refresh from a session's latest
   completed turn unless it explicitly reports no changed files. Resource Monitor
@@ -138,7 +142,7 @@ Run `pnpm verify` before every commit. It runs, in order:
 1. `pnpm format:check` — Biome format check.
 2. `pnpm lint` — Oxlint with the vendored anti-slop rules.
 3. `pnpm knip` — unused files, exports and dependencies.
-4. `pnpm dup:check` — jscpd over `src`.
+4. `pnpm dup:check` — jscpd over `src` and `gui`.
 5. `pnpm typecheck` — `tsc --noEmit`.
 6. `pnpm build` — the ESM parts to `dist/*.js`, the model bundle to
    `gui/lib/model.bundle.js`, the bundle entry's declarations to
@@ -153,8 +157,9 @@ Run `pnpm verify` before every commit. It runs, in order:
    real types and not against generated JavaScript. It generates those
    declarations itself, and the pointer it resolves them through never survives
    the run.
-8. `pnpm test` — Vitest, model and DOM projects. The build comes first because a
-   test loads the bundle it emits, and that bundle is not committed.
+8. `pnpm test` — Vitest, the node project: model, data, server, shared and the
+   Psychoscript tests. The build comes first because a test loads the bundle it
+   emits, and that bundle is not committed.
 
 Do not weaken, skip or locally disable a check to make it pass. If a check is
 genuinely wrong, correct its configuration in the same change and say why.
