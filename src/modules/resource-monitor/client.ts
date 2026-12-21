@@ -9,7 +9,7 @@ import { LEASE_MS } from "./model/lease";
 import { parseSample, parseSubscribeResult } from "./model/parse";
 import type { ResourceSample } from "./model/types";
 
-export interface ResourceSource {
+interface ResourceSource {
   readonly sample: Accessor<ResourceSample | undefined>;
   readonly history: Accessor<readonly ResourceSample[]>;
   readonly connected: Accessor<boolean>;
