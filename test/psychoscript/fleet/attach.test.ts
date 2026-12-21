@@ -285,6 +285,20 @@ describe("the pill contribution", () => {
       title: "Agent Status",
     });
   });
+
+  it("still shows the routed child's family when the window routes a child", () => {
+    const { show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+      ],
+      routed: CHILD_A,
+      children: [outcomeInfo(CHILD_A)],
+    });
+
+    expect(show(CHILD_A)?.label).toBe("2 agents · 1 running");
+    expect(show(ROOT)).toBeUndefined();
+  });
 });
 
 describe("the menu contribution", () => {
