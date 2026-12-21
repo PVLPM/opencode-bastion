@@ -8,12 +8,26 @@ import type {
 
 import type { AgentStatus, ErrorKind } from "./types";
 
+export type StatusInfo =
+  | SessionInfo
+  | {
+      readonly outcome: SessionInfo["outcome"];
+      readonly time: Readonly<{ idle: number | undefined }>;
+    };
+
+export interface StatusErrorEvidence {
+  readonly at: number;
+  readonly error: SessionStructuredError;
+}
+
 export interface StatusInput {
   running: boolean;
   permissions: number;
   forms: number;
-  info: SessionInfo;
+  info: StatusInfo;
   messages: readonly SessionMessageInfo[];
+  /** Record-only evidence; when present it supplies the execution boundary and current error. */
+  currentError?: StatusErrorEvidence;
 }
 
 interface StatusResult {
@@ -49,11 +63,12 @@ function latestIdle(messages: readonly SessionMessageInfo[]): SessionMessageIdle
 }
 
 /**
- * Execution boundary is the latest assistant start. Queued user messages can be
- * inserted before delivery, so they must not move the boundary or hide an error.
+ * Execution boundary is the latest assistant start, or the record error's timestamp when no
+ * transcript is available. Queued user messages must not move the boundary or hide an error.
  */
-function latestAssistantStart(messages: readonly SessionMessageInfo[]): number | undefined {
-  const assistant = latestAssistant(messages);
+function executionStart(input: StatusInput): number | undefined {
+  if (input.currentError !== undefined) return input.currentError.at;
+  const assistant = latestAssistant(input.messages);
   if (assistant === undefined || !Number.isFinite(assistant.time.created)) return undefined;
   return assistant.time.created;
 }
@@ -73,15 +88,14 @@ export function errorKindFor(error: SessionStructuredError): ErrorKind {
   return "error";
 }
 
-function latestAssistantError(
-  messages: readonly SessionMessageInfo[],
-): SessionStructuredError | undefined {
-  return latestAssistant(messages)?.error;
+function latestError(input: StatusInput): SessionStructuredError | undefined {
+  if (input.currentError !== undefined) return input.currentError.error;
+  return latestAssistant(input.messages)?.error;
 }
 
 /** The newest terminal evidence that belongs to the latest execution, if any. */
 function terminalEvidence(input: StatusInput): TerminalEvidence | undefined {
-  const start = latestAssistantStart(input.messages);
+  const start = executionStart(input);
   const idle = latestIdle(input.messages);
   const idleTime = idle?.time.created;
   const idleEligible =
@@ -119,12 +133,12 @@ function idleStatus(input: StatusInput): StatusResult {
     return { status: "done", detail: undefined, errorKind: undefined };
   }
   if (terminal?.outcome === "failed") {
-    return failed(terminal.error ?? latestAssistantError(input.messages));
+    return failed(terminal.error ?? latestError(input));
   }
   if (terminal?.outcome === "interrupted") {
     return { status: "unknown", detail: "Interrupted", errorKind: undefined };
   }
-  const error = latestAssistantError(input.messages);
+  const error = latestError(input);
   if (error !== undefined) return failed(error);
   return { status: "unknown", detail: undefined, errorKind: undefined };
 }

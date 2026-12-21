@@ -9,7 +9,7 @@
 // false success, and a child the app's store has not seen yet does not count — exactly as 0.2.2
 // read the same store.
 
-const { pillView } = require("../model.bundle.js");
+const { deriveStatus, pillView } = require("../model.bundle.js");
 
 /**
  * @typedef {NonNullable<Parameters<typeof pillView>[0]>} FleetView
@@ -25,6 +25,8 @@ const { pillView } = require("../model.bundle.js");
  *   busy: boolean,
  *   status?: string | undefined,
  *   created?: number | undefined,
+ *   updated?: number | undefined,
+ *   lastErrorStatus?: number | undefined,
  * }>} SessionRecord
  *
  * One family-list answer's item, trimmed to its outcome and its idle time.
@@ -46,29 +48,35 @@ function capitalize(value) {
 }
 
 /**
- * One member's status from its record alone, in 0.2.2's precedence: a wait first, then running,
- * then an idle session's terminal outcome, then a current error. Everything else is unknown.
- *
- * The reference checks message timestamps for current terminal evidence and reads assistant-message
- * errors; this record has neither, so only an explicit idle state admits an outcome and the current
- * session error is the fallback.
+ * One member's status from the record evidence the pill already holds. A current session error is
+ * represented as terminal evidence at its last update so the shared model, not a second precedence
+ * list, decides it against the family record's outcome timestamp.
  *
  * @param {SessionRecord} session
  * @param {"succeeded" | "failed" | "interrupted" | undefined} outcome
+ * @param {number | undefined} [idleAt]
  * @returns {AgentStatus}
  */
-function statusOf(session, outcome) {
-  if (session.status === "waiting-question" || session.status === "waiting-permission") {
-    return "waiting";
+function statusOf(session, outcome, idleAt) {
+  const base = {
+    running: session.status === "busy" || session.busy === true,
+    permissions: session.status === "waiting-permission" ? 1 : 0,
+    forms: session.status === "waiting-question" ? 1 : 0,
+    info: { outcome, time: { idle: idleAt } },
+  };
+  if (session.status === "error") {
+    // Without a clock sample the current record error still postdates every cached outcome.
+    const at = session.updated ?? session.created ?? Number.MAX_SAFE_INTEGER;
+    /** @type {{ type: string, message: string, status?: number }} */
+    const error = { type: "Error", message: "" };
+    if (session.lastErrorStatus !== undefined) error.status = session.lastErrorStatus;
+    return deriveStatus({
+      ...base,
+      messages: [],
+      currentError: { at, error },
+    }).status;
   }
-  if (session.status === "busy" || session.busy === true) return "running";
-  if (session.status === "idle") {
-    if (outcome === "succeeded") return "done";
-    if (outcome === "failed") return "failed";
-    if (outcome === "interrupted") return "unknown";
-  }
-  if (session.status === "error") return "failed";
-  return "unknown";
+  return deriveStatus({ ...base, messages: [] }).status;
 }
 
 /**
@@ -87,7 +95,7 @@ function memberView(session, outcome, idleAt, currentID) {
     title: session.title,
     model: undefined,
     effort: undefined,
-    status: statusOf(session, outcome),
+    status: statusOf(session, outcome, idleAt),
     statusDetail: undefined,
     activity: undefined,
     task: undefined,

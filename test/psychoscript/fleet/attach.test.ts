@@ -14,6 +14,8 @@ const require = createRequire(import.meta.url);
 interface SessionRecord {
   readonly status?: string | undefined;
   readonly busy: boolean;
+  readonly created?: number | undefined;
+  readonly updated?: number | undefined;
 }
 
 interface AttachOptions {
@@ -26,6 +28,7 @@ interface AttachModule {
   readonly statusOf: (
     session: SessionRecord,
     outcome: "succeeded" | "failed" | "interrupted" | undefined,
+    idleAt?: number | undefined,
   ) => string;
 }
 
@@ -38,7 +41,13 @@ const CHILD_A = "ses_a";
 const CHILD_B = "ses_b";
 
 function session(
-  values: Readonly<{ id: string; parentId?: string; status?: string; busy?: boolean }>,
+  values: Readonly<{
+    id: string;
+    parentId?: string;
+    status?: string;
+    busy?: boolean;
+    updated?: number;
+  }>,
 ): StubSession {
   return {
     id: values.id,
@@ -47,6 +56,7 @@ function session(
     directory: "/work",
     busy: values.busy ?? false,
     status: values.status,
+    updated: values.updated,
     messagesVersion: 1,
   };
 }
@@ -152,6 +162,32 @@ describe("the pill's record-level status", () => {
       expect(attach.statusOf(record, outcome)).toBe(expected);
     });
   }
+
+  it("uses an eligible outcome when the detailed status is absent", () => {
+    expect(attach.statusOf({ busy: false }, "succeeded", 100)).toBe("done");
+  });
+
+  it("keeps a current error over a stale outcome", () => {
+    expect(attach.statusOf({ status: "error", busy: false, updated: 200 }, "succeeded", 100)).toBe(
+      "failed",
+    );
+  });
+
+  it("lets a newer outcome supersede an older error", () => {
+    expect(attach.statusOf({ status: "error", busy: false, updated: 100 }, "succeeded", 200)).toBe(
+      "done",
+    );
+  });
+
+  it("treats an outcome at the error timestamp as current", () => {
+    expect(attach.statusOf({ status: "error", busy: false, updated: 100 }, "succeeded", 100)).toBe(
+      "done",
+    );
+  });
+
+  it("keeps an untimestamped current error over a cached outcome", () => {
+    expect(attach.statusOf({ status: "error", busy: false }, "succeeded", 100)).toBe("failed");
+  });
 });
 
 describe("the pill contribution", () => {
@@ -270,6 +306,35 @@ describe("the pill contribution", () => {
     });
 
     expect(show(ROOT)).toStrictEqual({
+      label: "2 agents",
+      icon: "check-small",
+      tone: "success",
+      title: "Agent Status",
+    });
+  });
+
+  it("uses record timestamps to distinguish a stale outcome from a current one", () => {
+    const stale = setup({
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "error", updated: 200 }),
+      ],
+      routed: ROOT,
+      rootOutcome: "succeeded",
+      children: [outcomeInfo(CHILD_A, "succeeded", 100)],
+    });
+    expect(stale.show(ROOT)?.label).toBe("2 agents · 1 failed");
+
+    const current = setup({
+      sessions: [
+        session({ id: ROOT }),
+        session({ id: CHILD_A, parentId: ROOT, status: "error", updated: 100 }),
+      ],
+      routed: ROOT,
+      rootOutcome: "succeeded",
+      children: [outcomeInfo(CHILD_A, "succeeded", 200)],
+    });
+    expect(current.show(ROOT)).toStrictEqual({
       label: "2 agents",
       icon: "check-small",
       tone: "success",

@@ -98,6 +98,8 @@ export interface StubSession {
   readonly status?: string | undefined;
   readonly version?: number | undefined;
   readonly created?: number | undefined;
+  readonly updated?: number | undefined;
+  readonly lastErrorStatus?: number | undefined;
   readonly messagesVersion: number;
 }
 
