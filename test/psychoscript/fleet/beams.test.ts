@@ -309,7 +309,7 @@ describe("the one shared frame loop", () => {
     expect(host.loop.active()).toBe(false);
     expect(host.waits).toHaveLength(0);
   });
-  it("freezes canvas work while collapsed but lets the height transition finish", async () => {
+  it("keeps card beams running while collapsed but freezes lane transitions", async () => {
     const host = harness();
     host.loop.addBeam(OUT);
     host.loop.move("fit", "out", motion.FIT_MS, 0, 10);
@@ -317,13 +317,14 @@ describe("the one shared frame loop", () => {
     await host.runNext();
 
     host.loop.setLanesVisible(false);
+    // A delegation marker belongs to the card list, so collapsing the lanes does not reject it.
     expect(
       host.loop.addBeam({ id: "out:ses_child:other", sessionID: "ses_child", direction: "out" }),
-    ).toBe(false);
+    ).toBe(true);
     expect(host.loop.start("block", "standard", motion.BLOCK_MS)).toBe(false);
     expect(host.loop.move("fit", "out", motion.FIT_MS, 0, 20)).toBe(false);
     await host.resolveNext(0.1);
-    expect(host.loop.beams()[0]?.elapsed).toBe(0);
+    expect(host.loop.beams()[0]?.elapsed).toBe(100);
     expect(host.loop.progress("fit")).toBe(0);
     expect(host.loop.value("height", 96)).toBeCloseTo(
       176 - 80 * motion.transitionEase(100 / 240, "out"),
@@ -331,15 +332,40 @@ describe("the one shared frame loop", () => {
 
     await host.resolveNext(0.14);
     expect(host.loop.value("height", 96)).toBe(96);
+    // The card beams are still travelling, so the one shared loop stays armed.
+    expect(host.loop.active()).toBe(true);
+    expect(host.waits).toHaveLength(1);
+    await host.resolveNext(0.44);
     expect(host.loop.active()).toBe(false);
     expect(host.waits).toHaveLength(0);
+  });
 
-    host.loop.setLanesVisible(true);
-    expect(host.loop.active()).toBe(true);
-    expect(host.runs).toHaveLength(1);
+  it("accepts and advances a card beam while lanes are collapsed", async () => {
+    const host = harness();
+    host.loop.setLanesVisible(false);
+
+    expect(host.loop.addBeam(OUT)).toBe(true);
     await host.runNext();
-    await host.resolveNext(0.08);
-    expect(host.loop.beams()[0]?.elapsed).toBe(80);
-    expect(host.loop.progress("fit")).toBe(motion.transitionEase(0.5, "out"));
+    await host.resolveNext(0.2);
+
+    expect(host.loop.beams()[0]?.elapsed).toBe(200);
+    expect(host.loop.addBeam(OUT)).toBe(false);
+  });
+
+  it("clears card beams and lane work on hide, leaving no pending frame", async () => {
+    const host = harness();
+    host.loop.addBeam(OUT);
+    host.loop.start("block", "standard", motion.BLOCK_MS);
+    await host.runNext();
+
+    // `hide()` is `clear()` followed by hiding the lanes: nothing of the old family survives.
+    host.loop.clear();
+    host.loop.setLanesVisible(false);
+    await host.resolveNext(1);
+
+    expect(host.loop.beams()).toEqual([]);
+    expect(host.loop.active()).toBe(false);
+    expect(host.waits).toHaveLength(0);
+    expect(host.runs).toHaveLength(0);
   });
 });

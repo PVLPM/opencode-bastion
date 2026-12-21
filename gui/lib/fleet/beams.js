@@ -148,7 +148,9 @@ function createFrameLoop(deps) {
 
   /** @returns {boolean} */
   function active() {
-    if (laneVisible && beams.some((beam) => beam.elapsed < BEAM_MS)) return true;
+    // Card beams belong to the card list, not to Agent Lanes: collapsing the lanes stops only
+    // lane transitions, never a delegation marker travelling between a card and its root.
+    if (beams.some((beam) => beam.elapsed < BEAM_MS)) return true;
     for (const key of transitions.keys()) {
       if (laneVisible || key === "height") return true;
     }
@@ -169,13 +171,11 @@ function createFrameLoop(deps) {
    */
   function advance(milliseconds) {
     if (!Number.isFinite(milliseconds) || milliseconds <= 0) return;
-    if (laneVisible) {
-      for (let index = beams.length - 1; index >= 0; index -= 1) {
-        const beam = beams[index];
-        if (beam === undefined) continue;
-        const elapsed = beam.elapsed + milliseconds;
-        beams[index] = { ...beam, elapsed };
-      }
+    for (let index = beams.length - 1; index >= 0; index -= 1) {
+      const beam = beams[index];
+      if (beam === undefined) continue;
+      const elapsed = beam.elapsed + milliseconds;
+      beams[index] = { ...beam, elapsed };
     }
     for (const [key, transition] of transitions) {
       if (!laneVisible && key !== "height") continue;
@@ -225,7 +225,7 @@ function createFrameLoop(deps) {
      * @returns {boolean}
      */
     addBeam(beam) {
-      if (disposed || !deps.visible() || deps.reduced() || !laneVisible) return false;
+      if (disposed || !deps.visible() || deps.reduced()) return false;
       if (beams.some((held) => held.id === beam.id)) return false;
       beams.push({ ...beam, elapsed: 0 });
       const handle = deps.after(BEAM_EXPIRY_MS / 1000, () => {
