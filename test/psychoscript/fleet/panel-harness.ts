@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 
 import { flush, type Json, type StubHost, type StubSession } from "../stub-host";
+import { checkUiProps } from "../ui-contract";
 
 // The panel harness: the real `features/fleet.js` mounted on the stub host, drawing into a
 // recording `ui` and a fake `task` global, seeded with wire answers (session records, transcript
@@ -102,6 +103,7 @@ export function recordingUi(): RecordedUi {
     children: ReadonlyArray<Node>,
     extra?: Readonly<{ content?: string; name?: string }>,
   ): Node {
+    checkUiProps(kind, props);
     for (const child of children) held.add(child);
     const made: Node = { kind, props, children, content: extra?.content, name: extra?.name };
     created.push(made);

@@ -1,6 +1,8 @@
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { checkUiProps } from "../ui-contract";
+
 // gui/features/monitor.js is plain CommonJS, loaded by the host's Rune runtime, so the tests load it
 // the same way in plain Node. Everything that varies is injected: the window context, the host's
 // `ui` nodes and the settings view are stubs, and `task` — the window half's documented scheduler
@@ -276,36 +278,42 @@ function recordingUi(): RecordedUi {
       third?: ReadonlyArray<Node>,
     ): Node => {
       if (isChildren(second)) {
+        checkUiProps(kind, first);
         return { kind, props: first, children: second ?? [], content: undefined };
       }
+      checkUiProps(kind, first, second);
       return { kind, props: { ...first, ...second }, children: third ?? [], content: undefined };
     };
   }
   function leaf(kind: string) {
-    return (props: Node["props"], children: ReadonlyArray<Node> = []): Node => ({
-      kind,
-      props,
-      children,
-      content: undefined,
-    });
+    return (props: Node["props"], children: ReadonlyArray<Node> = []): Node => {
+      checkUiProps(kind, props);
+      return { kind, props, children, content: undefined };
+    };
   }
   return {
     row: container("row"),
     col: container("col"),
     box: container("box"),
     frame: container("frame"),
-    text: (content, style = {}, props = {}) => ({
-      kind: "text",
-      props: { ...style, ...props },
-      children: [],
-      content,
-    }),
-    icon: (name, style = {}, props = {}) => ({
-      kind: "icon",
-      props: { ...style, ...props, name },
-      children: [],
-      content: undefined,
-    }),
+    text: (content, style = {}, props = {}) => {
+      checkUiProps("text", style, props);
+      return {
+        kind: "text",
+        props: { ...style, ...props },
+        children: [],
+        content,
+      };
+    },
+    icon: (name, style = {}, props = {}) => {
+      checkUiProps("icon", style, props);
+      return {
+        kind: "icon",
+        props: { ...style, ...props, name },
+        children: [],
+        content: undefined,
+      };
+    },
     iconButton: leaf("iconButton"),
     metric: leaf("metric"),
     canvas: leaf("canvas"),

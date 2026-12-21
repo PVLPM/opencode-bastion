@@ -2,6 +2,8 @@
 // creation order, so a test asserts what a page drew from a settings state without a DOM and
 // without mocking a module: the real render runs against this instead of the host's nodes.
 
+import { checkUiProps } from "./ui-contract";
+
 type Handler = (...args: never[]) => void;
 
 type PropValue = string | number | boolean | undefined | Handler;
@@ -41,6 +43,7 @@ export function recordingUi(): RecordedUi {
     children: ReadonlyArray<Node>,
     content?: string,
   ): Node {
+    checkUiProps(kind, props);
     for (const child of children) held.add(child);
     const made: Node = { kind, props, children, content };
     created.push(made);
