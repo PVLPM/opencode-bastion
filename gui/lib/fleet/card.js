@@ -114,7 +114,7 @@ const CARD = Object.freeze({
   focusable: true,
   cursor: "pointer",
 });
-const CARD_CURRENT = Object.freeze({ ...CARD, outline: "border-focus", outlineWidth: 1 });
+const CARD_CURRENT = Object.freeze({ ...CARD, border: "border-focus" });
 const ROW_HEAD = Object.freeze({ gap: 6, align: "center", h: 20 });
 const ROW_WORK = Object.freeze({ gap: 4, align: "center", h: 18 });
 const ROW_META = Object.freeze({ gap: 8, align: "center", h: 20 });

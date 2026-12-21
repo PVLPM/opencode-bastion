@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 import type { AgentView } from "../../../src/modules/agent-fleet/model/types";
-import { ofKind, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
+import { cardOf, ofKind, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
 
 // The card's narrow drops and its conditional separator are pure width/word decisions, proved
 // here apart from any panel: what `dropsAt` says at each frozen threshold, what `workOf` says
@@ -130,9 +130,9 @@ describe("the work row's separator", () => {
 });
 
 describe("one built card", () => {
-  function build(width: number, detailsOpen = false): Node {
+  function build(width: number, detailsOpen = false, overrides: Partial<AgentView> = {}): Node {
     const ui = recordingUi();
-    return card.buildCard(ui.ui, agent(), {
+    return card.buildCard(ui.ui, agent(overrides), {
       now: 11_000,
       width,
       content: Math.max(80, width - 38),
@@ -166,6 +166,14 @@ describe("one built card", () => {
     const at280 = build(280);
     expect(ofKind(at280, "progressCircle")).toEqual([]);
     expect(texts(at280)).toContain("10s");
+  });
+
+  it("marks the routed card with an inset border and selected state", () => {
+    const drawn = build(560, false, { current: true });
+    const frame = cardOf(drawn, "ses_child");
+    expect(frame?.props["selected"]).toBe(true);
+    expect(frame?.props["border"]).toBe("border-focus");
+    expect(frame?.props).not.toHaveProperty("outline");
   });
 
   it("draws the running Soft Radar at its reference size", () => {
