@@ -155,8 +155,9 @@ Run `pnpm verify` before every commit. It runs, in order:
    declarations in `types/opencode/` and the generated model declarations, so a
    view that requires `gui/lib/model.bundle.js` is checked against the model's
    real types and not against generated JavaScript. It generates those
-   declarations itself, and the pointer it resolves them through never survives
-   the run.
+   declarations itself, and the pointer it resolves them through never outlives
+   the run that wrote it: each run removes its own, a stale one is cleared first,
+   and concurrent runs leave each other's alone.
 8. `pnpm test` — Vitest, the node project: model, data, server, shared and the
    Psychoscript tests. The build comes first because a test loads the bundle it
    emits, and that bundle is not committed.

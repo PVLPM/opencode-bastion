@@ -28,9 +28,12 @@ const maxFileBytes = 2 * 1024 * 1024;
 const maxTotalBytes = 16 * 1024 * 1024;
 // The host's icon sanitizer counts a document's SMIL animation elements and refuses a document with
 // more than sixteen of them: Desktop 2.6.1 logs `icons/<name>.svg ignored: SVG exceeds animation
-// limit (16)` and draws its default icon in their place. The three that count are the contract's own
-// list of animation elements — `animate`, `animateTransform` and `set` (`IconName` in
-// types/opencode/opencode.d.ts), so a document is counted per element, not per animated attribute.
+// limit (16)` and draws its default icon in their place. The cap is empirical, read off that log,
+// not a published contract value. The elements counted are the contract's own list of animation
+// elements — `animate`, `animateTransform` and `set` (`IconName` in types/opencode/opencode.d.ts) —
+// with `animateMotion` and a namespaced spelling like `svg:animate` counted too: the first is
+// refused outright, so a document carrying it is never drawn, and the second is the same element to
+// the host's parser. A document is counted per element, not per animated attribute.
 const maxSvgAnimations = 16;
 
 const problems = [];
@@ -84,12 +87,14 @@ function hostKeeps(relative) {
 }
 
 /**
- * How many animation elements the host will find: one per `<animate>`, `<animateTransform>` or
- * `<set>` tag. An `<animateMotion>` is not one of them — the host refuses that element outright —
- * and prose in a comment is not a tag, so comments go first.
+ * How many animation elements the host may find: one per animation tag, with any namespace prefix
+ * and `animateMotion` included (see the cap's comment above), and no prose in a comment, so
+ * comments go first.
  */
 function countSvgAnimations(svg) {
-  const tags = svg.replace(/<!--[\s\S]*?-->/gu, "").match(/<(?:animate|animateTransform|set)\b/gu);
+  const tags = svg
+    .replace(/<!--[\s\S]*?-->/gu, "")
+    .match(/<(?:[A-Za-z][\w.-]*:)?(?:animate|animateMotion|animateTransform|set)\b/gu);
   return tags?.length ?? 0;
 }
 
