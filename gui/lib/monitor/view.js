@@ -69,6 +69,11 @@ const ROW_NUM_DIM = Object.freeze({ size: 11, tabular: true, color: "text-weak" 
 const REMOTE = Object.freeze({ size: 11, color: "text-weak" });
 const DETAIL = Object.freeze({ size: 11, color: "text-weak", truncate: true });
 const GROUP_LIST = Object.freeze({ gap: 0, maxH: 216, scrollY: true });
+/** 0.2.2's fixed right-aligned number columns (styles.css:245, :315; DESIGN.md:477-478). */
+const CPU_WIDTH = 44;
+const MEMORY_WIDTH = 58;
+/** The gap between the two number columns, and around them. */
+const COLUMN_GAP = 6;
 
 /**
  * True when every group that has rows is expanded; the one header button then collapses them.
@@ -119,6 +124,24 @@ function toggled(ids, id) {
 function figure(ui, key, value, text, style) {
   if (value === undefined) return ui.text(text, style, { key });
   return ui.metric({ key, value, text, ...style });
+}
+
+/**
+ * One number in a fixed, right-aligned column. `ui.metric` carries no text alignment of its own, so
+ * a row of the column's width does the aligning and the metric keeps its value for the host.
+ *
+ * @param {UiLibrary} ui
+ * @param {string} key
+ * @param {number | undefined} value
+ * @param {string} text
+ * @param {UiTextProps} style
+ * @param {number} width
+ * @returns {UiNode}
+ */
+function columnFigure(ui, key, value, text, style, width) {
+  return ui.row({ key: `${key}-column`, w: width, justify: "end", align: "center" }, [
+    figure(ui, key, value, text, style),
+  ]);
 }
 
 /**
@@ -260,13 +283,27 @@ function rowNode(ui, row, tree) {
   );
   const numbers =
     row.remote === true
-      ? [ui.text("remote", REMOTE, { key: "remote" })]
+      ? [
+          ui.text("remote", REMOTE, {
+            key: `row-${row.key}-remote`,
+            // 0.2.2 lets the remote note span both number columns.
+            w: CPU_WIDTH + COLUMN_GAP + MEMORY_WIDTH,
+            textAlign: "end",
+          }),
+        ]
       : [
-          figure(ui, "cpu", raw?.cpuPct, row.cpu, ROW_NUM),
-          figure(ui, "memory", raw?.memory, row.memory, ROW_NUM_DIM),
+          columnFigure(ui, `row-${row.key}-cpu`, raw?.cpuPct, row.cpu, ROW_NUM, CPU_WIDTH),
+          columnFigure(
+            ui,
+            `row-${row.key}-memory`,
+            raw?.memory,
+            row.memory,
+            ROW_NUM_DIM,
+            MEMORY_WIDTH,
+          ),
         ];
   /** @type {UiNode[]} */
-  const lines = [ui.row({ key: "line", align: "center", gap: 6 }, [label, ...numbers])];
+  const lines = [ui.row({ key: "line", align: "center", gap: COLUMN_GAP }, [label, ...numbers])];
   if (row.detail !== undefined) {
     lines.push(
       ui.row({ key: "detail", pl: 14 + Math.min(row.depth, MAX_DEPTH) * 7 }, [
@@ -300,7 +337,7 @@ function groupNode(ui, group, tree) {
       focusable: true,
       disabled: group.empty,
       align: "center",
-      gap: 6,
+      gap: COLUMN_GAP,
       h: 22,
       px: 2,
       hover: "surface-hover",
@@ -317,8 +354,15 @@ function groupNode(ui, group, tree) {
         color: group.empty ? "icon-weaker" : "icon-weak",
       }),
       ui.text(group.label, GROUP_NAME, { key: "label" }),
-      figure(ui, "cpu", raw?.cpuPct, group.cpu, NUMBER),
-      figure(ui, "memory", raw?.memory, group.memory, NUMBER_DIM),
+      columnFigure(ui, `group-${group.id}-cpu`, raw?.cpuPct, group.cpu, NUMBER, CPU_WIDTH),
+      columnFigure(
+        ui,
+        `group-${group.id}-memory`,
+        raw?.memory,
+        group.memory,
+        NUMBER_DIM,
+        MEMORY_WIDTH,
+      ),
     ],
   );
   if (!open) return head;

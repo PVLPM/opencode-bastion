@@ -937,6 +937,23 @@ describe("the session header slot", () => {
     expect(details.map((node) => node.props.pl)).toEqual([21]);
   });
 
+  it("keeps the CPU and memory numbers in fixed right-aligned columns", async () => {
+    const page = await sampledPage({ groups: ["opencode", "mcp"] });
+    const body = page.renderPopover();
+    const nodes = walk(body);
+    const cpu = nodes.filter((node) => String(node.props.key).endsWith("-cpu-column"));
+    const memory = nodes.filter((node) => String(node.props.key).endsWith("-memory-column"));
+
+    // Every group head and every row carries both columns, so the figures line up down the list.
+    expect(cpu.length).toBeGreaterThan(0);
+    expect(cpu).toHaveLength(memory.length);
+    expect(cpu.every((node) => node.props.w === 44 && node.props.justify === "end")).toBe(true);
+    expect(memory.every((node) => node.props.w === 58 && node.props.justify === "end")).toBe(true);
+    // A remote MCP row has no numbers; its note spans both columns and ends at the same edge.
+    const remote = nodes.find((node) => String(node.props.key).endsWith("-remote"));
+    expect(remote?.props).toMatchObject({ w: 44 + 6 + 58, textAlign: "end" });
+  });
+
   it("keeps an empty group listed, disabled and childless", async () => {
     const page = await sampledPage({ groups: ["harness"] });
     const body = page.renderPopover();
