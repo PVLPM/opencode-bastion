@@ -386,11 +386,13 @@ describe("the Agent Fleet panel", () => {
     const closed = mounted.render();
     expect(texts(closed)).not.toContain("Provider");
     expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: false });
-    // The details mount stays, empty: closed content is not built.
+    // Contract 1.22's UiLayoutProps has no hidden/visible/display prop
+    // (types/opencode/opencode.d.ts:905-976), so the revealed mount stays empty when closed.
     const detailsBox = ofKind(cardOf(closed, CHILD_A) ?? null, "box").find(
       (box) => box.props["key"] === "details",
     );
     expect(detailsBox?.props["h"]).toBe(0);
+    expect(texts(detailsBox ?? null)).toEqual([]);
     if (holdStoreChanged) {
       const builds = mounted.panelBuilds();
       mounted.host.deliverStoreChanged();
