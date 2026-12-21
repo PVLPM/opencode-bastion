@@ -99,6 +99,11 @@ function positionOn(points, t) {
   if (first === undefined) return undefined;
   if (points.length === 1) return [first[0] ?? 0, first[1] ?? 0];
   const progress = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
+  if (progress <= 0) return [first[0] ?? 0, first[1] ?? 0];
+  const last = points[points.length - 1];
+  if (progress >= 1) {
+    return last === undefined ? undefined : [last[0] ?? 0, last[1] ?? 0];
+  }
   const { lengths, total } = arcLengths(points);
   if (total <= 0) return [first[0] ?? 0, first[1] ?? 0];
   let wanted = total * progress;
@@ -116,8 +121,7 @@ function positionOn(points, t) {
     }
     wanted -= length;
   }
-  const last = points[points.length - 1];
-  return last === undefined ? undefined : [last[0] ?? 0, last[1] ?? 0];
+  return undefined;
 }
 
 /**

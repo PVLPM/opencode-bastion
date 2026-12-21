@@ -3,8 +3,6 @@ import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { easeBezier } from "../../../src/modules/agent-fleet/model/easing";
-import { handoffPath } from "../../../src/modules/agent-fleet/model/lane-geometry";
-import type { LanesGeometry } from "../../../src/modules/agent-fleet/model/lane-geometry";
 import type { Beam } from "../../../src/modules/agent-fleet/model/types";
 import { flush } from "../stub-host";
 
@@ -19,6 +17,7 @@ interface FrameLoop {
   readonly addBeam: (beam: Beam) => boolean;
   readonly beams: () => readonly ActiveBeam[];
   readonly beamProgress: (id: string) => number | undefined;
+  readonly beamOpacity: (id: string) => number | undefined;
   readonly start: (key: string, curve: Curve, duration: number, delay?: number) => boolean;
   readonly move: (key: string, curve: Curve, duration: number, from: number, to: number) => boolean;
   readonly progress: (key: string) => number;
@@ -31,6 +30,7 @@ interface FrameLoop {
 }
 interface BeamsModule {
   readonly BEAM_MS: number;
+  readonly BEAM_EXPIRY_MS: number;
   readonly BLOCK_MS: number;
   readonly CONNECTOR_MS: number;
   readonly FIT_MS: number;
@@ -38,7 +38,6 @@ interface BeamsModule {
   readonly LABEL_MS: number;
   readonly LABEL_DELAY_MS: number;
   readonly LIVE_MS: number;
-  readonly positionOn: (points: readonly (readonly number[])[], t: number) => number[] | undefined;
   readonly transitionEase: (progress: number, curve: Curve) => number;
   readonly createFrameLoop: (deps: {
     readonly wait: () => Promise<number>;
@@ -47,8 +46,9 @@ interface BeamsModule {
     readonly fire: () => void;
     readonly visible: () => boolean;
     readonly reduced: () => boolean;
+    readonly after: (seconds: number, run: () => void) => number;
+    readonly stop: (handle: number) => void;
   }) => FrameLoop;
-  readonly beamPoints: (geometry: LanesGeometry, beam: Beam) => number[][];
 }
 
 // SAFETY: the Psychoscript view is CommonJS; this is the surface the tests exercise.
@@ -66,6 +66,8 @@ interface Harness {
   readonly runNext: () => Promise<void>;
   readonly resolveNext: (seconds: number) => Promise<void>;
   readonly runDeferred: () => void;
+  readonly expirySeconds: () => number[];
+  readonly runExpiries: () => void;
   readonly dispose: () => Promise<void>;
 }
 
@@ -77,6 +79,8 @@ function harness(visible = true, reduced = false): Harness {
   const defers: Array<() => void> = [];
   const promises: Array<Promise<void>> = [];
   const fire = vi.fn();
+  const expiries = new Map<number, { readonly seconds: number; readonly run: () => void }>();
+  let nextExpiry = 1;
   let shown = visible;
   let reduce = reduced;
   const loop = motion.createFrameLoop({
@@ -93,6 +97,15 @@ function harness(visible = true, reduced = false): Harness {
     fire,
     visible: () => shown,
     reduced: () => reduce,
+    after: (seconds, run) => {
+      const id = nextExpiry;
+      nextExpiry += 1;
+      expiries.set(id, { seconds, run });
+      return id;
+    },
+    stop: (handle) => {
+      expiries.delete(handle);
+    },
   });
   const made: Harness = {
     loop,
@@ -125,8 +138,15 @@ function harness(visible = true, reduced = false): Harness {
       if (run === undefined) throw new Error("no loop sync was deferred");
       run();
     },
+    expirySeconds: () => [...expiries.values()].map((entry) => entry.seconds),
+    runExpiries: () => {
+      const due = [...expiries.values()];
+      expiries.clear();
+      for (const entry of due) entry.run();
+    },
     dispose: async () => {
       loop.dispose();
+      expiries.clear();
       for (const resolve of waits.splice(0)) resolve(0);
       await Promise.all(promises);
     },
@@ -162,17 +182,6 @@ describe("shared frame timing", () => {
       motion.transitionEase(0.5, "standard"),
     );
   });
-
-  it("places a beam on the sampled curve at the start, middle and end", () => {
-    const points = [
-      [0, 0],
-      [3, 4],
-      [3, 10],
-    ];
-    expect(motion.positionOn(points, 0)).toEqual([0, 0]);
-    expect(motion.positionOn(points, 0.5)).toEqual([3, 4.5]);
-    expect(motion.positionOn(points, 1)).toEqual([3, 10]);
-  });
 });
 
 describe("the one shared frame loop", () => {
@@ -192,10 +201,12 @@ describe("the one shared frame loop", () => {
     expect(reduced.runs).toHaveLength(0);
   });
 
-  it("draws 680 ms as the last beam frame and leaves after the next advance", async () => {
+  it("stops travel at 680 ms and lets the 900 ms expiry remove the held beam", async () => {
     const host = harness();
     expect(host.loop.addBeam(OUT)).toBe(true);
     expect(host.loop.addBeam(OUT)).toBe(false);
+    expect(host.expirySeconds()).toEqual([0.9]);
+    expect(host.loop.beamOpacity(OUT.id)).toBe(0);
     expect(host.fire).toHaveBeenCalledTimes(1);
     expect(host.runs).toHaveLength(1);
     await host.runNext();
@@ -204,16 +215,23 @@ describe("the one shared frame loop", () => {
     await host.resolveNext(0.34);
     expect(host.loop.beams()[0]?.elapsed).toBe(340);
     expect(host.loop.beamProgress(OUT.id)).toBe(easeBezier(0.5));
+    expect(host.loop.beamOpacity(OUT.id)).toBe(1);
     await host.resolveNext(0.34);
     expect(host.loop.beams()[0]?.elapsed).toBe(680);
     expect(host.loop.beamProgress(OUT.id)).toBe(1);
-    expect(host.loop.active()).toBe(true);
-    await host.resolveNext(0.01);
-
-    expect(host.loop.beams()).toEqual([]);
+    expect(host.loop.beamOpacity(OUT.id)).toBe(0);
     expect(host.loop.active()).toBe(false);
+    expect(host.loop.beams()).toHaveLength(1);
     expect(host.waits).toHaveLength(0);
     expect(host.runs).toHaveLength(0);
+    expect(host.fire).toHaveBeenCalledTimes(3);
+
+    host.loop.sync();
+    expect(host.runs).toHaveLength(0);
+    expect(host.fire).toHaveBeenCalledTimes(3);
+    host.runExpiries();
+    expect(host.loop.beams()).toEqual([]);
+    expect(host.expirySeconds()).toEqual([]);
     expect(host.fire).toHaveBeenCalledTimes(4);
   });
 
@@ -246,6 +264,7 @@ describe("the one shared frame loop", () => {
     expect(host.loop.active()).toBe(false);
     expect(host.loop.beams()).toEqual([]);
     expect(host.loop.progress("block")).toBe(1);
+    expect(host.expirySeconds()).toEqual([]);
     await host.resolveNext(1);
     expect(host.fire).toHaveBeenCalledTimes(1);
     expect(host.loop.addBeam(OUT)).toBe(false);
@@ -322,83 +341,5 @@ describe("the one shared frame loop", () => {
     await host.resolveNext(0.08);
     expect(host.loop.beams()[0]?.elapsed).toBe(80);
     expect(host.loop.progress("fit")).toBe(motion.transitionEase(0.5, "out"));
-  });
-});
-
-describe("beam paths", () => {
-  it("uses the confirmed outgoing tool and the latest session handoff for a result", () => {
-    const geometry: LanesGeometry = {
-      scale: "detail",
-      lanes: [
-        {
-          sessionID: "ses_child",
-          agent: "Fixer",
-          title: undefined,
-          root: false,
-          blocks: [
-            {
-              id: "block-a",
-              x: 20,
-              width: 50,
-              start: 0,
-              end: 10,
-              status: "done",
-              label: undefined,
-              text: undefined,
-              labelWidth: 0,
-              live: false,
-            },
-            {
-              id: "block-b",
-              x: 80,
-              width: 50,
-              start: 20,
-              end: 30,
-              status: "done",
-              label: undefined,
-              text: undefined,
-              labelWidth: 0,
-              live: false,
-            },
-          ],
-        },
-      ],
-      ticks: [],
-      connectors: [
-        {
-          id: "call-a",
-          from: "root-a",
-          to: "block-a",
-          kind: "delegate",
-          live: false,
-          d: handoffPath({ x: 10, y: 36 }, { x: 20, y: 50 }, 200),
-        },
-        {
-          id: "call-b",
-          from: "root-b",
-          to: "block-b",
-          kind: "followup",
-          live: false,
-          d: handoffPath({ x: 30, y: 36 }, { x: 80, y: 78 }, 200),
-        },
-      ],
-      inbound: new Map(),
-      sourceAgent: "Orchestrator",
-      width: 200,
-      height: 106,
-      span: 30_000,
-      nowX: undefined,
-    };
-
-    const out = motion.beamPoints(geometry, OUT);
-    const incoming = motion.beamPoints(geometry, {
-      id: "in:ses_child:1",
-      sessionID: "ses_child",
-      direction: "in",
-    });
-    expect(out[0]).toEqual([10, 36]);
-    expect(out.at(-1)).toEqual([20, 50]);
-    expect(incoming[0]).toEqual([80, 78]);
-    expect(incoming.at(-1)).toEqual([30, 36]);
   });
 });

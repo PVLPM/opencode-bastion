@@ -31,8 +31,6 @@ const {
   LABEL_DELAY_MS,
   LABEL_MS,
   LIVE_MS,
-  beamPoints,
-  positionOn,
 } = require("./beams.js");
 const { connectorLayer, connectorOps } = require("./connectors.js");
 const { tipHeightForRows, tipNode, tipPlacement, tipScrolls } = require("./tip.js");
@@ -52,8 +50,6 @@ const { tipHeightForRows, tipNode, tipPlacement, tipScrolls } = require("./tip.j
  *   start: (key: string, curve: "linear" | "standard" | "out" | "beam", duration: number, delay?: number) => boolean,
  *   clear: () => void,
  *   progress: (key: string) => number,
- *   beams: () => readonly { id: string, sessionID: string, direction: "out" | "in", elapsed: number }[],
- *   beamProgress: (id: string) => number | undefined,
  * }>} FrameLoop
  */
 /**
@@ -705,9 +701,6 @@ function createLanesRegion(deps) {
       for (const link of geometry.connectors) {
         values.push([link.id, deps.motion.progress(`draw:${link.id}`)]);
       }
-      for (const beam of deps.motion.beams()) {
-        values.push([beam.id, deps.motion.beamProgress(beam.id)]);
-      }
       return JSON.stringify(values);
     }
 
@@ -1038,41 +1031,6 @@ function createLanesRegion(deps) {
             fill: "accent",
             opacity: 0.8,
           }),
-        );
-      }
-      for (const beam of deps.motion.beams()) {
-        const points = beamPoints(measured, beam);
-        const progress = deps.motion.beamProgress(beam.id) ?? 1;
-        const point = positionOn(points, progress);
-        if (point === undefined) continue;
-        const x = point[0] ?? 0;
-        const y = point[1] ?? 0;
-        const version = JSON.stringify([x, y]);
-        children.push(
-          memoNode(view, `lane-beam-glow:${beam.id}`, version, () =>
-            ui.box({
-              key: `lane-beam-glow:${beam.id}`,
-              role: "none",
-              w: 9,
-              h: 9,
-              pin: { left: x - 4.5, top: y - 4.5 },
-              radial: 4.5,
-              gradient: ["accent", "bg-base"],
-              opacity: 0.22,
-            }),
-          ),
-          memoNode(view, `lane-beam:${beam.id}`, version, () =>
-            ui.box({
-              key: `lane-beam:${beam.id}`,
-              role: "none",
-              w: 5,
-              h: 5,
-              radius: 3,
-              pin: { left: x - 2.5, top: y - 2.5 },
-              fill: "accent",
-              shadow: "raised",
-            }),
-          ),
         );
       }
       return ui.box(

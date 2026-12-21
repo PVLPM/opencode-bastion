@@ -668,6 +668,32 @@ describe("the panel's prices wiring", () => {
     expect(ofKind(secondDrawn, "metric").map((m) => m.props["text"])).toContain("~$3.00");
   });
 
+  it("mounts the root, child and Finished-group connections in the card tree", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build", title: "Ship the parser" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      seedDetailsFamily,
+    );
+    await draw(mounted);
+
+    const node = mounted.render({ width: 560, height: 800 });
+    const keys = ofKind(node, "box")
+      .concat(ofKind(node, "canvas"))
+      .map((child) => child.props["key"]);
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        "wire-node",
+        "wire-elbow-ses_child_a",
+        "wire-group-line",
+        "finished-row",
+      ]),
+    );
+  });
+
   it("leaves zero pending lane frames after a route removes the family", async () => {
     const mounted = start(
       {

@@ -8,7 +8,7 @@ import {
   type LaneBox,
   type LanesGeometry,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
-import type { Beam, LanesView } from "../../../src/modules/agent-fleet/model/types";
+import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
 import { flush } from "../stub-host";
 import { type Node, type UiSurface, recordingUi, texts } from "./panel-harness";
 
@@ -53,14 +53,7 @@ interface Tip {
     owner: "hover" | "focus" | undefined;
   }>;
 }
-interface ActiveBeam {
-  readonly id: string;
-  readonly sessionID: string;
-  readonly direction: "out" | "in";
-  readonly elapsed: number;
-}
 interface Motion {
-  readonly addBeam: (beam: Beam) => boolean;
   readonly start: (key: string, curve: string, duration: number, delay?: number) => boolean;
   readonly move: (
     key: string,
@@ -73,8 +66,6 @@ interface Motion {
   readonly value: (key: string, target: number) => number;
   readonly cancel: (key: string) => void;
   readonly setLanesVisible: (visible: boolean) => void;
-  readonly beams: () => readonly ActiveBeam[];
-  readonly beamProgress: (id: string) => number | undefined;
   readonly sync: () => void;
   readonly dispose: () => void;
 }
@@ -119,6 +110,8 @@ interface MotionModule {
     readonly fire: () => void;
     readonly visible: () => boolean;
     readonly reduced: () => boolean;
+    readonly after: (seconds: number, run: () => void) => number;
+    readonly stop: (handle: number) => void;
   }) => Motion;
 }
 interface TipModule {
@@ -495,6 +488,8 @@ function setup(options: SetupOptions = {}): Setup {
   const focus = vi.fn();
   const invalidate = vi.fn();
   const waits: Array<(seconds: number) => void> = [];
+  const expiries = new Map<number, { readonly seconds: number; readonly run: () => void }>();
+  let nextExpiry = 1;
   const runs: Array<() => Promise<void>> = [];
   const defers: Array<() => void> = [];
   const promises: Array<Promise<void>> = [];
@@ -514,6 +509,15 @@ function setup(options: SetupOptions = {}): Setup {
     fire: invalidate,
     visible: () => visible,
     reduced: () => reduced,
+    after: (seconds, run) => {
+      const id = nextExpiry;
+      nextExpiry += 1;
+      expiries.set(id, { seconds, run });
+      return id;
+    },
+    stop: (handle) => {
+      expiries.delete(handle);
+    },
   });
   const moves: Setup["moves"] = [];
   const motion: Motion = {
@@ -599,6 +603,7 @@ function setup(options: SetupOptions = {}): Setup {
     dispose: async () => {
       region.dispose();
       motion.dispose();
+      expiries.clear();
       for (const resolve of waits.splice(0)) resolve(0);
       await Promise.all(promises);
     },
@@ -991,34 +996,6 @@ describe("the native lanes region", () => {
     on<KeyEvent>(region, "onKey")({ key: "lane-block:child-a", keyName: "Escape" });
     expect(host.tip.state().open).toBe(false);
     expect(host.focus).toHaveBeenCalledWith("lane-block:child-a");
-  });
-
-  it("pins a beam to its handoff through the last frame and then expires it", async () => {
-    const host = setup();
-    const lanes = makeLanes();
-    host.mount({ lanes });
-    const beam: Beam = {
-      id: "out:ses_child:call-a",
-      sessionID: "ses_child",
-      direction: "out",
-    };
-    expect(host.motion.addBeam(beam)).toBe(true);
-    let node = host.mount({ lanes });
-    const id = "lane-beam:out:ses_child:call-a";
-    const first = required(keyed(node, id), id).props["pin"];
-    expect(keyed(node, "lane-beam-glow:out:ses_child:call-a")).toBeDefined();
-
-    await host.flushFrames();
-    await host.resolveNext(0.34);
-    node = host.mount({ lanes });
-    const middle = required(keyed(node, id), id).props["pin"];
-    expect(middle).not.toEqual(first);
-    await host.resolveNext(0.34);
-    node = host.mount({ lanes });
-    expect(keyed(node, id)).toBeDefined();
-    await host.resolveNext(0.01);
-    node = host.mount({ lanes });
-    expect(keyed(node, id)).toBeUndefined();
   });
 
   it("keeps a narrow failed block's end cap inside its right inset", () => {

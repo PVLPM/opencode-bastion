@@ -1,0 +1,332 @@
+// Card-tree connections. The rail is layout-driven: stretched gutters keep their elbows at each
+// row's midpoint, including expanded details. Beam paths use the fixed collapsed-card metrics
+// because contract 1.22 has no layout measurement API.
+
+const { positionOn } = require("./connectors.js");
+
+/**
+ * @typedef {Readonly<{ sessionID: string }>} WireMember
+ * @typedef {Readonly<{ sessionID: string, top: number, centerY: number, inactive: boolean, index: number }>} WireRow
+ * @typedef {Readonly<{ nodeY: number, lastActive: number, rows: readonly WireRow[] }>} WireLayout
+ * @typedef {Readonly<{ id: string, sessionID: string, direction: "out" | "in" }>} Beam
+ * @typedef {Readonly<{
+ *   beams: () => readonly (Beam & { elapsed: number })[],
+ *   beamProgress: (id: string) => number | undefined,
+ *   beamOpacity: (id: string) => number | undefined,
+ * }>} BeamClock
+ */
+
+const SPINE_X = 10.5;
+const CORNER = 8;
+const NODE_RADIUS = 3;
+const BRANCH_INDENT = 22;
+const CARD_HEIGHT = 71;
+const CARD_GAP = 6;
+const GROUP_HEIGHT = 20;
+const LIST_TOP = 2;
+const CURVE_SAMPLES = 16;
+
+/**
+ * Collapsed-card offsets for beam travel. The native rail itself does not use these heights.
+ * shortcut: expanded details need measured row offsets; upgrade when the contract exposes layout measurement.
+ *
+ * @param {readonly WireMember[]} members
+ * @param {number} activeCount
+ * @returns {WireLayout}
+ */
+function wireLayout(members, activeCount) {
+  /** @type {WireRow[]} */
+  const rows = [];
+  let top = LIST_TOP;
+  const nodeY = Math.round(top + CARD_HEIGHT);
+  top += CARD_HEIGHT + CARD_GAP;
+  const childCount = Math.max(0, members.length - 1);
+  const inactiveCount = Math.max(0, childCount - activeCount);
+  for (let index = 0; index < childCount; index += 1) {
+    if (index === activeCount && inactiveCount > 0) top += GROUP_HEIGHT + CARD_GAP;
+    const member = members[index + 1];
+    if (member === undefined) throw new Error("card wire member is missing");
+    rows.push({
+      sessionID: member.sessionID,
+      top,
+      centerY: Math.round(top + CARD_HEIGHT / 2) + 0.5,
+      inactive: index >= activeCount,
+      index,
+    });
+    top += CARD_HEIGHT + CARD_GAP;
+  }
+  return { nodeY, lastActive: activeCount - 1, rows };
+}
+
+/**
+ * Append a sampled quadratic, excluding its already-present start point.
+ *
+ * @param {number[][]} points
+ * @param {readonly number[]} start
+ * @param {readonly number[]} control
+ * @param {readonly number[]} end
+ * @returns {void}
+ */
+function quadratic(points, start, control, end) {
+  for (let index = 1; index <= CURVE_SAMPLES; index += 1) {
+    const t = index / CURVE_SAMPLES;
+    const rest = 1 - t;
+    points.push([
+      rest * rest * (start[0] ?? 0) + 2 * rest * t * (control[0] ?? 0) + t * t * (end[0] ?? 0),
+      rest * rest * (start[1] ?? 0) + 2 * rest * t * (control[1] ?? 0) + t * t * (end[1] ?? 0),
+    ]);
+  }
+}
+
+/**
+ * One session's root→card or card→root wire, sampled for the shared arc-length clock.
+ *
+ * @param {WireLayout} layout
+ * @param {string} sessionID
+ * @param {Beam["direction"]} direction
+ * @returns {number[][]}
+ */
+function wirePoints(layout, sessionID, direction) {
+  const row = layout.rows.find((candidate) => candidate.sessionID === sessionID);
+  if (row === undefined) return [];
+  const from = layout.nodeY;
+  const to = row.centerY;
+  const reach = BRANCH_INDENT - 1;
+  if (direction === "out") {
+    if (to - from < CORNER)
+      return [
+        [SPINE_X, from],
+        [SPINE_X, to],
+        [reach, to],
+      ];
+    /** @type {number[][]} */
+    const points = [
+      [SPINE_X, from],
+      [SPINE_X, to - CORNER],
+    ];
+    quadratic(points, [SPINE_X, to - CORNER], [SPINE_X, to], [SPINE_X + CORNER, to]);
+    points.push([reach, to]);
+    return points;
+  }
+  if (to - from < CORNER)
+    return [
+      [reach, to],
+      [SPINE_X, to],
+      [SPINE_X, from],
+    ];
+  /** @type {number[][]} */
+  const points = [
+    [reach, to],
+    [SPINE_X + CORNER, to],
+  ];
+  quadratic(points, [SPINE_X + CORNER, to], [SPINE_X, to], [SPINE_X, to - CORNER]);
+  points.push([SPINE_X, from]);
+  return points;
+}
+
+/** @returns {number[][]} */
+function elbowPoints() {
+  /** @type {number[][]} */
+  const points = [[SPINE_X, 0]];
+  quadratic(points, [SPINE_X, 0], [SPINE_X, CORNER], [SPINE_X + CORNER, CORNER]);
+  points.push([BRANCH_INDENT - 1, CORNER]);
+  return points;
+}
+
+/**
+ * @param {boolean} quiet
+ * @returns {Readonly<{ color: Color, opacity: number }>}
+ */
+function wireTone(quiet) {
+  return quiet ? { color: "icon-weaker", opacity: 1 } : { color: "accent", opacity: 0.85 };
+}
+
+/**
+ * @param {UiLibrary} ui
+ * @param {string} key
+ * @param {boolean} quiet
+ * @param {UiPin} pin
+ * @returns {UiNode}
+ */
+function spineLine(ui, key, quiet, pin) {
+  const tone = wireTone(quiet);
+  return ui.box({
+    key,
+    role: "none",
+    w: 1.5,
+    pin,
+    radius: 0.75,
+    fill: tone.color,
+    opacity: tone.opacity,
+  });
+}
+
+/**
+ * @param {UiLibrary} ui
+ * @param {UiNode} card
+ * @param {boolean} live
+ * @returns {UiNode}
+ */
+function rootRow(ui, card, live) {
+  const tone = wireTone(!live);
+  const gutter = ui.frame(
+    {
+      key: "wire-root",
+      role: "none",
+      w: BRANCH_INDENT,
+      pin: { left: 0, top: 0, bottom: 0 },
+    },
+    [
+      ui.box({
+        key: "wire-node",
+        role: "none",
+        w: NODE_RADIUS * 2,
+        h: NODE_RADIUS * 2,
+        radius: NODE_RADIUS,
+        pin: { left: SPINE_X - NODE_RADIUS, bottom: -NODE_RADIUS },
+        fill: "bg-base",
+        border: tone.color,
+        borderWidth: 1.5,
+        opacity: tone.opacity,
+      }),
+    ],
+  );
+  return ui.box({ key: "card-row-root", w: "full", layout: true }, [gutter, card]);
+}
+
+/**
+ * @param {UiLibrary} ui
+ * @param {UiNode} node
+ * @returns {UiNode}
+ */
+function groupRow(ui, node) {
+  const gutter = ui.frame(
+    {
+      key: "wire-group",
+      role: "none",
+      w: BRANCH_INDENT,
+      pin: { left: 0, top: 0, bottom: 0 },
+    },
+    [spineLine(ui, "wire-group-line", true, { left: 9.75, top: -CARD_GAP, bottom: 0 })],
+  );
+  return ui.box({ key: "finished-row", w: "full", layout: true }, [gutter, node]);
+}
+
+/**
+ * @param {UiLibrary} ui
+ * @param {UiNode} card
+ * @param {WireLayout} layout
+ * @param {WireRow} row
+ * @param {BeamClock} motion
+ * @param {boolean} reduced
+ * @returns {UiNode}
+ */
+function childRow(ui, card, layout, row, motion, reduced) {
+  const id = row.sessionID;
+  const top = ui.frame({ key: `wire-spine-top-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 }, [
+    spineLine(ui, `wire-spine-top-line-${id}`, row.index > layout.lastActive, {
+      left: 9.75,
+      top: -CARD_GAP,
+      bottom: 0,
+    }),
+  ]);
+  const elbowTone = wireTone(row.inactive);
+  /** @type {UiCanvasProps} */
+  const elbowProps = {
+    key: `wire-elbow-${id}`,
+    role: "none",
+    w: BRANCH_INDENT,
+    h: CORNER * 2,
+    viewBox: [BRANCH_INDENT, CORNER * 2],
+    opacity: elbowTone.opacity,
+  };
+  elbowProps.shapes = [
+    {
+      kind: "polyline",
+      points: elbowPoints(),
+      color: elbowTone.color,
+      width: 1.5,
+      cap: "round",
+      join: "round",
+    },
+  ];
+  const elbow = ui.canvas(elbowProps);
+  const hasNext = row.index < layout.rows.length - 1;
+  const bottom = ui.frame(
+    { key: `wire-spine-bottom-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 },
+    hasNext
+      ? [
+          spineLine(ui, `wire-spine-bottom-line-${id}`, row.index >= layout.lastActive, {
+            left: 9.75,
+            top: -CORNER,
+            bottom: 0,
+          }),
+        ]
+      : [],
+  );
+  /** @type {UiNode[]} */
+  const children = [top, elbow, bottom];
+  if (!reduced) {
+    for (const beam of motion.beams()) {
+      if (beam.sessionID !== id) continue;
+      const opacity = motion.beamOpacity(beam.id) ?? 0;
+      if (opacity <= 0) continue;
+      const point = positionOn(
+        wirePoints(layout, id, beam.direction),
+        motion.beamProgress(beam.id) ?? 1,
+      );
+      if (point === undefined) continue;
+      const x = point[0] ?? 0;
+      const y = (point[1] ?? 0) - row.top;
+      children.push(
+        ui.box({
+          key: `card-beam-glow:${beam.id}`,
+          role: "none",
+          w: 9,
+          h: 9,
+          pin: { left: x - 4.5, top: y - 4.5 },
+          radial: 4.5,
+          gradient: ["accent", "bg-base"],
+          opacity: 0.22 * opacity,
+        }),
+        ui.box({
+          key: `card-beam:${beam.id}`,
+          role: "none",
+          w: 5,
+          h: 5,
+          radius: 3,
+          pin: { left: x - 2.5, top: y - 2.5 },
+          fill: "accent",
+          shadow: "raised",
+          opacity,
+        }),
+      );
+    }
+  }
+  const gutter = ui.frame(
+    {
+      key: `wire-${id}`,
+      role: "none",
+      w: BRANCH_INDENT,
+      direction: "col",
+      pin: { left: 0, top: 0, bottom: 0 },
+    },
+    children,
+  );
+  return ui.box({ key: `card-row-${id}`, w: "full", layout: true }, [gutter, card]);
+}
+
+module.exports = {
+  SPINE_X,
+  CORNER,
+  NODE_RADIUS,
+  CARD_HEIGHT,
+  CARD_GAP,
+  GROUP_HEIGHT,
+  LIST_TOP,
+  wireLayout,
+  wirePoints,
+  rootRow,
+  groupRow,
+  childRow,
+};

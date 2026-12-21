@@ -2,10 +2,8 @@
 // timing maths and the loop's start/stop rules can be proven without a window.
 
 const { easeBezier } = require("../model.bundle.js");
-const { curvePoints, positionOn: sampleOn } = require("./connectors.js");
 
 /** @typedef {Readonly<{ id: string, sessionID: string, direction: "out" | "in" }>} Beam */
-/** @typedef {import("../model.bundle.js").LanesGeometry} LanesGeometry */
 /** @typedef {"linear" | "standard" | "out" | "beam"} Curve */
 /**
  * @typedef {Readonly<{
@@ -15,12 +13,15 @@ const { curvePoints, positionOn: sampleOn } = require("./connectors.js");
  *   fire: () => void,
  *   visible: () => boolean,
  *   reduced: () => boolean,
+ *   after: (seconds: number, run: () => void) => TaskHandle,
+ *   stop: (handle: TaskHandle) => void,
  * }>} FrameDeps
  */
 /** @typedef {Readonly<{ id: string, sessionID: string, direction: "out" | "in", elapsed: number }>} ActiveBeam */
 /** @typedef {Readonly<{ curve: Curve, duration: number, delay: number, elapsed: number, from: number | undefined, to: number | undefined }>} Transition */
 
 const BEAM_MS = 680;
+const BEAM_EXPIRY_MS = 900;
 const BLOCK_MS = 320;
 const CONNECTOR_MS = 220;
 const FIT_MS = 160;
@@ -87,15 +88,6 @@ function transitionEase(progress, curve) {
 }
 
 /**
- * @param {readonly (readonly number[])[]} points
- * @param {number} t
- * @returns {number[] | undefined}
- */
-function positionOn(points, t) {
-  return sampleOn(points, t);
-}
-
-/**
  * @param {number} elapsed
  * @param {number} duration
  * @param {number} delay
@@ -108,6 +100,21 @@ function timing(elapsed, duration, delay, curve) {
 }
 
 /**
+ * The reference's 0% → 15% → 85% → 100% opacity envelope, on the same eased clock as travel.
+ *
+ * @param {number} elapsed
+ * @returns {number}
+ */
+function beamEnvelope(elapsed) {
+  const progress = transitionEase(elapsed / BEAM_MS, "beam");
+  if (progress <= 0) return 0;
+  if (progress < 0.15) return progress / 0.15;
+  if (progress <= 0.85) return 1;
+  if (progress < 1) return (1 - progress) / 0.15;
+  return 0;
+}
+
+/**
  * One demand-driven owner for every active beam and transition.
  *
  * @param {FrameDeps} deps
@@ -116,6 +123,7 @@ function timing(elapsed, duration, delay, curve) {
  *   addBeam: (beam: Beam) => boolean,
  *   beams: () => readonly ActiveBeam[],
  *   beamProgress: (id: string) => number | undefined,
+ *   beamOpacity: (id: string) => number | undefined,
  *   start: (key: string, curve: Curve, duration: number, delay?: number) => boolean,
  *   move: (key: string, curve: Curve, duration: number, from: number, to: number) => boolean,
  *   progress: (key: string) => number,
@@ -132,13 +140,15 @@ function createFrameLoop(deps) {
   let beams = [];
   /** @type {Map<string, Transition>} */
   const transitions = new Map();
+  /** @type {Map<string, TaskHandle>} */
+  const expiries = new Map();
   let running = false;
   let disposed = false;
   let laneVisible = true;
 
   /** @returns {boolean} */
   function active() {
-    if (laneVisible && beams.length > 0) return true;
+    if (laneVisible && beams.some((beam) => beam.elapsed < BEAM_MS)) return true;
     for (const key of transitions.keys()) {
       if (laneVisible || key === "height") return true;
     }
@@ -147,6 +157,8 @@ function createFrameLoop(deps) {
 
   /** @returns {void} */
   function clear() {
+    for (const handle of expiries.values()) deps.stop(handle);
+    expiries.clear();
     beams = [];
     transitions.clear();
   }
@@ -162,8 +174,7 @@ function createFrameLoop(deps) {
         const beam = beams[index];
         if (beam === undefined) continue;
         const elapsed = beam.elapsed + milliseconds;
-        if (elapsed > BEAM_MS) beams.splice(index, 1);
-        else beams[index] = { ...beam, elapsed };
+        beams[index] = { ...beam, elapsed };
       }
     }
     for (const [key, transition] of transitions) {
@@ -217,6 +228,13 @@ function createFrameLoop(deps) {
       if (disposed || !deps.visible() || deps.reduced() || !laneVisible) return false;
       if (beams.some((held) => held.id === beam.id)) return false;
       beams.push({ ...beam, elapsed: 0 });
+      const handle = deps.after(BEAM_EXPIRY_MS / 1000, () => {
+        expiries.delete(beam.id);
+        if (disposed || !beams.some((held) => held.id === beam.id)) return;
+        beams = beams.filter((held) => held.id !== beam.id);
+        deps.fire();
+      });
+      expiries.set(beam.id, handle);
       deps.fire();
       sync();
       return true;
@@ -232,6 +250,14 @@ function createFrameLoop(deps) {
     beamProgress(id) {
       const beam = beams.find((held) => held.id === id);
       return beam === undefined ? undefined : transitionEase(beam.elapsed / BEAM_MS, "beam");
+    },
+    /**
+     * @param {string} id
+     * @returns {number | undefined}
+     */
+    beamOpacity(id) {
+      const beam = beams.find((held) => held.id === id);
+      return beam === undefined ? undefined : beamEnvelope(beam.elapsed);
     },
     /**
      * @param {string} key
@@ -318,46 +344,9 @@ function createFrameLoop(deps) {
   });
 }
 
-/**
- * The visible curve for one observed beam. Outgoing ids carry their tool id. Result ids carry only
- * a sequence, so the latest confirmed handoff for that session is the supported session-wire match.
- *
- * @param {LanesGeometry} geometry
- * @param {Beam} beam
- * @returns {number[][]}
- */
-function beamPoints(geometry, beam) {
-  /** @type {Map<string, string>} */
-  const sessions = new Map();
-  for (const lane of geometry.lanes) {
-    for (const block of lane.blocks) sessions.set(block.id, lane.sessionID);
-  }
-  /** @type {LanesGeometry["connectors"][number][]} */
-  const candidates = [];
-  for (const link of geometry.connectors) {
-    if (sessions.get(link.to) === beam.sessionID) candidates.push(link);
-  }
-  let link = candidates[candidates.length - 1];
-  if (beam.direction === "out") {
-    const prefix = `out:${beam.sessionID}:`;
-    const toolID = beam.id.startsWith(prefix) ? beam.id.slice(prefix.length) : "";
-    link = candidates.find((candidate) => candidate.id === toolID);
-  }
-  // shortcut: result beams use the latest session handoff because Beam ids omit the tool id, upgrade when the model carries it.
-  if (link === undefined) return [];
-  const points = curvePoints(link.d);
-  if (beam.direction === "out") return points;
-  /** @type {number[][]} */
-  const reversed = [];
-  for (let index = points.length - 1; index >= 0; index -= 1) {
-    const point = points[index];
-    if (point !== undefined) reversed.push(point);
-  }
-  return reversed;
-}
-
 module.exports = {
   BEAM_MS,
+  BEAM_EXPIRY_MS,
   BLOCK_MS,
   CONNECTOR_MS,
   FIT_MS,
@@ -365,8 +354,6 @@ module.exports = {
   LABEL_DELAY_MS,
   LABEL_MS,
   LIVE_MS,
-  beamPoints,
   createFrameLoop,
-  positionOn,
   transitionEase,
 };

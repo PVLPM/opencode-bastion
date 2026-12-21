@@ -24,6 +24,7 @@
 const { attachPill } = require("../lib/fleet/attach");
 const { createFrameLoop } = require("../lib/fleet/beams");
 const { buildCard } = require("../lib/fleet/card");
+const { childRow, groupRow, rootRow, wireLayout } = require("../lib/fleet/connections");
 const { createFleetData } = require("../lib/fleet/data");
 const { createFleetLive } = require("../lib/fleet/live");
 const { createFleetPrices } = require("../lib/fleet/prices");
@@ -231,6 +232,7 @@ function memoNode(view, key, version, build) {
  *   dark: boolean,
  *   width: number,
  *   view: View,
+ *   motion: ReturnType<typeof createFrameLoop>,
  *   versions: ReadonlyMap<string, string>,
  *   i18n: ClockI18n | undefined,
  *   openable: (sessionID: string) => boolean,
@@ -250,6 +252,10 @@ function familyPanel(ui, fleet, lanesNode, at) {
     fleet.active.length,
     fleet.inactive.length,
     rows.map((member) => [member.sessionID, at.versions.get(member.sessionID) ?? ""]),
+    at.motion
+      .beams()
+      .map((beam) => [beam.id, at.motion.beamProgress(beam.id), at.motion.beamOpacity(beam.id)]),
+    at.view.reducedMotion,
   ]);
   const cards = memoNode(at.view, "fleet-card-list", listVersion, () => {
     const nodes = ui.each(
@@ -269,19 +275,27 @@ function familyPanel(ui, fleet, lanesNode, at) {
           toggleDetails: at.toggleDetails,
         }),
     );
+    const layout = wireLayout(rows, fleet.active.length);
     const list = [];
-    if (nodes[0] !== undefined) list.push(nodes[0]);
-    const children = nodes.slice(1);
+    if (nodes[0] !== undefined) list.push(rootRow(ui, nodes[0], fleet.active.length > 0));
+    const children = nodes.slice(1).map((node, index) => {
+      const row = layout.rows[index];
+      if (row === undefined) throw new Error("card wire row is missing");
+      return childRow(ui, node, layout, row, at.motion, at.view.reducedMotion);
+    });
     if (children.length > 0) {
       const activeCount = fleet.active.length;
       /** @type {UiNode[]} */
       const branchChildren = children.slice(0, activeCount);
       if (fleet.inactive.length > 0) {
         branchChildren.push(
-          ui.row(GROUP, { key: "finished" }, [
-            ui.text("Finished", GROUP_NAME, { key: "name" }),
-            ui.text(String(fleet.inactive.length), GROUP_NAME, { key: "count" }),
-          ]),
+          groupRow(
+            ui,
+            ui.row(GROUP, { key: "finished" }, [
+              ui.text("Finished", GROUP_NAME, { key: "name" }),
+              ui.text(String(fleet.inactive.length), GROUP_NAME, { key: "count" }),
+            ]),
+          ),
         );
       }
       branchChildren.push(...children.slice(activeCount));
@@ -369,6 +383,10 @@ function register(ctx, deps) {
     },
     visible: () => drawing && visible && enabled(),
     reduced: () => reduced,
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => {
+      task.cancel(handle);
+    },
   });
 
   /**
@@ -720,6 +738,7 @@ function register(ctx, deps) {
           dark,
           width,
           view,
+          motion,
           versions,
           i18n: I18n,
           openable,
