@@ -493,6 +493,8 @@ interface Harness {
   readonly storedGroups: () => readonly string[];
   /** How many times the host stub built the memo at `key`. */
   readonly memoBuilds: (key: string) => number;
+  /** Whether `node` is what a memo returned, rather than a node the slot built itself. */
+  readonly memoOutput: (node: Node | null | undefined) => boolean;
   readonly failSubscribe: () => void;
   readonly dispose: () => void;
 }
@@ -675,6 +677,8 @@ function harness(options: HarnessOptions = {}): Harness {
     { readonly version: MemoVersion; readonly node: Node | null }
   >();
   const memoBuilds = new Map<string, number>();
+  // What a memo handed back, so a test can tell a node the slot built itself from one it cached.
+  const memoized = new WeakSet<Node>();
   const view: View = {
     Memo: (key, version, build) => {
       const known = memoCache.get(key);
@@ -682,6 +686,7 @@ function harness(options: HarnessOptions = {}): Harness {
       memoBuilds.set(key, (memoBuilds.get(key) ?? 0) + 1);
       const node = build();
       memoCache.set(key, { version, node });
+      if (node !== null) memoized.add(node);
       return node;
     },
   };
@@ -711,6 +716,7 @@ function harness(options: HarnessOptions = {}): Harness {
     isPopoverOpen: () => popoverOpen,
     storedGroups: () => storedGroups ?? [],
     memoBuilds: (key) => memoBuilds.get(key) ?? 0,
+    memoOutput: (node) => node !== null && node !== undefined && memoized.has(node),
     failSubscribe: () => {
       failing = true;
     },
@@ -784,6 +790,25 @@ describe("the session header slot", () => {
     page.tasks.run(0.25);
     expect(page.isPopoverOpen()).toBe(false);
     expect(page.popoverCloses()).toBe(2);
+  });
+
+  it("builds the readout's anchor frame outside the memo, keeping its figures inside", async () => {
+    const page = await sampledPage();
+    const first = page.render({ active: true });
+    const readout = atKey(first, readoutKey());
+    expect(readout).toBeDefined();
+    // The host's overlay resolver finds anchor keys in the drawn tree, not inside memo output:
+    // a key the memo returns is suppressed and the popover never draws.
+    expect(page.memoOutput(readout)).toBe(false);
+    // Nor does it resolve the key of a slot's root node, so the readout is never the root.
+    expect(readout).not.toBe(first);
+
+    // The figures are still the memo's: a second render of the same sample builds no new ones.
+    const second = page.render({ active: true });
+    const cpu = atKey(first, "cpu");
+    expect(cpu).toBeDefined();
+    expect(page.memoOutput(cpu)).toBe(true);
+    expect(atKey(second, "cpu")).toBe(cpu);
   });
 
   it("samples only while the module is on and the timeline is on screen", async () => {

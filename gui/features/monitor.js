@@ -50,7 +50,8 @@ const OPEN_KEYS = ["Enter"];
 
 // The readout's measurements: 7 points between the CPU and memory figures, 4 between a figure and
 // its name, and the button's own padding (DESIGN.md:443-447).
-const READOUT = Object.freeze({ gap: 7, align: "center", px: 5, py: 6 });
+// A frame stacks its children vertically unless it names a direction.
+const READOUT = Object.freeze({ direction: "row", gap: 7, align: "center", px: 5, py: 6 });
 const METRIC = Object.freeze({ gap: 4, align: "center" });
 const MARK = Object.freeze({ size: 11, color: "text-muted" });
 const FIGURE = Object.freeze({ size: 12, color: "text-base", tabular: true });
@@ -91,16 +92,26 @@ function metric(ui, name, label, value, text, figureStyle) {
 }
 
 /**
- * What the header shows: the two figures at a glance. A stale stream shows dashes rather than
- * numbers that stopped being true, and no sample at all draws nothing.
+ * What the readout draws for the current sample: the label the frame carries and the two figures'
+ * values. Read outside the memo, because the frame that carries the anchor key is built there.
+ * Null until a sample arrives, and a stale stream reads as dashes rather than numbers that stopped
+ * being true.
  *
- * @param {UiLibrary} ui
+ * @typedef {Readonly<{
+ *   label: string,
+ *   cpu: number | undefined,
+ *   memory: number | undefined,
+ *   cpuText: string,
+ *   memoryText: string,
+ * }>} Readout
+ */
+
+/**
  * @param {import("../lib/monitor/client.js").MonitorClient} client
  * @param {HeaderProps} props
- * @param {Readonly<{ enter: () => void, leave: () => void, open: () => boolean }>} at
- * @returns {UiNode | null}
+ * @returns {Readout | null}
  */
-function header(ui, client, props, at) {
+function readout(client, props) {
   const sample = client.sample();
   if (sample === undefined) return null;
   const fresh = client.connected();
@@ -109,24 +120,59 @@ function header(ui, client, props, at) {
   const cpuText = formatCpu(cpu);
   const memoryText = memory === undefined ? "—" : formatMemory(memory);
   const head = `Resource Monitor: CPU ${cpuText}`;
-  const label = props.compact === true ? head : `${head}, RAM ${memoryText}`;
+  return {
+    cpu,
+    memory,
+    cpuText,
+    memoryText,
+    label: props.compact === true ? head : `${head}, RAM ${memoryText}`,
+  };
+}
 
-  const children = [metric(ui, "cpu", "CPU", cpu, cpuText, FIGURE)];
-  // The title needs the room first: memory leaves before the CPU figure does.
-  if (props.compact !== true) {
-    children.push(
-      ui.row({ ...METRIC, key: "ram" }, [
-        ui.text("RAM", MARK, { key: "mark" }),
-        figure(ui, memory, memoryText, FIGURE_MUTED),
-      ]),
-    );
-  }
+/**
+ * The CPU figure: the memoized half, so an unchanged sample rebuilds none of it.
+ *
+ * @param {UiLibrary} ui
+ * @param {Readout} shown
+ * @returns {UiNode}
+ */
+function cpuFigure(ui, shown) {
+  return metric(ui, "cpu", "CPU", shown.cpu, shown.cpuText, FIGURE);
+}
+
+/**
+ * The memory figure, beside the CPU one except in a compact header.
+ *
+ * @param {UiLibrary} ui
+ * @param {Readout} shown
+ * @returns {UiNode}
+ */
+function ramFigure(ui, shown) {
+  return ui.row({ ...METRIC, key: "ram" }, [
+    ui.text("RAM", MARK, { key: "mark" }),
+    figure(ui, shown.memory, shown.memoryText, FIGURE_MUTED),
+  ]);
+}
+
+/**
+ * The readout frame: the node the host anchors the popover to. Built on every render and never
+ * inside a memo, because the host's overlay resolver does not see anchor keys in memo output and
+ * suppresses a popover anchored to one. Hover, press, focus and keys sit on this same node.
+ *
+ * @param {UiLibrary} ui
+ * @param {Readout} shown
+ * @param {HeaderProps} props
+ * @param {Readonly<{ enter: () => void, leave: () => void, open: () => boolean }>} at
+ * @param {Array<UiNode | null>} children
+ * @returns {UiNode}
+ */
+function readoutFrame(ui, shown, props, at, children) {
   return ui.frame(
     {
       ...READOUT,
       key: readoutKey(props.sessionId),
       role: "button",
-      label,
+      label: shown.label,
       focusable: true,
       hover: "surface-hover",
       press: "surface-press",
@@ -363,16 +409,28 @@ function register(ctx, deps) {
       // signal handlers above can change what this frame wants without touching anything the
       // version carries. Whether a node is rebuilt and what the frame wants are separate questions.
       sync();
+      const shown = readout(client, props);
+      if (shown === null) return null;
       const version = `${shared.changed.Version()}:${samples.Version()}:${props.compact === true ? "compact" : "wide"}:${props.active === false ? "away" : "on"}`;
       // One key per session: a second mounted header is a second subtree, and the contract asks for
       // a key unique within the render it belongs to.
-      return view.Memo(`${MEMO_KEY}:${props.sessionId ?? ""}`, version, () =>
-        header(ui, client, props, {
-          enter: () => popover.enter(readoutKey(props.sessionId)),
-          leave: () => popover.leave(),
-          open: () => Popover.IsOpen(POPOVER_ID),
-        }),
-      );
+      const scope = `${MEMO_KEY}:${props.sessionId ?? ""}`;
+      const at = {
+        enter: () => popover.enter(readoutKey(props.sessionId)),
+        leave: () => popover.leave(),
+        open: () => Popover.IsOpen(POPOVER_ID),
+      };
+      // The figures are the memo's, so an unchanged sample rebuilds none of them. The frame around
+      // them is not: the host's overlay resolver does not see anchor keys in memo output, and it
+      // does not see the key of a slot's root node either (a probe confirmed both), so a neutral
+      // column is the root and the frame is its child.
+      /** @type {Array<UiNode | null>} */
+      const figures = [view.Memo(`${scope}:cpu`, version, () => cpuFigure(ui, shown))];
+      // The title needs the room first: memory leaves before the CPU figure does.
+      if (props.compact !== true) {
+        figures.push(view.Memo(`${scope}:ram`, version, () => ramFigure(ui, shown)));
+      }
+      return ui.col({ key: "readout-root" }, [readoutFrame(ui, shown, props, at, figures)]);
     },
   });
 }
