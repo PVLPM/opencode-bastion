@@ -4,7 +4,7 @@
 
 type Handler = (...args: never[]) => void;
 
-export type PropValue = string | number | boolean | undefined | Handler;
+type PropValue = string | number | boolean | undefined | Handler;
 
 /** What a render passed as a node's props: the host's style and own fields, as they arrived. */
 export type Props = Readonly<Record<string, PropValue>>;

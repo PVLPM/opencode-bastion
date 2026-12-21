@@ -118,8 +118,9 @@ function start(options: StartOptions): Harness {
       menuItem: recording("menuItem", menuItemModule),
       fleet,
       monitor: {
-        register: (_ctx, deps) => {
+        register: (ctx, deps) => {
           shells.push("slot");
+          ctx.AddPopover({ id: "resource-monitor" });
           handed.push({ name: "monitor", deps });
         },
       },
@@ -154,7 +155,7 @@ describe("startWindow", () => {
 
     harness.host.releaseReads();
     await flush();
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem"]);
+    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(SHELLS);
   });
 
@@ -165,7 +166,7 @@ describe("startWindow", () => {
 
     // The server part registered after the read failed: its announcement is the first answer.
     harness.host.announce({ agentFleet: false, resourceMonitor: true });
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem"]);
+    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(SHELLS);
   });
 
@@ -206,13 +207,13 @@ describe("startWindow", () => {
   it("registers the features once when the settings are announced twice after the mount", async () => {
     const harness = start({ settings: BOTH_ON });
     await flush();
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem"]);
+    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(SHELLS);
 
     harness.host.announce(BOTH_ON);
     harness.host.announce({ agentFleet: false, resourceMonitor: true });
 
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem"]);
+    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(SHELLS);
   });
 
@@ -228,7 +229,7 @@ describe("startWindow", () => {
     // The two connections shared the read in flight; the newest connection then reads for itself,
     // so two reads ever run one after the other and never at once.
     expect(harness.host.reads()).toBe(2);
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem"]);
+    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(SHELLS);
   });
 
@@ -362,7 +363,7 @@ describe("startWindow", () => {
     expect(harness.host.errors()[0]).toContain("the panel did not register");
     // The command and the menu row registered before it and stay, and the readout after it still
     // got its turn: the one failure costs the panel and the pill, not the whole window.
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem"]);
+    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(["slot"]);
   });
 
@@ -375,7 +376,7 @@ describe("startWindow", () => {
     expect(harness.host.errors()).toHaveLength(1);
     expect(harness.host.errors()[0]).toContain("the page did not register");
     expect(harness.host.reads()).toBe(1);
-    expect(harness.host.kinds()).toEqual(["command", "menuItem"]);
+    expect(harness.host.kinds()).toEqual(["command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(SHELLS);
   });
 
@@ -394,15 +395,36 @@ describe("startWindow", () => {
     expect(harness.shells()).toEqual(["slot"]);
   });
 
-  // The contract types these differently — `App.Platform` is a value, `Layout.Narrow` a function —
-  // so "unifying" the two access shapes breaks the command and the menu row.
-  it("reads App.Platform as a value and Layout.Narrow as a function", async () => {
-    const harness = start({ settings: BOTH_ON, platform: "macos", narrow: false });
+  it("declares the reference command and menu row without a plugin keybinding", async () => {
+    const harness = start({ settings: BOTH_ON, narrow: false });
     await flush();
 
     const command = harness.host.command();
-    expect(command?.bind).toBe("ctrl+mod+f");
+    expect(command).toMatchObject({
+      id: "open-fleet",
+      title: "Open Agent Fleet",
+      description: "Show the orchestrator and its subagents in the side region",
+      keywords: "agents subagents fleet status orchestrator",
+      section: "navigation",
+      group: "Navigation",
+    });
+    expect(command?.bind).toBeUndefined();
     expect(command?.enabled()).toBe(true);
+
+    expect(harness.host.menuItem()).toMatchObject({
+      id: "open-fleet",
+      title: "Agent Fleet",
+      icon: "sessions-stack",
+      keybind: "opencode-bastion.open-fleet",
+    });
     expect(harness.host.menuItem()?.when()).toBe(true);
+  });
+
+  it("offers neither the command nor the menu row in a narrow window", async () => {
+    const harness = start({ settings: BOTH_ON, narrow: true });
+    await flush();
+
+    expect(harness.host.command()?.enabled()).toBe(false);
+    expect(harness.host.menuItem()?.when()).toBe(false);
   });
 });

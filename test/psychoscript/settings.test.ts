@@ -28,7 +28,6 @@ interface SettingsModel {
   // position the server's.
   readonly committed: () => boolean;
   readonly readFailed: () => boolean;
-  readonly saveFailed: () => boolean;
   readonly load: () => Promise<void>;
   readonly set: (id: string, on: boolean) => Promise<void>;
   readonly apply: (settings: BastionJson | undefined) => void;
@@ -129,22 +128,6 @@ function refusingWritesTransport(stored: Settings) {
   };
 }
 
-/**
- * Reads and writes both answer with the settings the server holds: a write's answer carries the
- * value it kept, not the one it was asked for, as a server that declines a change sends it.
- */
-function keepingTransport(stored: Settings) {
-  const writes: Patch[] = [];
-  return {
-    writes,
-    get: async (): Promise<BastionJson> => stored,
-    set: async (patch: Patch): Promise<BastionJson> => {
-      writes.push(patch);
-      return stored;
-    },
-  };
-}
-
 /** The first read fails, the next one answers: the cold start the second read covers. */
 function recoveringTransport(stored: Settings) {
   let attempts = 0;
@@ -214,7 +197,6 @@ describe("createSettingsView", () => {
     expect(view.loading()).toBe(true);
     expect(view.committed()).toBe(false);
     expect(view.readFailed()).toBe(false);
-    expect(view.saveFailed()).toBe(false);
   });
 
   it("takes the server's settings once and commits the switches", async () => {
@@ -243,7 +225,6 @@ describe("createSettingsView", () => {
     expect(view.loading()).toBe(false);
     // A failed read is not a failed save.
     expect(view.readFailed()).toBe(true);
-    expect(view.saveFailed()).toBe(false);
     expect(view.values()).toEqual(settings.DEFAULT_SETTINGS);
     expect(lines.lines()).toHaveLength(1);
   });
@@ -324,30 +305,19 @@ describe("createSettingsView", () => {
     expect(view.values()).toEqual(BOTH_ON);
   });
 
-  it("writes only the named module and takes the answer as the value", async () => {
+  it("writes only the named module and moves the switch on the announcement", async () => {
     const log = recorder();
     const transport = answeringTransport({ agentFleet: true, resourceMonitor: false });
     const view = settings.createSettingsView(transport, log.notify);
     await view.load();
-    await view.set("agentFleet", false);
-    expect(transport.writes).toEqual([{ agentFleet: false }]);
-    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
-    expect(view.saveFailed()).toBe(false);
-  });
-
-  it("takes the value the server kept, not the value the write asked for", async () => {
-    const log = recorder();
-    // Every other transport echoes the patch back, so only this one can tell "the answer wins"
-    // from "the request wins".
-    const transport = keepingTransport({ agentFleet: true, resourceMonitor: false });
-    const view = settings.createSettingsView(transport, log.notify);
-    await view.load();
 
     await view.set("agentFleet", false);
     expect(transport.writes).toEqual([{ agentFleet: false }]);
+    // The set answer is not the announcement: even an answer echoing the patch changes nothing.
     expect(view.values()).toEqual({ agentFleet: true, resourceMonitor: false });
-    // The write landed and the server declined it: that is not a failed save.
-    expect(view.saveFailed()).toBe(false);
+
+    view.apply({ agentFleet: false, resourceMonitor: false });
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
   });
 
   it("ignores an unknown module and a value that is not a boolean", async () => {
@@ -396,22 +366,25 @@ describe("createSettingsView", () => {
 
     releases.shift()?.();
     await second;
+    // Neither answer moves either switch; the server's announcements do.
+    expect(view.values()).toEqual(BOTH_ON);
+    view.apply({ agentFleet: false, resourceMonitor: false });
     expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
   });
 
-  it("puts the switch back and says the save failed when the write fails, without throwing", async () => {
+  it("logs a failed write, leaves the announced value alone, and does not throw", async () => {
     const log = recorder();
+    const lines = logRecorder();
     const transport = refusingWritesTransport({ agentFleet: true, resourceMonitor: false });
-    const view = settings.createSettingsView(transport, log.notify);
+    const view = settings.createSettingsView(transport, log.notify, lines.log);
     await view.load();
 
     await expect(view.set("agentFleet", false)).resolves.toBeUndefined();
     expect(transport.writes).toEqual([{ agentFleet: false }]);
     expect(view.values()).toEqual({ agentFleet: true, resourceMonitor: false });
-    // The read still stands, so the switches stay usable; the page says this save did not land.
     expect(view.committed()).toBe(true);
     expect(view.readFailed()).toBe(false);
-    expect(view.saveFailed()).toBe(true);
+    expect(lines.lines()).toEqual(["agentFleet settings.set failed"]);
 
     // A later write still runs: a failure does not wedge the queue.
     const later = answeringTransport(BOTH_ON);
@@ -431,8 +404,8 @@ describe("createSettingsView", () => {
     await Promise.resolve();
     expect(transport.writes).toEqual([{ agentFleet: false }]);
 
-    // Another client turns Resource Monitor off while this write waits for its answer, and the
-    // answer was computed before that: only Agent Fleet may come from it.
+    // Another client's announcement lands while this write waits; the later set answer cannot
+    // overwrite it.
     view.apply({ agentFleet: false, resourceMonitor: false });
     transport.release();
     await write;
@@ -455,26 +428,25 @@ describe("createSettingsView", () => {
     expect(view.committed()).toBe(true);
   });
 
-  // The write's answer is newer than the snapshot a read in flight took before it, so the read must
-  // not put the switch back where it was before the write confirmed.
-  it("keeps the value a write confirmed when a read in flight answers afterwards", async () => {
+  // A write answer invalidates an older read snapshot, but only an announcement supplies the value.
+  it("keeps the announced value when a read in flight answers after a write", async () => {
     const log = recorder();
     const transport = pendingLaterReadTransport(BOTH_ON);
     const view = settings.createSettingsView(transport, log.notify);
-    // The first read answers, so the switches are committed and a write may run.
     await view.load();
 
     const read = view.load();
     const write = view.set("agentFleet", false);
     await write;
-    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
+    expect(view.values()).toEqual(BOTH_ON);
 
-    // The held read answers with the settings as they were before the write landed.
     transport.release();
     await read;
-
-    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
+    expect(view.values()).toEqual(BOTH_ON);
     expect(view.committed()).toBe(true);
+
+    view.apply({ agentFleet: false, resourceMonitor: true });
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
   });
 
   it("takes a change another client made", () => {

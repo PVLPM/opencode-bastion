@@ -24,40 +24,6 @@ const FLEET_HELP =
 const MONITOR_HELP =
   "A CPU and RAM line in the session header, sampled by the server while this module is on and a client is subscribed.";
 
-// Explains a state without asking for attention, as the host's own muted lines do.
-const MUTED = Object.freeze({
-  size: 13,
-  weight: "regular",
-  lineHeight: 20,
-  color: "text-weak",
-  wrap: true,
-});
-
-// The page draws a failed write as this line, as the host's own alert text does.
-const ALERT = Object.freeze({
-  size: 13,
-  weight: "regular",
-  lineHeight: 20,
-  color: "status-danger",
-  role: "alert",
-  wrap: true,
-});
-
-// A failed read is a setup problem, not a lost change: it warns, and says what to look at.
-const WARN = Object.freeze({
-  size: 13,
-  weight: "regular",
-  lineHeight: 20,
-  color: "status-warning",
-  role: "alert",
-  wrap: true,
-});
-
-const READING = "Reading the module settings from the opencode-bastion package.";
-const READ_ERROR =
-  "Bastion could not read the module settings. The main opencode-bastion package, which stores them, may be missing or restarting; the switches change nothing until it answers.";
-const SAVE_ERROR = "Bastion could not save the module settings. The server did not answer.";
-
 /**
  * @param {UiLibrary} ui
  * @param {SettingsView} settings
@@ -92,16 +58,12 @@ function page(ui, settings) {
   }
 
   const rows = [
-    moduleRow("agentFleet", "settings-agent-fleet", "Agent Fleet", FLEET_HELP),
-    moduleRow("resourceMonitor", "settings-resource-monitor", "Resource Monitor", MONITOR_HELP),
+    moduleRow("agentFleet", "bastion-agent-fleet", "Agent Fleet", FLEET_HELP),
+    moduleRow("resourceMonitor", "bastion-resource-monitor", "Resource Monitor", MONITOR_HELP),
   ];
-  const section = [ui.settingsList({ key: "bastion-modules" }, rows)];
-  // One line per state, in the order the states escalate: the read is still running, the read
-  // failed, the last write failed. A failed read says nothing about a write and vice versa.
-  if (settings.loading()) section.push(ui.text(READING, MUTED));
-  if (settings.readFailed()) section.push(ui.text(READ_ERROR, WARN));
-  if (settings.saveFailed()) section.push(ui.text(SAVE_ERROR, ALERT));
-  return ui.col({ key: "bastion-page", w: "full", gap: 16 }, section);
+  return ui.col({ key: "bastion-page", w: "full", gap: 16 }, [
+    ui.settingsList({ key: "bastion-modules" }, rows),
+  ]);
 }
 
 /**
@@ -117,13 +79,13 @@ function register(ctx, deps) {
     description: PAGE_DESCRIPTION,
     entries: [
       {
-        id: "settings-agent-fleet",
+        id: "bastion-agent-fleet",
         title: "Agent Fleet",
         description: FLEET_HELP,
         keywords: "agents subagents fleet pill panel status lanes",
       },
       {
-        id: "settings-resource-monitor",
+        id: "bastion-resource-monitor",
         title: "Resource Monitor",
         description: MONITOR_HELP,
         keywords: "cpu memory ram processes header groups",

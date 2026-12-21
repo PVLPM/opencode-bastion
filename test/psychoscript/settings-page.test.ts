@@ -1,13 +1,14 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
-import { nodesOfKind, type Node, type Props, type PropValue, recordingUi } from "./stub-ui";
+import { recordingUi, nodesOfKind, type Node, type Props } from "./stub-ui";
 
-// gui/features/settings-page.js is plain CommonJS, loaded by the host's Rune runtime, so the tests
-// load it the same way in plain Node, with a recording `ui` instead of the host's nodes.
+// The settings page is plain CommonJS, so the test loads it the same way and records the nodes its
+// real render builds. No host module is mocked.
 const require = createRequire(import.meta.url);
 
 type Settings = Readonly<{ agentFleet: boolean; resourceMonitor: boolean }>;
+type ModuleId = keyof Settings;
 
 interface PageSettings {
   readonly values: () => Settings;
@@ -15,7 +16,7 @@ interface PageSettings {
   readonly committed: () => boolean;
   readonly readFailed: () => boolean;
   readonly saveFailed: () => boolean;
-  readonly set: (id: string, on: boolean) => Promise<void>;
+  readonly set: (id: ModuleId, on: boolean) => Promise<void>;
 }
 
 interface PageView {
@@ -44,13 +45,9 @@ interface PageModule {
 // loader; the declared shape repeats what it reads and is checked against behavior by these tests.
 const pageModule = require("../../gui/features/settings-page.js") as PageModule;
 
-/** Neither the defaults nor the state a failed read leaves: the page draws what it is given. */
 const VALUES: Settings = { agentFleet: false, resourceMonitor: true };
-
-/** What the model holds before any read answers: the defaults, both modules on. */
 const BOTH_ON: Settings = { agentFleet: true, resourceMonitor: true };
-
-const ROW_IDS = ["settings-agent-fleet", "settings-resource-monitor"];
+const ROW_IDS = ["bastion-agent-fleet", "bastion-resource-monitor"];
 const LABELS = ["Agent Fleet", "Resource Monitor"];
 
 interface State {
@@ -60,61 +57,18 @@ interface State {
   readonly saveFailed: boolean;
 }
 
-interface PageCase {
-  readonly name: string;
-  readonly state: State;
-  /** What the switches' `disabled` has to be: only a committed read lets them move. */
-  readonly disabled: boolean;
-  /** What each switch's `checked` has to be: off until a read has committed a position. */
-  readonly checked: ReadonlyArray<boolean>;
-  /** The color token of each line under the card, in the order the states escalate. */
-  readonly colors: ReadonlyArray<PropValue>;
-  readonly roles: ReadonlyArray<PropValue>;
-}
-
-const pageCases: ReadonlyArray<PageCase> = [
-  {
-    name: "draws the switches shut while the first read is in flight",
-    state: { committed: false, loading: true, readFailed: false, saveFailed: false },
-    disabled: true,
-    checked: [false, false],
-    colors: ["text-weak"],
-    roles: [undefined],
-  },
-  {
-    name: "draws the server's values once the read commits them",
-    state: { committed: true, loading: false, readFailed: false, saveFailed: false },
-    disabled: false,
-    checked: [VALUES.agentFleet, VALUES.resourceMonitor],
-    colors: [],
-    roles: [],
-  },
-  {
-    name: "warns that the server part did not answer, and keeps the switches shut",
-    state: { committed: false, loading: false, readFailed: true, saveFailed: false },
-    disabled: true,
-    checked: [false, false],
-    colors: ["status-warning"],
-    roles: ["alert"],
-  },
-  {
-    name: "alerts a write that did not land, and leaves the switches usable",
-    state: { committed: true, loading: false, readFailed: false, saveFailed: true },
-    disabled: false,
-    checked: [VALUES.agentFleet, VALUES.resourceMonitor],
-    colors: ["status-danger"],
-    roles: ["alert"],
-  },
-];
-
 interface Drawn {
   readonly rows: ReadonlyArray<Props>;
   readonly switches: ReadonlyArray<Props>;
   readonly lines: ReadonlyArray<Props>;
 }
 
-/** Renders the page the plugin registers for one settings state, through the real render. */
-function drawn(state: State, values: Settings = VALUES): Drawn {
+/** Renders the registered page through its real render with one recording UI. */
+function drawn(
+  state: State,
+  values: Settings = VALUES,
+  set: (id: ModuleId, on: boolean) => Promise<void> = () => Promise.resolve(),
+): Drawn {
   const recorded = recordingUi();
   const specs: PageSpec[] = [];
   pageModule.register(
@@ -131,7 +85,7 @@ function drawn(state: State, values: Settings = VALUES): Drawn {
         committed: () => state.committed,
         readFailed: () => state.readFailed,
         saveFailed: () => state.saveFailed,
-        set: () => Promise.resolve(),
+        set,
       },
       changed: { Version: () => 0 },
     },
@@ -139,7 +93,6 @@ function drawn(state: State, values: Settings = VALUES): Drawn {
 
   const spec = specs[0];
   if (spec === undefined) throw new Error("Bastion registered no settings page");
-  // The host's Memo builds the subtree when its version changed; with one version it always does.
   spec.render({ Memo: (_key, _version, build) => build() });
 
   const tree = recorded.tree();
@@ -150,44 +103,56 @@ function drawn(state: State, values: Settings = VALUES): Drawn {
   };
 }
 
+const IDLE = { committed: true, loading: false, readFailed: false, saveFailed: false };
+
 describe("the Bastion settings page", () => {
-  for (const pageCase of pageCases) {
-    it(pageCase.name, () => {
-      const page = drawn(pageCase.state);
+  it("draws the reference row ids and one labelled switch per module", () => {
+    const page = drawn(IDLE);
 
-      expect(page.rows.map((row) => row.id)).toEqual(ROW_IDS);
-      expect(page.switches.map((node) => node.label)).toEqual(LABELS);
-      // The "-switch" control is the row's, so the two move together and stay addressable by row.
-      expect(page.switches.map((node) => node.key)).toEqual([
-        "settings-agent-fleet-switch",
-        "settings-resource-monitor-switch",
-      ]);
-      expect(page.switches.map((node) => node.disabled)).toEqual([
-        pageCase.disabled,
-        pageCase.disabled,
-      ]);
-      expect(page.switches.map((node) => node.checked)).toEqual(pageCase.checked);
-      expect(page.lines.map((line) => line.color)).toEqual(pageCase.colors);
-      expect(page.lines.map((line) => line.role)).toEqual(pageCase.roles);
-    });
-  }
-
-  // The model holds DEFAULT_SETTINGS until a read answers, and both modules default to on: drawn
-  // as the switches' position, that is a state the server never gave (gui/lib/settings.js:6-8).
-  it("does not draw the defaults as the switches' position before the answer", () => {
-    const page = drawn(
-      { committed: false, loading: true, readFailed: false, saveFailed: false },
-      BOTH_ON,
-    );
-    expect(page.switches.map((node) => node.checked)).toEqual([false, false]);
-    expect(page.switches.map((node) => node.disabled)).toEqual([true, true]);
-  });
-
-  it("shows the values the model holds once they are committed, one switch per module", () => {
-    const page = drawn({ committed: true, loading: false, readFailed: false, saveFailed: false });
+    expect(page.rows.map((row) => row.id)).toEqual(ROW_IDS);
+    expect(page.switches.map((node) => node.label)).toEqual(LABELS);
+    expect(page.switches.map((node) => node.disabled)).toEqual([false, false]);
     expect(page.switches.map((node) => node.checked)).toEqual([
       VALUES.agentFleet,
       VALUES.resourceMonitor,
     ]);
+  });
+
+  it("draws both switches off and disabled until the first value arrives", () => {
+    const page = drawn(
+      { committed: false, loading: true, readFailed: false, saveFailed: false },
+      BOTH_ON,
+    );
+
+    expect(page.switches.map((node) => node.checked)).toEqual([false, false]);
+    expect(page.switches.map((node) => node.disabled)).toEqual([true, true]);
+  });
+
+  it.each([
+    { committed: false, loading: true, readFailed: false, saveFailed: false },
+    { committed: false, loading: false, readFailed: true, saveFailed: false },
+    { committed: true, loading: false, readFailed: false, saveFailed: true },
+  ])("draws no read or write status line for %j", (state) => {
+    // 0.2.2 logs these failures; it does not add visible states beside the two switches.
+    expect(drawn(state).lines).toEqual([]);
+  });
+
+  it("writes only the changed module and does not wait for a self-announcement", async () => {
+    const writes: Array<readonly [ModuleId, boolean]> = [];
+    const page = drawn(IDLE, VALUES, async (id, on) => {
+      writes.push([id, on]);
+    });
+    const onChange = page.switches[0]?.onChange;
+    const tag = Object.prototype.toString.call(onChange);
+    if (tag !== "[object Function]" && tag !== "[object AsyncFunction]") {
+      throw new Error("the Agent Fleet switch has no handler");
+    }
+
+    // SAFETY: ui.switch delivers `{ checked }`; the recording stub erases handler argument types.
+    await (onChange as unknown as (event: { checked: boolean }) => Promise<void>)({
+      checked: true,
+    });
+
+    expect(writes).toEqual([["agentFleet", true]]);
   });
 });

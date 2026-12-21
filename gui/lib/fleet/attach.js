@@ -223,4 +223,52 @@ function attachPill(ctx, options) {
   });
 }
 
-module.exports = { attachPill, statusOf };
+/**
+ * Registers the palette command. The plugin declares no keybinding; the host may provide one.
+ *
+ * @param {WindowContext} ctx
+ * @param {Readonly<{ id: string, panelId: string }>} options
+ * @returns {Contribution}
+ */
+function attachCommand(ctx, options) {
+  const Layout = ctx.GetService("Layout");
+  return ctx.AddCommand({
+    id: options.id,
+    title: "Open Agent Fleet",
+    description: "Show the orchestrator and its subagents in the side region",
+    keywords: "agents subagents fleet status orchestrator",
+    section: "navigation",
+    group: "Navigation",
+    requiresSession: true,
+    // A side panel without a narrow view is not offered in a narrow window.
+    enabled: () => !Layout.Narrow(),
+    run: () => {
+      Layout.OpenPanel(options.panelId);
+    },
+  });
+}
+
+/**
+ * Registers the session panel row, including the host-provided command shortcut when one exists.
+ *
+ * @param {WindowContext} ctx
+ * @param {Readonly<{ id: string, panelId: string, keybind: string }>} options
+ * @returns {Contribution}
+ */
+function attachMenuItem(ctx, options) {
+  const Layout = ctx.GetService("Layout");
+  return ctx.AddMenuItem({
+    menu: "session.panel",
+    id: options.id,
+    title: "Agent Fleet",
+    description: "The routed session's agents, their usage and their lanes",
+    icon: "sessions-stack",
+    keybind: options.keybind,
+    when: () => !Layout.Narrow(),
+    run: (sessionId) => {
+      Layout.OpenPanel(options.panelId, sessionId === undefined ? undefined : { sessionId });
+    },
+  });
+}
+
+module.exports = { attachCommand, attachMenuItem, attachPill, statusOf };

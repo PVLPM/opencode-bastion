@@ -265,16 +265,31 @@ interface PillSpec extends IdSpec {
 
 interface CommandSpec {
   readonly id: string;
-  readonly bind: string;
+  readonly title?: string;
+  readonly description?: string;
+  readonly keywords?: string;
+  readonly section?: string;
+  readonly group?: string;
+  readonly bind?: string;
   readonly enabled: () => boolean;
 }
 
 interface MenuItemSpec {
   readonly id: string;
+  readonly title?: string;
+  readonly icon?: string;
+  readonly keybind?: string;
   readonly when: () => boolean;
 }
 
-type ContributionKind = "command" | "menuItem" | "panel" | "pill" | "settingsPage" | "slot";
+type ContributionKind =
+  | "command"
+  | "menuItem"
+  | "panel"
+  | "pill"
+  | "settingsPage"
+  | "slot"
+  | "popover";
 
 type RecordedContribution =
   | Readonly<{ kind: "command"; spec: CommandSpec }>
@@ -282,7 +297,8 @@ type RecordedContribution =
   | Readonly<{ kind: "panel"; spec: PanelSpec }>
   | Readonly<{ kind: "pill"; spec: PillSpec }>
   | Readonly<{ kind: "settingsPage"; spec: IdSpec }>
-  | Readonly<{ kind: "slot"; spec: IdSpec }>;
+  | Readonly<{ kind: "slot"; spec: IdSpec }>
+  | Readonly<{ kind: "popover"; spec: IdSpec }>;
 
 interface StubContext {
   readonly AddCommand: (spec: CommandSpec) => void;
@@ -291,6 +307,7 @@ interface StubContext {
   readonly AddComposerPill: (spec: IdSpec) => void;
   readonly AddSettingsPage: (spec: IdSpec) => void;
   readonly AddSlot: (spec: IdSpec) => void;
+  readonly AddPopover: (spec: IdSpec) => void;
   readonly CreateSignal: () => ScriptSignal;
   readonly Disposing: StubSignal<string>;
   readonly GetService: (name: string) => Service;
@@ -726,6 +743,9 @@ export function createStubHost(options: StubOptions): StubHost {
     },
     AddSlot: (spec) => {
       contributions.push({ kind: "slot", spec });
+    },
+    AddPopover: (spec) => {
+      contributions.push({ kind: "popover", spec });
     },
     CreateSignal: () => {
       let version = 0;
