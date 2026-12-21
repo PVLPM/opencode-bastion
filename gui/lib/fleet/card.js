@@ -344,20 +344,29 @@ function metaRow(ui, agent, at, drops) {
     );
   }
   const who = agent.title === undefined ? agent.agent : `${agent.agent}, ${agent.title}`;
+  const toggle = () => {
+    at.toggleDetails(agent.sessionID);
+  };
   children.push(
-    ui.box({ key: "details-rotate", rotate: at.detailsOpen ? 180 : 0 }, [
-      ui.iconButton({
-        key: "details",
-        icon: "chevron-down",
-        pressed: at.detailsOpen,
-        expanded: at.detailsOpen,
-        size: "small",
-        label: `${at.detailsOpen ? "Hide" : "Show"} details for ${who}`,
-        onPress: () => {
-          at.toggleDetails(agent.sessionID);
-        },
-      }),
-    ]),
+    ui.frame(
+      {
+        key: "details-rotate",
+        rotate: at.detailsOpen ? 180 : 0,
+        keys: OPEN_KEYS,
+        onKey: toggle,
+      },
+      [
+        ui.iconButton({
+          key: "details",
+          icon: "chevron-down",
+          pressed: at.detailsOpen,
+          expanded: at.detailsOpen,
+          size: "small",
+          label: `${at.detailsOpen ? "Hide" : "Show"} details for ${who}`,
+          onPress: toggle,
+        }),
+      ],
+    ),
   );
   return ui.row(ROW_META, { key: "meta" }, children);
 }

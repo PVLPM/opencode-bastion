@@ -343,6 +343,37 @@ describe("the Agent Fleet panel", () => {
     }
   });
 
+  it("toggles details on Enter at the disclosure and opens on Enter at the card body", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      seedDetailsFamily,
+    );
+    const drawn = await draw(mounted);
+    const disclosure = ofKind(cardOf(drawn, CHILD_A) ?? null, "frame").find(
+      (node) => node.props["key"] === "details-rotate",
+    );
+    expect(disclosure).toBeDefined();
+    expect(disclosure?.props["keys"]).toEqual(["Enter"]);
+
+    // SAFETY: the disclosure frame's declared Enter handler is the contract under test.
+    const toggle = disclosure?.props["onKey"] as () => void;
+    toggle();
+    const opened = mounted.render();
+    expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: true });
+    expect(mounted.host.openedTabs()).toEqual([]);
+    expect(texts(opened)).toContain("Provider");
+
+    // SAFETY: the card frame's declared Enter handler is the contract under test.
+    const open = cardOf(opened, CHILD_A)?.props["onKey"] as () => void;
+    open();
+    expect(mounted.host.openedTabs()).toEqual([CHILD_A]);
+  });
+
   it.each([
     false,
     true,

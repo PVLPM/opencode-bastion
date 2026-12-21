@@ -203,7 +203,7 @@ describe("one built card", () => {
     const closedButton = ofKind(closed, "iconButton").find(
       (node) => node.props["key"] === "details",
     );
-    const closedRotate = ofKind(closed, "box").find(
+    const closedRotate = ofKind(closed, "frame").find(
       (node) => node.props["key"] === "details-rotate",
     );
     expect(closedButton?.props["icon"]).toBe("chevron-down");
@@ -213,7 +213,7 @@ describe("one built card", () => {
 
     const open = build(560, true);
     const openButton = ofKind(open, "iconButton").find((node) => node.props["key"] === "details");
-    const openRotate = ofKind(open, "box").find((node) => node.props["key"] === "details-rotate");
+    const openRotate = ofKind(open, "frame").find((node) => node.props["key"] === "details-rotate");
     expect(openButton?.props["icon"]).toBe("chevron-down");
     expect(openButton?.props["pressed"]).toBe(true);
     expect(openButton?.props["expanded"]).toBe(true);
