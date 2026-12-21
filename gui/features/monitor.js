@@ -170,7 +170,8 @@ function register(ctx, deps) {
       if (!answer.ok) throw new Error(`opencode-bastion config answered ${answer.status}`);
       return answer.json;
     },
-    log: (message, cause) => Console.Warn(`[bastion] ${message}`, cause),
+    log: (message, cause) =>
+      Console.Warn(`[bastion] ${message}`, ...(cause === undefined ? [] : [cause])),
     onChange: () => samples.Fire(),
   });
 

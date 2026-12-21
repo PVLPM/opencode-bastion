@@ -415,6 +415,23 @@ const WIRE_ROWS: readonly BastionJson[] = [
   { key: "process-3", group: "mcp", label: "remote-mcp", depth: 0, remote: true },
 ];
 
+/**
+ * The shape `GET /api/config` answers: configuration documents, each with an `info` object, plus
+ * directory entries that carry no config. The host's own `config.get` route returns exactly this
+ * list, lowest priority first.
+ */
+const CONFIG_DOCUMENTS: BastionJson = [
+  {
+    type: "document",
+    path: "opencode.json",
+    info: {
+      mcp: { servers: { docs: { type: "remote", url: "https://mcp.example.com/sse" } } },
+      plugins: [{ package: "opencode-bastion", options: { url: "http://localhost:9078/" } }],
+    },
+  },
+  { type: "directory", path: "/work" },
+];
+
 /** What a drawn tree reads: text content, and the text a metric shows. */
 function texts(node: Node | null): ReadonlyArray<string> {
   if (node === null) return [];
@@ -471,6 +488,7 @@ interface Harness {
   readonly subscribes: () => number;
   readonly unsubscribes: () => number;
   readonly configReads: () => number;
+  readonly configs: () => ReadonlyArray<BastionJson>;
   readonly clientIds: () => ReadonlyArray<string>;
   readonly logs: () => ReadonlyArray<string>;
   readonly emit: (sample: BastionJson) => void;
@@ -514,6 +532,7 @@ function harness(options: HarnessOptions = {}): Harness {
   let unsubscribes = 0;
   let configReads = 0;
   const clientIds: string[] = [];
+  const configs: BastionJson[] = [];
   const connection = stubSignal<boolean>();
   const routedChanged = stubSignal<HostSession | undefined>();
   let routed: HostSession | null = { id: "ses_root" };
@@ -559,6 +578,8 @@ function harness(options: HarnessOptions = {}): Harness {
         if (Object.prototype.toString.call(client) === "[object String]") {
           clientIds.push(client as string);
         }
+        const config = fieldOf(input, "config");
+        if (config !== undefined) configs.push(config);
       }
       if (method === "resources.unsubscribe") unsubscribes += 1;
       if (failing && method === "resources.subscribe") return { ok: false, status: 500 };
@@ -567,7 +588,7 @@ function harness(options: HarnessOptions = {}): Harness {
     RequestAsync: async (method: string, path: string) => {
       if (method === "GET" && path === "/api/config") {
         configReads += 1;
-        return { ok: true, status: 200, json: [] };
+        return { ok: true, status: 200, json: CONFIG_DOCUMENTS };
       }
       return { ok: false, status: 404 };
     },
@@ -665,6 +686,7 @@ function harness(options: HarnessOptions = {}): Harness {
     subscribes: () => subscribes,
     unsubscribes: () => unsubscribes,
     configReads: () => configReads,
+    configs: () => configs,
     clientIds: () => clientIds,
     logs: () => logs,
     emit: (sample) => {
@@ -727,6 +749,22 @@ describe("the session header slot", () => {
     expect(page.subscribes()).toBe(1);
     expect(page.configReads()).toBe(1);
     expect(page.clientIds()).toEqual(["random-client-id"]);
+  });
+
+  it("reads the config documents from GET /api/config and sends their attribution subset", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+
+    expect(page.configReads()).toBe(1);
+    const config = page.configs()[0];
+    // Only the attribution subset crosses the RPC, and only a URL's origin: the document's path
+    // and the plugin option's path never do.
+    expect(fieldOf(config, "mcp")).toEqual([{ name: "docs", url: "https://mcp.example.com" }]);
+    expect(fieldOf(config, "endpoints")).toEqual([{ name: "opencode-bastion", port: 9078 }]);
+    expect(fieldOf(config, "plugins")).toEqual(["opencode-bastion"]);
   });
 
   it("draws the CPU and the memory used with their marks, and no trend in the header", async () => {

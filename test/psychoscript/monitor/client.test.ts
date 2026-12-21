@@ -332,6 +332,30 @@ describe("createMonitorClient", () => {
     ]);
   });
 
+  it("logs once when a non-empty config answer parses to nothing", async () => {
+    // The route answers documents plus directory entries; a directory holds no MCP servers or
+    // plugin list, so this non-empty answer parses to nothing.
+    const mounted = mount({
+      config: async () => [{ type: "directory", path: "/work" }, { type: "document" }],
+    });
+    mounted.client.start();
+    await settle();
+
+    expect(mounted.logs.lines()).toEqual(["resources.config parsed no attribution"]);
+    // It still sends the empty attribution subset: the server's parser expects the fields.
+    expect(mounted.transport.subscribes[0]?.config).toEqual({
+      mcp: [],
+      endpoints: [],
+      plugins: [],
+    });
+
+    // A later subscribe reads the same shape again; the line is news once, not once per lease.
+    mounted.clock.fire();
+    await settle();
+    expect(mounted.transport.subscribes).toHaveLength(2);
+    expect(mounted.logs.lines()).toHaveLength(1);
+  });
+
   it("keeps rows on the latest sample but only totals in history", async () => {
     const mounted = mount({ reply: { history: [] } });
     mounted.client.start();

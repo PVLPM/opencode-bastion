@@ -172,6 +172,8 @@ function createMonitorClient(options) {
   let connection;
   /** A failed ack is worth one console line, not one per sample. */
   let ackLogged = false;
+  /** A config answer that parses to nothing is worth one console line, not one per subscribe. */
+  let configLogged = false;
 
   function disarm() {
     if (timer === undefined) return;
@@ -193,7 +195,24 @@ function createMonitorClient(options) {
     try {
       const documents = options.config === undefined ? undefined : await options.config();
       if (!running || attempt !== attempts) return;
-      const config = documents === undefined ? undefined : publicConfig(parseConfig(documents));
+      const parsed = documents === undefined ? undefined : parseConfig(documents);
+      // The host's config answer is documents plus directory entries; a document has the MCP
+      // servers and plugin list. A non-empty answer that names none of them means the shape moved:
+      // say so once, without any of its content, rather than silently attributing nothing.
+      if (
+        parsed !== undefined &&
+        Array.isArray(documents) &&
+        documents.length > 0 &&
+        parsed.mcp.length === 0 &&
+        parsed.endpoints.length === 0 &&
+        parsed.plugins.length === 0
+      ) {
+        if (!configLogged) {
+          configLogged = true;
+          options.log("resources.config parsed no attribution", undefined);
+        }
+      }
+      const config = parsed === undefined ? undefined : publicConfig(parsed);
       const answer = parseSubscribeResult(
         await options.transport.subscribe(options.client, config),
       );
