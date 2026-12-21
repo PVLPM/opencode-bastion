@@ -2,10 +2,11 @@ import { createRequire } from "node:module";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  BlockBox,
-  LaneBox,
-  LanesGeometry,
+import {
+  laneGeometry,
+  type BlockBox,
+  type LaneBox,
+  type LanesGeometry,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
 import type { Beam, LanesView } from "../../../src/modules/agent-fleet/model/types";
 import { flush } from "../stub-host";
@@ -894,6 +895,40 @@ describe("the native lanes region", () => {
     await host.resolveNext(0.01);
     node = host.mount({ lanes });
     expect(keyed(node, id)).toBeUndefined();
+  });
+
+  it("keeps a narrow failed block's end cap inside its right inset", () => {
+    const host = setup({ zoom: 1 });
+    const lanes = makeLanes(false, "failed");
+    const narrow: LanesView = {
+      ...lanes,
+      lanes: lanes.lanes.map((lane) =>
+        lane.sessionID === "ses_child"
+          ? {
+              ...lane,
+              blocks: lane.blocks.map((block) => ({ ...block, end: 7_000 })),
+            }
+          : lane,
+      ),
+    };
+
+    const node = host.mount({ lanes: narrow });
+    const block = required(keyed(node, "lane-block:child-a"), "lane-block:child-a");
+    const width = Number(block.props["w"]);
+    expect(width).toBe(5);
+    const measured = laneGeometry(narrow, 10_000, 444, "detail", 1);
+    const modelBlock = measured?.lanes
+      .find((lane) => lane.sessionID === "ses_child")
+      ?.blocks.find((block) => block.id === "child-a");
+    if (modelBlock === undefined) throw new Error("missing model block");
+    const right = modelBlock.x + modelBlock.width;
+    const polygon = canvasOps(required(keyed(node, "lanes-block-edges"), "lanes-block-edges")).find(
+      (op) => op.kind === "polygon",
+    );
+    const xs = polygon?.points?.map((point) => point[0] ?? Number.NaN) ?? [];
+
+    expect(Math.max(...xs)).toBe(right - 1);
+    expect(Math.min(...xs)).toBe(right - 1 - Math.min(6, width));
   });
 
   it("draws semantic status edges and a dashed unknown outline", async () => {

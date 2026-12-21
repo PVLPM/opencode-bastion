@@ -859,9 +859,9 @@ function createLanesRegion(deps) {
             continue;
           }
           const waiting = block.status === "waiting";
-          const edgeWidth = waiting ? 4 : 6;
+          const edgeWidth = waiting ? 4 : Math.min(6, w);
           const edgeHeight = waiting ? LANE_BLOCK_HEIGHT : 6;
-          const left = right - (waiting ? edgeWidth : 1);
+          const left = right - (waiting ? edgeWidth : 1 + edgeWidth);
           const top = waiting ? y : y + 1;
           const normalized = waiting
             ? [
