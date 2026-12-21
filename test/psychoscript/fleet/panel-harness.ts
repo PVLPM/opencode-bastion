@@ -14,16 +14,9 @@ const require = createRequire(import.meta.url);
 type Handler = (event: never) => void;
 type Pin = Readonly<Record<string, number>>;
 
-export type PropValue =
-  | string
-  | number
-  | boolean
-  | Handler
-  | Pin
-  | readonly string[]
-  | readonly number[];
+type PropValue = string | number | boolean | Handler | Pin | readonly string[] | readonly number[];
 
-export type Props = Readonly<Record<string, PropValue>>;
+type Props = Readonly<Record<string, PropValue>>;
 
 /** One node a render built, plus what a test reads it by. */
 export interface Node {
@@ -150,7 +143,7 @@ export function recordingUi(): RecordedUi {
 }
 
 /** The fake `task` global: spawn/defer queues a test settles by hand, delays it runs by hand. */
-export interface FakeTask {
+interface FakeTask {
   readonly settle: () => Promise<void>;
   readonly pendingDelays: () => number;
   readonly runDelays: (seconds: number) => void;
@@ -220,7 +213,7 @@ function fakeTask(): FakeTask {
   };
 }
 
-export interface PanelViewStub {
+interface PanelViewStub {
   readonly dark: boolean;
   readonly reducedMotion: boolean;
   readonly Memo: (
@@ -230,7 +223,7 @@ export interface PanelViewStub {
   ) => Node | null;
 }
 
-export interface PanelPropsStub {
+interface PanelPropsStub {
   readonly sessionId: string;
   readonly directory: string;
   readonly active: boolean;
@@ -239,7 +232,7 @@ export interface PanelPropsStub {
   readonly height: number;
 }
 
-export interface PanelSpecStub {
+interface PanelSpecStub {
   readonly id: string;
   readonly title?: string;
   readonly launcher?: boolean;
@@ -248,14 +241,14 @@ export interface PanelSpecStub {
   readonly render: (view: PanelViewStub, props: PanelPropsStub) => Node | null;
 }
 
-export interface PillViewStub {
+interface PillViewStub {
   readonly label: string;
   readonly icon?: string;
   readonly tone?: string;
   readonly title?: string;
 }
 
-export interface PillSpecStub {
+interface PillSpecStub {
   readonly id: string;
   readonly show: (props: Readonly<{ sessionId: string }>) => PillViewStub | null | undefined;
   readonly run: (props: Readonly<{ sessionId: string }>) => void;
@@ -297,7 +290,7 @@ const settingsModule = require("../../../gui/lib/settings.js") as {
 };
 
 export const T0 = 1_700_000_000_000;
-export const DIR = "/work";
+const DIR = "/work";
 const LOC = "?location[directory]=%2Fwork";
 
 /** The last step's token counts, whose total the panel shows. */
