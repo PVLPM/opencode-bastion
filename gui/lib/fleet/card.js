@@ -415,7 +415,10 @@ function detailText(ui, words, style) {
  * @returns {UiNode}
  */
 function detailsBlock(ui, agent, at) {
-  if (!at.detailsOpen) return ui.box({ key: "details", h: 0 });
+  // The mount stays after the first open so the exit can fade, but a closed one must not measure:
+  // the card's 1 pt gap would still sit above this empty node, and the wire's fixed card metrics
+  // assume a collapsed card. The negative margin takes that gap back.
+  if (!at.detailsOpen) return ui.box({ key: "details", h: 0, mt: -1 });
   const activity = activityOf(agent);
   const group1 = [detailRow(ui, "Agent", detailText(ui, agent.agent, DETAIL_VALUE))];
   if (agent.title !== undefined) {

@@ -277,7 +277,9 @@ function familyPanel(ui, fleet, lanesNode, at) {
         }),
     );
     const layout = wireLayout(rows, fleet.active.length);
-    const expanded = rows.some((member) => at.detailsRevealed(member.sessionID));
+    // Only details that are open make a row taller than the rail's fixed metrics; a card that was
+    // opened once and closed again measures as a collapsed one.
+    const expanded = rows.some((member) => at.detailsOpen(member.sessionID));
     const list = [];
     if (nodes[0] !== undefined) list.push(rootRow(ui, nodes[0], fleet.active.length > 0));
     const children = nodes.slice(1).map((node, index) => {

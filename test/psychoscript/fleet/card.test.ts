@@ -132,9 +132,9 @@ describe("the work row's separator", () => {
 describe("one built card", () => {
   function build(
     content: number,
-    detailsOpen = false,
     overrides: Partial<AgentView> = {},
     dark = false,
+    details: Readonly<{ open: boolean; revealed: boolean }> = { open: false, revealed: false },
   ): Node {
     const ui = recordingUi();
     return card.buildCard(ui.ui, agent(overrides), {
@@ -144,8 +144,8 @@ describe("one built card", () => {
       openable: true,
       open: () => undefined,
       i18n: undefined,
-      detailsOpen,
-      detailsRevealed: detailsOpen,
+      detailsOpen: details.open,
+      detailsRevealed: details.revealed,
       toggleDetails: () => undefined,
     });
   }
@@ -174,18 +174,21 @@ describe("one built card", () => {
   });
 
   it("uses the warning token for high context usage", () => {
-    const drawn = build(560, false, { context: { used: 170_000, limit: 200_000 } });
+    const drawn = build(560, { context: { used: 170_000, limit: 200_000 } });
     expect(ofKind(drawn, "progressCircle")[0]?.props["progress"]).toBe("status-warning");
   });
 
   it("keeps zero-used context in details while hiding its ring", () => {
-    const drawn = build(560, true, { context: { used: 0, limit: 200_000 } });
+    const drawn = build(560, { context: { used: 0, limit: 200_000 } }, false, {
+      open: true,
+      revealed: true,
+    });
     expect(ofKind(drawn, "progressCircle")).toEqual([]);
     expect(texts(drawn)).toContain("0% · 0 of 200.0k");
   });
 
   it("marks the routed card with an inset border and selected state", () => {
-    const drawn = build(560, false, { current: true });
+    const drawn = build(560, { current: true });
     const frame = cardOf(drawn, "ses_child");
     expect(frame?.props["selected"]).toBe(true);
     expect(frame?.props["border"]).toBe("border-focus");
@@ -202,7 +205,7 @@ describe("one built card", () => {
     { status: "waiting" as const, tone: "status-warning" },
     { status: "failed" as const, tone: "status-danger" },
   ])("draws $status as a 7px dot, not an icon", ({ status, tone }) => {
-    const drawn = build(560, false, { status });
+    const drawn = build(560, { status });
     const mark = ofKind(drawn, "box").find((node) => node.props["key"] === "mark");
     const dot = ofKind(mark ?? null, "box").find(
       (node) => node.props["key"] === status && node.props["w"] !== undefined,
@@ -218,7 +221,7 @@ describe("one built card", () => {
     { status: "done" as const, kind: "icon", property: "color" },
     { status: "unknown" as const, kind: "box", property: "border" },
   ])("uses the secondary icon token for $status", ({ status, kind, property }) => {
-    const drawn = build(560, false, { status });
+    const drawn = build(560, { status });
     const glyph = ofKind(drawn, kind).find(
       (node) => node.props["key"] === status && node.props[property] !== undefined,
     );
@@ -229,7 +232,7 @@ describe("one built card", () => {
     { dark: false, color: "icon-weak" },
     { dark: true, color: "icon-base" },
   ])("uses $color for the radar when dark is $dark", ({ dark, color }) => {
-    const drawn = build(560, false, { status: "running" }, dark);
+    const drawn = build(560, { status: "running" }, dark);
     const radar = ofKind(drawn, "icon").find((node) => node.name === "radar");
     expect(radar?.props["color"]).toBe(color);
   });
@@ -263,7 +266,7 @@ describe("one built card", () => {
     expect(closedButton?.props["expanded"]).toBe(false);
     expect(closedRotate?.props["rotate"]).toBe(0);
 
-    const open = build(560, true);
+    const open = build(560, {}, false, { open: true, revealed: true });
     const openButton = ofKind(open, "iconButton").find((node) => node.props["key"] === "details");
     const openRotate = ofKind(open, "frame").find((node) => node.props["key"] === "details-rotate");
     expect(openButton?.props["icon"]).toBe("chevron-down");
@@ -271,6 +274,22 @@ describe("one built card", () => {
     expect(openButton?.props["expanded"]).toBe(true);
     expect(openButton?.props["label"]).toBe("Hide details for Fixer, Fix the parser");
     expect(openRotate?.props["rotate"]).toBe(180);
+  });
+
+  it("mounts the details after the first open, and a closed mount adds no gap", () => {
+    const never = build(560);
+    expect(ofKind(never, "box").some((node) => node.props["key"] === "details")).toBe(false);
+
+    // Revealed but closed: the mount stays so the exit can fade, with the card's 1 pt gap taken
+    // back so the row measures as the collapsed card the wire's fixed metrics assume.
+    const closed = build(560, {}, false, { open: false, revealed: true });
+    const mount = ofKind(closed, "box").find((node) => node.props["key"] === "details");
+    expect(mount?.props["h"]).toBe(0);
+    expect(mount?.props["mt"]).toBe(-1);
+
+    const open = build(560, {}, false, { open: true, revealed: true });
+    expect(ofKind(open, "box").some((node) => node.props["key"] === "details")).toBe(false);
+    expect(texts(open)).toContain("Agent");
   });
 
   it("draws no metric the model does not carry", () => {
