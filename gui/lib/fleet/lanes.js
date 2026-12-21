@@ -78,6 +78,18 @@ const { tipHeightForRows, tipNode, tipPlacement, tipScrolls } = require("./tip.j
  */
 
 /**
+ * The 0.2.2 hints, one per scale. A segmented item has no hint of its own
+ * (`UiSegmentedItem`, opencode.d.ts:3862-3871), so the control's tooltip carries
+ * the active one.
+ *
+ * @type {Readonly<Record<LaneScale, string>>}
+ */
+const SCALE_HINTS = {
+  fit: "Whole session; older time is compressed",
+  detail: "True time scale; scroll for earlier work",
+};
+
+/**
  * @param {number} panelHeight
  * @returns {Readonly<{ min: number, max: number }>}
  */
@@ -1322,6 +1334,7 @@ function createLanesRegion(deps) {
               ui.segmented({
                 key: "lanes-scale",
                 label: "Time scale",
+                help: SCALE_HINTS[scale],
                 items: [
                   { id: "fit", key: "lanes-scale-fit", label: "Fit" },
                   { id: "detail", key: "lanes-scale-detail", label: "Detail" },

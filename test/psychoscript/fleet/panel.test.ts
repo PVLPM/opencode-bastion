@@ -221,6 +221,31 @@ describe("the Agent Fleet panel", () => {
     }
   });
 
+  it("carries the active time scale's hint on the scale control", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      seedDetailsFamily,
+    );
+    const scaleControl = (node: ReturnType<MountedPanel["render"]>) =>
+      ofKind(node, "segmented").find((control) => control.props["key"] === "lanes-scale");
+    expect(scaleControl(await draw(mounted))?.props["help"]).toBe(
+      "True time scale; scroll for earlier work",
+    );
+    // SAFETY: the control's declared change handler is the contract under test.
+    const change = scaleControl(mounted.render())?.props["onChange"] as (event: {
+      value: string;
+    }) => void;
+    change({ value: "fit" });
+    expect(scaleControl(mounted.render())?.props["help"]).toBe(
+      "Whole session; older time is compressed",
+    );
+  });
+
   it("toggles details on Enter at the disclosure and opens on Enter at the card body", async () => {
     const mounted = start(
       {
