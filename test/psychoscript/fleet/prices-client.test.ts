@@ -374,6 +374,8 @@ describe("createFleetPrices", () => {
     expect(client.prices(data, family)).toBeUndefined();
     // Each call is answered with the body pruned to what it asked, as the server serves it.
     network.resolve(1, { table: { "zz-gateway": GATEWAY_BODY } });
+    // One call answered, the other still out: the attempt is not over, so there is no table yet.
+    expect(client.prices(data, family)).toBeUndefined();
     network.resolve(0, { table: { anthropic: CANONICAL_BODY } });
     await settle();
 
@@ -587,6 +589,35 @@ describe("createFleetPrices", () => {
     // shared value never took it.
     expect(client.prices(fakeData(), family)).toEqual(PRICED);
     expect(network.calls()).toEqual([["openai"]]);
+  });
+
+  it("releases the attempt and redraws when filing an answer throws", async () => {
+    const network = fakeTransport();
+    network.answer({ table: BODY });
+    let redraws = 0;
+    const client = createClient(
+      network,
+      {
+        Memory: () => ({
+          Get: () => ({}),
+          Set: () => {
+            throw new Error("write failed");
+          },
+        }),
+      },
+      () => {
+        redraws += 1;
+      },
+    );
+    const family = [needingEstimate("ses_root", "openai")];
+
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    await settle();
+
+    // The shared write threw after the answer was filed locally, and the attempt still ends: a
+    // stuck guard would keep every later render off the wire and table-less.
+    expect(redraws).toBe(1);
+    expect(client.prices(fakeData(), family)).toEqual(PRICED);
   });
 
   it("keeps the body another window stored when this client's attempt fails later", async () => {

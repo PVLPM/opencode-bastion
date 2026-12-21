@@ -755,7 +755,7 @@ function createFleetData(ctx, spawn) {
      * @returns {boolean}
      */
     const current = () => rootID === root;
-    spawn(async () => {
+    const run = async () => {
       try {
         const answer = await Server.RequestAsync(
           "GET",
@@ -815,7 +815,15 @@ function createFleetData(ctx, spawn) {
           if (rootID !== null) readFamilyOf(rootID);
         }
       }
-    });
+    };
+    try {
+      spawn(run);
+    } catch (error) {
+      // A spawn that throws synchronously never runs the pass, so its own finally cannot release
+      // the guard; without this, one failed start would stop every later family read.
+      reading = false;
+      throw error;
+    }
   }
 
   /**

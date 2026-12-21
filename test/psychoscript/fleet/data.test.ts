@@ -471,6 +471,41 @@ describe("the family read", () => {
     expect(host.requests().filter((path) => path === FAMILY).length).toBe(4);
   });
 
+  it("reads again after a pass whose spawn threw", async () => {
+    const queue: Array<() => Promise<void>> = [];
+    const host = createStubHost({
+      settings: { agentFleet: true, resourceMonitor: false },
+      sessions: [session(ROOT, undefined)],
+      routed: ROOT,
+      hostWindows: 1,
+      holdStoreChanged: false,
+    });
+    host.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+    host.answer(FAMILY, page([], undefined));
+    let fail = true;
+    const data = createFleetData(host.ctx, (run) => {
+      if (fail) {
+        fail = false;
+        throw new Error("spawn failed");
+      }
+      queue.push(run);
+    });
+
+    // A scheduler that throws synchronously never runs the pass, so its own finally cannot
+    // release the read guard.
+    expect(() => data.start()).toThrow("spawn failed");
+    host.change(ROOT);
+    for (;;) {
+      const next = queue.shift();
+      if (next === undefined) break;
+      await next();
+    }
+
+    // The guard was released: the change was read instead of being swallowed as "already reading".
+    expect(host.requests().filter((path) => path === ROOT_GET).length).toBe(1);
+    expect(data.session.get(ROOT)?.title).toBe("Port the view");
+  });
+
   it("applies a family record only when the read that carried it commits", async () => {
     const { host, data, settle } = setup(familyOf());
     data.start();

@@ -332,7 +332,9 @@ function createFleetPrices(options) {
             () => undefined,
           ),
         );
-        void Promise.all(settled).then(() => {
+        // `allSettled` never rejects, and `finally` releases the guard even when filing an answer
+        // throws: a stuck `asking` would keep every later render off the wire and table-less.
+        void Promise.allSettled(settled).finally(() => {
           asking = false;
           options.onChange();
         });
