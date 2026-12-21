@@ -99,7 +99,9 @@ const ORIGIN =
 /**
  * A configured URL can carry credentials in its path or query; only its origin crosses the RPC.
  * The hand-written view has no `URL` global in its contract types, so this reads the origin's
- * scheme, host and port directly and drops userinfo, path, query and fragment.
+ * scheme, host and port directly and drops userinfo, path, query and fragment. A URL with no
+ * matchable origin - `file:` has none, and a malformed one has nothing safe to send - crosses as
+ * the string `null`, exactly what `new URL(url).origin` answers for a non-special scheme.
  *
  * @param {McpTarget} target
  * @returns {McpTarget}
@@ -109,9 +111,7 @@ function originOf(target) {
   const match = ORIGIN.exec(target.url);
   const scheme = match?.[1];
   const host = match?.[2];
-  if (scheme === undefined || host === undefined) {
-    return { ...target, url: target.url.split(/[?#]/u)[0] ?? target.url };
-  }
+  if (scheme === undefined || host === undefined) return { ...target, url: "null" };
   const port = match?.[3];
   const normalized = scheme.toLowerCase();
   const defaultPort =

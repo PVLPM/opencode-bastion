@@ -298,6 +298,8 @@ describe("createMonitorClient", () => {
                 url: "https://user:secret@example.com:8443/mcp?token=secret",
               },
               local: { type: "remote", url: "https://localhost:3000/mcp?token=secret" },
+              file: { type: "remote", url: "file:///home/alice/.config/opencode.json" },
+              broken: { type: "remote", url: "not a url /path?token=secret" },
             },
           },
           plugins: ["@scope/plugin@1.2.3", "https://example.com/plugins/other.git"],
@@ -322,6 +324,8 @@ describe("createMonitorClient", () => {
         client: "gui-1",
         config: {
           mcp: [
+            { name: "broken", url: "null" },
+            { name: "file", url: "null" },
             { name: "local", url: "https://localhost:3000" },
             { name: "remote", url: "https://later.example.com" },
           ],
