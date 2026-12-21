@@ -287,7 +287,7 @@ function tipNode(ui, placement, lines, at) {
             {
               key: `tip-value-scroll-${index}`,
               maxH: TEXT_MAX_HEIGHT,
-              scrollY: true,
+              scrollY: at.scrolls,
               focusable: at.scrolls,
               grow: 1,
               shrink: true,

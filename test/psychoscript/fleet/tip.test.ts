@@ -346,8 +346,19 @@ describe("the tip node", () => {
     expect(texts(node)).toEqual(["Task", "fix it"]);
     expect(keyed(node, "tip-value-scroll-0")?.props).toMatchObject({
       maxH: 144,
-      scrollY: true,
+      scrollY: false,
       focusable: false,
+    });
+
+    const long = tip.tipNode(
+      ui.ui,
+      placed,
+      [{ label: "Task", value: Array(10).fill("line").join("\n") }],
+      { scrolls: true, onHover: () => undefined },
+    );
+    expect(keyed(long, "tip-value-scroll-0")?.props).toMatchObject({
+      scrollY: true,
+      focusable: true,
     });
   });
 });
