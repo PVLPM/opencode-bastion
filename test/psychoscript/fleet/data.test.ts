@@ -558,6 +558,32 @@ describe("the family read", () => {
     expect(host.unanswered()).toEqual([]);
   });
 
+  it("commits nothing from a root GET a route change overtook", async () => {
+    const other = "ses_other";
+    const { host, data, settle } = setup({
+      sessions: [session(ROOT, undefined), session(other, undefined)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+        stub.answer(`/api/session/${other}`, answer({ id: other }));
+        stub.answer(nestedOf(other), page([], undefined));
+      },
+    });
+    host.answer(`/api/session/${other}/message?limit=200&order=desc`, page([], undefined));
+    // The route moves while the root's own record is still the request on the wire.
+    host.tap((path) => {
+      if (path === ROOT_GET) host.routeTo(other);
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // The old root answered, and neither its record nor its family list reached the adapter.
+    expect(data.session.get(ROOT)).toBeUndefined();
+    expect(host.requests()).not.toContain(FAMILY);
+    expect(data.family()?.root.id).toBe(other);
+    expect(host.unanswered()).toEqual([]);
+  });
+
   it("answers a session's own family root, whatever family the route shows", async () => {
     const other = "ses_other";
     const { host, data, settle } = setup({

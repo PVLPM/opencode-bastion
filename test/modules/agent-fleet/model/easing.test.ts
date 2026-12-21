@@ -20,6 +20,13 @@ describe("easeBezier", () => {
     expect(easeBezier(1.5)).toBe(1);
   });
 
+  it("follows the 0.2.2 curve at known points", () => {
+    // cubic-bezier(.45, 0, .2, 1), the stylesheet's own timing function, evaluated independently.
+    expect(easeBezier(0.25)).toBeCloseTo(0.187652, 5);
+    expect(easeBezier(0.5)).toBeCloseTo(0.762251, 5);
+    expect(easeBezier(0.75)).toBeCloseTo(0.958638, 5);
+  });
+
   it("climbs without ever going back or leaving the travel", () => {
     let previous = 0;
     for (let step = 1; step <= 100; step += 1) {
