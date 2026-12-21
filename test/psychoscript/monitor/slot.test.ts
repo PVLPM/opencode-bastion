@@ -999,6 +999,9 @@ describe("the session header slot", () => {
 
     expect(empty?.props.disabled).toBe(true);
     expect(texts(empty ?? null)).toEqual(expect.arrayContaining(["Agent harnesses", "—"]));
+    // Nothing to disclose, so no chevron: the 14 pt slot stays empty (header.tsx:230-239).
+    expect(ofKind(empty ?? null, "icon")).toHaveLength(0);
+    expect(atKey(empty ?? null, "chevron")?.props).toMatchObject({ w: 14, h: 14 });
   });
 
   it("draws no popover body before the first sample and closes the popover on dispose", async () => {

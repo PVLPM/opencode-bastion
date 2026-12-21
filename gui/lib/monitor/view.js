@@ -348,11 +348,15 @@ function groupNode(ui, group, tree) {
       onPress: toggle,
     },
     [
-      ui.icon(group.empty ? "chevron-right" : open ? "chevron-down" : "chevron-right", {
-        key: "chevron",
-        size: 14,
-        color: group.empty ? "icon-weaker" : "icon-weak",
-      }),
+      // An empty group keeps the chevron's 14 pt slot so its label stays in line, but has nothing
+      // to disclose: 0.2.2 draws no chevron there at all (header.tsx:230-239).
+      group.empty
+        ? ui.box({ key: "chevron", w: 14, h: 14 })
+        : ui.icon(open ? "chevron-down" : "chevron-right", {
+            key: "chevron",
+            size: 14,
+            color: "icon-weak",
+          }),
       ui.text(group.label, GROUP_NAME, { key: "label" }),
       columnFigure(ui, `group-${group.id}-cpu`, raw?.cpuPct, group.cpu, NUMBER, CPU_WIDTH),
       columnFigure(
