@@ -3,8 +3,21 @@
 
 const {
   DEFAULT_DETAIL_ZOOM,
+  DEFAULT_LANES_HEIGHT,
   DETAIL_ZOOMS,
+  EDGE_SLACK,
+  LANE_AXIS_HEIGHT,
+  LANE_BAR_HEIGHT,
+  LANE_BLOCK_HEIGHT,
+  LANE_BLOCK_INSET,
+  LANE_BLOCK_RADIUS,
+  LANE_HANDLE_HEIGHT,
   LANE_HEIGHT,
+  LANE_KEY_STEP,
+  LANE_LABEL_WIDTH,
+  LANE_PANEL_INSET,
+  LANES_RESERVED,
+  MIN_LANES_HEIGHT,
   formatDuration,
   laneGeometry,
   statusLabel,
@@ -66,22 +79,6 @@ const { tipHeightForRows, tipNode, tipPlacement } = require("./tip.js");
  *   tipText: (lane: LaneBox, block: BlockBox, i18n: ClockI18n | undefined) => string,
  * }>} RegionDeps
  */
-
-// The bundle exports LANE_HEIGHT and the zoom ladder, but not these GUI/CSS measurements. They
-// mirror agent-lanes.tsx:39-47 and styles.css; expanding the bundle is outside this task's scope.
-const LANE_AXIS_HEIGHT = 22;
-const LANE_LABEL_WIDTH = 92;
-const LANE_BLOCK_HEIGHT = 20;
-const LANE_BLOCK_INSET = 4;
-const LANE_BLOCK_RADIUS = 4;
-const LANE_HANDLE_HEIGHT = 9;
-const LANE_BAR_HEIGHT = 36;
-const MIN_LANES_HEIGHT = 96;
-const DEFAULT_LANES_HEIGHT = 176;
-const LANE_KEY_STEP = 24;
-const LANES_RESERVED = 160;
-const LANE_PANEL_INSET = 24;
-const EDGE_SLACK = 4;
 
 /**
  * @param {number} panelHeight

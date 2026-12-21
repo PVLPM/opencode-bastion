@@ -21,10 +21,16 @@ import {
   type LaneBox,
   type LaneScale,
   type LanesGeometry,
+  DEFAULT_LANES_HEIGHT,
+  EDGE_SLACK,
+  LANE_HEIGHT,
+  LANE_KEY_STEP,
+  LANES_RESERVED,
+  MIN_LANES_HEIGHT,
   laneGeometry,
   stepZoom,
-  LANE_HEIGHT,
 } from "../model/lane-geometry";
+export { MIN_LANES_HEIGHT } from "../model/lane-geometry";
 import { readZoom, writeZoom } from "./zoom-store";
 import { statusLabel } from "../model/status-words";
 import { LaneTip } from "./lane-tip";
@@ -36,15 +42,8 @@ export interface AgentLanesProps {
   readonly ui: Pick<Ui, "Icon" | "Tooltip">;
 }
 
-export const MIN_LANES_HEIGHT = 96;
-const DEFAULT_HEIGHT = 176;
-const KEY_STEP = 24;
-/** Room the cards keep above the region when it is dragged to its maximum. */
-const RESERVED = 160;
 /** Width used before the scroller has been measured. */
 const FALLBACK_VIEWPORT = 240;
-/** Absorbs fractional scrollLeft rounding: a view this close to the end counts as pinned. */
-const EDGE_SLACK = 4;
 
 const SCALE_OPTIONS: readonly { value: LaneScale; label: string; hint: string }[] = [
   { value: "fit", label: "Fit", hint: "Whole session; older time is compressed" },
@@ -282,7 +281,7 @@ export function AgentLanes(props: AgentLanesProps) {
   const uid = createUniqueId();
   const lanesID = `bn-lanes-${uid}`;
   const [open, setOpen] = createSignal(true);
-  const [height, setHeight] = createSignal(DEFAULT_HEIGHT);
+  const [height, setHeight] = createSignal(DEFAULT_LANES_HEIGHT);
   const [viewport, setViewport] = createSignal(FALLBACK_VIEWPORT);
   const [ready, setReady] = createSignal(false);
   const [drag, setDrag] = createSignal<{ y: number; height: number }>();
@@ -360,7 +359,7 @@ export function AgentLanes(props: AgentLanesProps) {
   const measure = () => {
     const host = region?.parentElement?.clientHeight ?? 0;
     if (host > 0) {
-      const limit = Math.max(MIN_LANES_HEIGHT, host - RESERVED);
+      const limit = Math.max(MIN_LANES_HEIGHT, host - LANES_RESERVED);
       setMaxHeight(limit);
       if (height() > limit) resize(limit);
     }
@@ -391,8 +390,8 @@ export function AgentLanes(props: AgentLanesProps) {
 
   const onKey = (event: KeyboardEvent) => {
     const steps = new Map([
-      ["ArrowUp", height() + KEY_STEP],
-      ["ArrowDown", height() - KEY_STEP],
+      ["ArrowUp", height() + LANE_KEY_STEP],
+      ["ArrowDown", height() - LANE_KEY_STEP],
       ["Home", MIN_LANES_HEIGHT],
       ["End", maxHeight()],
     ]);

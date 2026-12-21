@@ -1,8 +1,20 @@
 import type { AgentStatus, Handoff, LanesView } from "./types";
 
-/** Row metrics shared by the CSS (see `.bn-lanes`) and the connector paths. */
-const AXIS_HEIGHT = 22;
+/** Row and region metrics shared by the CSS, native views and connector paths. */
+export const LANE_AXIS_HEIGHT = 22;
 export const LANE_HEIGHT = 28;
+export const LANE_LABEL_WIDTH = 92;
+export const LANE_BLOCK_HEIGHT = 20;
+export const LANE_BLOCK_INSET = 4;
+export const LANE_BLOCK_RADIUS = 4;
+export const LANE_HANDLE_HEIGHT = 9;
+export const LANE_BAR_HEIGHT = 36;
+export const MIN_LANES_HEIGHT = 96;
+export const DEFAULT_LANES_HEIGHT = 176;
+export const LANE_KEY_STEP = 24;
+export const LANES_RESERVED = 160;
+export const LANE_PANEL_INSET = 24;
+export const EDGE_SLACK = 4;
 
 /** Inset of the time origin from the track's left edge, and room after the last block. */
 const START_PAD = 8;
@@ -125,7 +137,7 @@ export function fitScale(from: number, end: number, viewport: number): (time: nu
 }
 
 function laneCenter(index: number): number {
-  return AXIS_HEIGHT + index * LANE_HEIGHT + LANE_HEIGHT / 2;
+  return LANE_AXIS_HEIGHT + index * LANE_HEIGHT + LANE_HEIGHT / 2;
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -300,7 +312,7 @@ export function laneGeometry(
     inbound,
     sourceAgent: lanes[rootIndex]?.agent,
     width,
-    height: AXIS_HEIGHT + lanes.length * LANE_HEIGHT,
+    height: LANE_AXIS_HEIGHT + lanes.length * LANE_HEIGHT,
     span,
     nowX,
   };
