@@ -61,7 +61,10 @@ const SESSION_PREFIX = "/api/session";
  */
 
 /**
- * One item of the session list or the session get route: `Session.Info` with a public `location`.
+ * One item of the session list or the session get route: `Session.Info`, whose public `location`
+ * the 2.6.4 answers may omit altogether (carry-over 6: the mount that threw reading `directory`
+ * off that absence). Absent — and, at runtime, `null` or a shape with no string directory — is
+ * not a folder this window can name, so it stays absent all the way to the catalogs.
  *
  * @typedef {Readonly<{
  *   id: string,
@@ -69,7 +72,7 @@ const SESSION_PREFIX = "/api/session";
  *   title: string | undefined,
  *   agent: string | undefined,
  *   model: ModelRef | undefined,
- *   location: PublicLocation,
+ *   location: PublicLocation | null | undefined,
  *   cost: number,
  *   tokens: TokenCounts,
  *   time: Readonly<{ created: number, updated: number, idle: number | undefined }>,
@@ -104,7 +107,7 @@ const SESSION_PREFIX = "/api/session";
  *   title: string | undefined,
  *   agent: string | undefined,
  *   model: ModelRef | undefined,
- *   location: PublicLocation,
+ *   location: PublicLocation | undefined,
  *   cost: number,
  *   tokens: TokenCounts,
  *   time: Readonly<{ created: number, updated: number, idle: number | undefined }>,
@@ -230,19 +233,23 @@ function stampOf(message) {
 
 /**
  * One session's record from a `Session.Info` answer: the same fields, with the location narrowed to
- * the folder and the revert mark normalised to "none" when the server leaves it out.
+ * the folder and the revert mark normalised to "none" when the server leaves it out. A location the
+ * answer does not carry — absent, `null`, or without a string directory — narrows to nothing: the
+ * catalog reads answer nothing for it and the names fall back to the ids the record does carry.
  *
  * @param {SessionAnswer} info
  * @returns {Member}
  */
 function memberOf(info) {
+  const directory = info.location?.directory;
   return {
     id: info.id,
     parentID: info.parentID,
     title: info.title,
     agent: info.agent,
     model: info.model,
-    location: { directory: info.location.directory },
+    location:
+      Object.prototype.toString.call(directory) === "[object String]" ? { directory } : undefined,
     cost: info.cost,
     tokens: info.tokens,
     time: { created: info.time.created, updated: info.time.updated, idle: info.time.idle },
@@ -611,7 +618,8 @@ function createFleetData(ctx, spawn) {
     const answer = await Server.RequestAsync("GET", path);
     if (!answer.ok) return undefined;
     // SAFETY: the list route answers `{ data, cursor: { next?, previous? } }` (protocol
-    // session.ts:147-165), each item a `Session.Info` with a public `location`.
+    // session.ts:147-165), each item a `Session.Info`. Its `location` is public when it is there
+    // and absent on the 2.6.4 answers that threw (carry-over 6); `memberOf` is what narrows it.
     /** @type {PageAnswer<SessionAnswer>} */
     const body = answer.json;
     return { items: body.data.map(memberOf), next: body.cursor.next };
@@ -678,7 +686,9 @@ function createFleetData(ctx, spawn) {
    * @returns {readonly T[] | undefined}
    */
   function catalogOf(path, location) {
-    if (location === undefined) return undefined;
+    // A record with no folder to name has no catalog: absent, `null` and directory-less locations
+    // all read as nothing here, the one place the reads share.
+    if (Object.prototype.toString.call(location?.directory) !== "[object String]") return undefined;
     const query = "?location[directory]=" + encodeURIComponent(location.directory);
     return listAt(path + query, epoch + ":catalog:" + catalogVersion);
   }
@@ -741,8 +751,9 @@ function createFleetData(ctx, spawn) {
         );
         if (!current()) return;
         if (!answer.ok) return;
-        // SAFETY: the get route answers one `Session.Info` with a public `location`
-        // (protocol session.ts:279-300).
+        // SAFETY: the get route answers one `Session.Info` (protocol session.ts:279-300). It does
+        // not always carry a public `location` — the 2.6.4 mount this file once threw on read one
+        // with none — so the claim is narrowed by `memberOf`, not assumed here.
         /** @type {SessionAnswer} */
         const info = answer.json;
         const record = memberOf(info);

@@ -86,6 +86,8 @@ interface AnswerValues {
   readonly idle?: number;
   readonly outcome?: "succeeded" | "failed" | "interrupted";
   readonly revert?: Readonly<{ messageID: string }>;
+  /** The 2.6.4 get/list answers may carry no `location` at all; the throw that proved it is carry-over 6. */
+  readonly omitLocation?: boolean;
 }
 
 /** The usage counts a session's record or one completed turn carries. */
@@ -103,7 +105,7 @@ interface SessionWire {
   cost: number;
   tokens: Tokens;
   time: { created: number; updated: number; idle?: number };
-  location: { directory: string };
+  location?: { directory: string };
   parentID?: string;
   title?: string;
   agent?: string;
@@ -127,6 +129,7 @@ function answer(values: AnswerValues): Json {
   if (values.agent !== undefined) info.agent = values.agent;
   if (values.idle !== undefined) info.time = { created, updated: created, idle: values.idle };
   if (values.outcome !== undefined) info.outcome = values.outcome;
+  if (values.omitLocation === true) delete info.location;
   if (values.revert !== undefined) info.revert = { messageID: values.revert.messageID };
   // SAFETY: the wire answer is this file's own synthetic `Session.Info`, so its plain data is JSON.
   return info as unknown as Json;
@@ -359,6 +362,33 @@ describe("the family read", () => {
     expect(family?.children.map((child) => child.id)).toEqual([CHILD, "ses_child2"]);
     expect(family?.complete).toBe(true);
     expect(host.unanswered()).toEqual([]);
+  });
+
+  // Carry-over 6 (2.6.4): a direct mount of `createFleetData` logged `TypeError: Cannot read
+  // properties of undefined (reading 'directory')` once per window after `start()`, because the
+  // get and list answers carry no `location` to read a directory off. The read must settle with a
+  // usable member whose location is simply absent, and a catalog read for it must answer nothing.
+  it("tolerates a session record whose answer carries no location", async () => {
+    const { data, settle } = setup({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT, omitLocation: true }));
+        stub.answer(
+          FAMILY,
+          page([answer({ id: CHILD, parentID: ROOT, omitLocation: true })], undefined),
+        );
+        stub.answer(nestedOf(CHILD), page([], undefined));
+      },
+    });
+
+    data.start();
+    await settle();
+
+    const family = data.family();
+    expect(family?.root.id).toBe(ROOT);
+    expect(family?.root.location).toBeUndefined();
+    expect(family?.children[0]?.location).toBeUndefined();
+    expect(data.location.agent.list(family?.root.location)).toBeUndefined();
   });
 
   it("pages a descendant's transcript once, and counts its tokens with the family's", async () => {
