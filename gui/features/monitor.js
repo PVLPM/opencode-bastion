@@ -237,6 +237,9 @@ function register(ctx, deps) {
           history: client.history(),
           expanded,
           setExpanded,
+          // Structure is memoized per group and row; the numbers are drawn fresh on every sample,
+          // so an open row's tooltip is not rebuilt at 1 Hz.
+          memo: (key, version, build) => view.Memo(key, version, build),
           onHover: (entered) => {
             if (entered) popover.enterPopover();
             else popover.leavePopover();

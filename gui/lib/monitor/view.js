@@ -151,6 +151,22 @@ function columnFigure(ui, key, value, text, style, width) {
 }
 
 /**
+ * A memo whose builder always returns a node. The version is everything the built subtree reads:
+ * an unchanged version reuses the previous subtree, so a host tooltip inside it is not rebuilt.
+ *
+ * @param {Tree} tree
+ * @param {string} key
+ * @param {string | number | boolean | null | undefined} version
+ * @param {() => UiNode} build
+ * @returns {UiNode}
+ */
+function memoNode(tree, key, version, build) {
+  const node = tree.memo(key, version, build);
+  // SAFETY: every builder passed here returns a node; none of them returns null.
+  return /** @type {UiNode} */ (node);
+}
+
+/**
  * The shared width of the scale column: the longest label wins, as 0.2.2's `max-content` grid
  * column did. Both plots line up on it, and the 60 s axis is indented by it.
  *
@@ -273,6 +289,7 @@ function railColumns(ui, row) {
  *   groups: ReadonlyMap<string, GroupSample>,
  *   rows: ReadonlyMap<string, ComponentRow>,
  *   setExpanded: (ids: ReadonlySet<string>) => void,
+ *   memo: (key: string, version: string | number | boolean | null | undefined, build: () => UiNode | null) => UiNode | null,
  * }>} Tree
  */
 
@@ -288,24 +305,32 @@ function railColumns(ui, row) {
 function rowNode(ui, row, tree) {
   const [name, pid] = splitPid(row.label);
   const raw = tree.rows.get(row.key);
-  const label = ui.row(
-    {
-      key: "label",
-      align: "center",
-      gap: 0,
-      grow: 1,
-      shrink: true,
-      // 0.2.2 pads the row label by 14 pt before the rail, then 7 pt per level (styles.css:344,
-      // header.tsx:48-51); the detail line below already starts at the same offset.
-      pl: 14,
-      // 0.2.2 put the depth in the label's native title; a host tooltip is the native form here.
-      help: `${row.label} · depth ${row.depth}`,
-    },
-    [
-      ...railColumns(ui, row),
-      ui.text(name, ROW_NAME, { key: "name" }),
-      pid === undefined ? null : ui.text(pid, ROW_PID, { key: "pid" }),
-    ],
+  // The label's tooltip is the expensive part: it is rebuilt only when the label or its rail
+  // changes, never when a number does.
+  const label = memoNode(
+    tree,
+    `row-label-${row.key}`,
+    `${row.label}|${row.depth}|${row.last}|${row.guides.join("")}`,
+    () =>
+      ui.row(
+        {
+          key: "label",
+          align: "center",
+          gap: 0,
+          grow: 1,
+          shrink: true,
+          // 0.2.2 pads the row label by 14 pt before the rail, then 7 pt per level
+          // (styles.css:344, header.tsx:48-51); the detail line below starts at the same offset.
+          pl: 14,
+          // 0.2.2 put the depth in the label's native title; a host tooltip is the native form.
+          help: `${row.label} · depth ${row.depth}`,
+        },
+        [
+          ...railColumns(ui, row),
+          ui.text(name, ROW_NAME, { key: "name" }),
+          pid === undefined ? null : ui.text(pid, ROW_PID, { key: "pid" }),
+        ],
+      ),
   );
   const numbers =
     row.remote === true
@@ -330,11 +355,14 @@ function rowNode(ui, row, tree) {
         ];
   /** @type {UiNode[]} */
   const lines = [ui.row({ key: "line", align: "center", gap: COLUMN_GAP }, [label, ...numbers])];
-  if (row.detail !== undefined) {
+  const detail = row.detail;
+  if (detail !== undefined) {
     lines.push(
-      ui.row({ key: "detail", pl: 14 + Math.min(row.depth, MAX_DEPTH) * 7 }, [
-        ui.text(row.detail, DETAIL, { key: "text", help: row.detail, helpSide: "top" }),
-      ]),
+      memoNode(tree, `row-detail-${row.key}`, detail, () =>
+        ui.row({ key: "detail", pl: 14 + Math.min(row.depth, MAX_DEPTH) * 7 }, [
+          ui.text(detail, DETAIL, { key: "text", help: detail, helpSide: "top" }),
+        ]),
+      ),
     );
   }
   return ui.col({ key: `row-${row.key}`, gap: 0 }, lines);
@@ -375,15 +403,20 @@ function groupNode(ui, group, tree) {
     },
     [
       // An empty group keeps the chevron's 14 pt slot so its label stays in line, but has nothing
-      // to disclose: 0.2.2 draws no chevron there at all (header.tsx:230-239).
-      group.empty
-        ? ui.box({ key: "chevron", w: 14, h: 14 })
-        : ui.icon(open ? "chevron-down" : "chevron-right", {
-            key: "chevron",
-            size: 14,
-            color: "icon-weak",
-          }),
-      ui.text(group.label, GROUP_NAME, { key: "label" }),
+      // to disclose: 0.2.2 draws no chevron there at all (header.tsx:230-239). The chevron follows
+      // the group's structure - empty and open - not its numbers.
+      memoNode(tree, `group-chevron-${group.id}`, `${group.empty}|${open}`, () =>
+        group.empty
+          ? ui.box({ key: "chevron", w: 14, h: 14 })
+          : ui.icon(open ? "chevron-down" : "chevron-right", {
+              key: "chevron",
+              size: 14,
+              color: "icon-weak",
+            }),
+      ),
+      memoNode(tree, `group-label-${group.id}`, group.label, () =>
+        ui.text(group.label, GROUP_NAME, { key: "label" }),
+      ),
       columnFigure(ui, `group-${group.id}-cpu`, raw?.cpuPct, group.cpu, NUMBER, CPU_WIDTH),
       columnFigure(
         ui,
@@ -410,6 +443,7 @@ function groupNode(ui, group, tree) {
  *   setExpanded: (ids: ReadonlySet<string>) => void,
  *   onHover: (entered: boolean) => void,
  *   onEscape: () => void,
+ *   memo: (key: string, version: string | number | boolean | null | undefined, build: () => UiNode | null) => UiNode | null,
  * }>} ViewState
  */
 
@@ -429,6 +463,7 @@ function buildView(ui, state) {
     groups: new Map(state.sample.groups.map((group) => [group.id, group])),
     rows: new Map((state.sample.rows ?? []).map((row) => [row.key, row])),
     setExpanded: state.setExpanded,
+    memo: state.memo,
   };
   const cpu = windowSeries(state.history);
   const ram = memorySeries(state.history);

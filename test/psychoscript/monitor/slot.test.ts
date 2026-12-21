@@ -394,26 +394,30 @@ function wireSample(
 }
 
 /** Two OpenCode rows (one with a detail line) and one configured remote MCP row. */
-const WIRE_ROWS: readonly BastionJson[] = [
-  {
-    key: "process-1",
-    group: "opencode",
-    label: "Server · pid 101",
-    depth: 0,
-    memory: 256 * 1024 * 1024,
-    cpuPct: 12,
-  },
-  {
-    key: "process-2",
-    group: "opencode",
-    label: "Server + JS plugins (shared runtime)",
-    depth: 1,
-    memory: 64 * 1024 * 1024,
-    cpuPct: 3,
-    detail: "opencode-bastion",
-  },
-  { key: "process-3", group: "mcp", label: "remote-mcp", depth: 0, remote: true },
-];
+function wireRows(cpu1: number, cpu2: number): readonly BastionJson[] {
+  return [
+    {
+      key: "process-1",
+      group: "opencode",
+      label: "Server · pid 101",
+      depth: 0,
+      memory: 256 * 1024 * 1024,
+      cpuPct: cpu1,
+    },
+    {
+      key: "process-2",
+      group: "opencode",
+      label: "Server + JS plugins (shared runtime)",
+      depth: 1,
+      memory: 64 * 1024 * 1024,
+      cpuPct: cpu2,
+      detail: "opencode-bastion",
+    },
+    { key: "process-3", group: "mcp", label: "remote-mcp", depth: 0, remote: true },
+  ];
+}
+
+const WIRE_ROWS = wireRows(12, 3);
 
 /**
  * The shape `GET /api/config` answers: configuration documents, each with an `info` object, plus
@@ -508,6 +512,8 @@ interface Harness {
   readonly popoverCloses: () => number;
   readonly isPopoverOpen: () => boolean;
   readonly storedGroups: () => readonly string[];
+  /** How many times the host stub built the memo at `key`. */
+  readonly memoBuilds: (key: string) => number;
   readonly failSubscribe: () => void;
   readonly dispose: () => void;
 }
@@ -683,8 +689,23 @@ function harness(options: HarnessOptions = {}): Harness {
   if (spec === undefined) throw new Error("the slot was not registered");
   const popoverSpec = popoverSpecs[0];
   if (popoverSpec === undefined) throw new Error("the popover was not registered");
-  // The stub always builds: these tests read what a draw produces, not when the host skips one.
-  const view: View = { Memo: (_key, _version, build) => build() };
+  // The stub caches like the host: a memo rebuilds only when its version changes, and the test can
+  // count those builds.
+  const memoCache = new Map<
+    string,
+    { readonly version: MemoVersion; readonly node: Node | null }
+  >();
+  const memoBuilds = new Map<string, number>();
+  const view: View = {
+    Memo: (key, version, build) => {
+      const known = memoCache.get(key);
+      if (known !== undefined && known.version === version) return known.node;
+      memoBuilds.set(key, (memoBuilds.get(key) ?? 0) + 1);
+      const node = build();
+      memoCache.set(key, { version, node });
+      return node;
+    },
+  };
   return {
     settings,
     tasks,
@@ -710,6 +731,7 @@ function harness(options: HarnessOptions = {}): Harness {
     popoverCloses: () => popoverCloses,
     isPopoverOpen: () => popoverOpen,
     storedGroups: () => storedGroups ?? [],
+    memoBuilds: (key) => memoBuilds.get(key) ?? 0,
     failSubscribe: () => {
       failing = true;
     },
@@ -1049,6 +1071,22 @@ describe("the session header slot", () => {
     // A remote MCP row has no numbers; its note spans both columns and ends at the same edge.
     const remote = nodes.find((node) => String(node.props.key).endsWith("-remote"));
     expect(remote?.props).toMatchObject({ w: 44 + 6 + 58, textAlign: "end" });
+  });
+
+  it("does not rebuild an open row's label when only its numbers change", async () => {
+    const page = await sampledPage({ groups: ["opencode"] });
+    page.renderPopover();
+    expect(page.memoBuilds("row-label-process-2")).toBe(1);
+    expect(page.memoBuilds("group-chevron-opencode")).toBe(1);
+
+    page.emit(wireSample(3, 30, 512 * 1024 * 1024, wireRows(40, 9)));
+    const second = page.renderPopover();
+
+    // The row's label (and its host tooltip) and the group's chevron are reused; only the small
+    // number nodes are drawn again.
+    expect(page.memoBuilds("row-label-process-2")).toBe(1);
+    expect(page.memoBuilds("group-chevron-opencode")).toBe(1);
+    expect(texts(second)).toContain("9.0%");
   });
 
   it("keeps an empty group listed, disabled and childless", async () => {
