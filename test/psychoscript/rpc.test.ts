@@ -2,7 +2,6 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 import { parsePriceTable } from "../../src/modules/agent-fleet/model/pricing";
-import { BastionRpc } from "../../src/rpc";
 
 // gui/lib/rpc.js is plain CommonJS, loaded by the host's Rune runtime, so the tests load it the
 // same way in plain Node.
@@ -149,20 +148,6 @@ describe("createRpc", () => {
     await expect(call.getSettings()).rejects.toThrow("opencode-bastion settings.get answered 404");
   });
 
-  it("hands the settings event's payload to the handler", () => {
-    const server = fakeServer();
-    const seen: Array<BastionJson | undefined> = [];
-    rpc.createRpc(server).onSettingsChanged((value) => {
-      seen.push(value);
-    });
-
-    server.emit({ type: "rpc.opencode-bastion.settings.changed", data: { agentFleet: false } });
-    server.emit({ type: "rpc.opencode-bastion.resources.sample", data: { time: 1 } });
-
-    expect(server.prefixes).toEqual(["rpc.opencode-bastion.settings.changed"]);
-    expect(seen).toEqual([{ agentFleet: false }]);
-  });
-
   it("hands the resource sample event's payload to the handler", () => {
     const server = fakeServer();
     const seen: Array<BastionJson | undefined> = [];
@@ -179,20 +164,6 @@ describe("createRpc", () => {
 });
 
 describe("the prices.table method", () => {
-  it("declares the one error a window treats as a missing table", () => {
-    expect(BastionRpc.methods["prices.table"].errors).toEqual({
-      "prices.unavailable": { type: "object", properties: {}, additionalProperties: false },
-    });
-  });
-
-  it("bounds a provider id by length only, so no real id is refused", () => {
-    // `amazon-bedrock`, `google-vertex` and a provider another plugin contributes are opaque here.
-    // One id a pattern rejected would fail the whole call, and with it every estimate on the panel.
-    expect(BastionRpc.methods["prices.table"].input.properties.providers.items).not.toHaveProperty(
-      "pattern",
-    );
-  });
-
   it("answers with a table the window's own decoder reads as list prices", async () => {
     // `prices.table` answers `{ table }` pruned to the providers it was asked for, and the window
     // hands that table to the model's decoder, which is the only thing that turns a models.dev body

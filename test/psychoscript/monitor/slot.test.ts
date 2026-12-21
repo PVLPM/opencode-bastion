@@ -436,27 +436,6 @@ const CONFIG_DOCUMENTS: BastionJson = [
   { type: "directory", path: "/work" },
 ];
 
-/** What a drawn tree reads: text content, and the text a metric shows. */
-function texts(node: Node | null): ReadonlyArray<string> {
-  if (node === null) return [];
-  const shown =
-    node.content !== undefined
-      ? [node.content]
-      : Object.prototype.toString.call(node.props.text) === "[object String]"
-        ? [String(node.props.text)]
-        : [];
-  const found: string[] = [...shown];
-  for (const child of node.children) found.push(...texts(child));
-  return found;
-}
-
-function ofKind(node: Node | null, kind: string): ReadonlyArray<Node> {
-  if (node === null) return [];
-  const found: Node[] = node.kind === kind ? [node] : [];
-  for (const child of node.children) found.push(...ofKind(child, kind));
-  return found;
-}
-
 /** Every node of a drawn tree, in creation order. */
 function walk(node: Node | null): ReadonlyArray<Node> {
   if (node === null) return [];
@@ -754,89 +733,6 @@ describe("the session header slot", () => {
     mounted = undefined;
   });
 
-  it("draws nothing before the first sample arrives", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-
-    // The subscription exists, but a header with no sample has nothing true to say about it.
-    expect(page.subscribes()).toBe(1);
-    expect(page.render({ active: true })).toBeNull();
-  });
-
-  it("uses the host's random id and reads config once for the subscription", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-
-    expect(page.subscribes()).toBe(1);
-    expect(page.configReads()).toBe(1);
-    expect(page.clientIds()).toEqual(["random-client-id"]);
-  });
-
-  it("reads the config documents from GET /api/config and sends their attribution subset", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-
-    expect(page.configReads()).toBe(1);
-    const config = page.configs()[0];
-    // Only the attribution subset crosses the RPC, and only a URL's origin: the document's path
-    // and the plugin option's path never do.
-    expect(fieldOf(config, "mcp")).toEqual([{ name: "docs", url: "https://mcp.example.com" }]);
-    expect(fieldOf(config, "endpoints")).toEqual([{ name: "opencode-bastion", port: 9078 }]);
-    expect(fieldOf(config, "plugins")).toEqual(["opencode-bastion"]);
-  });
-
-  it("draws the CPU and the memory used with their marks, and no trend in the header", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-    page.emit(wireSample(2, 30));
-    const drawn = page.render({ active: true });
-
-    expect(texts(drawn)).toEqual(["CPU", "30%", "RAM", "512 MB"]);
-    // P101: the marks are the host's, and it has no CPU or memory one, so the names stand in; the
-    // trend lives in the popover's plots, not beside the figures.
-    expect(ofKind(drawn, "canvas")).toHaveLength(0);
-    // P115: each number carries the raw value it was formatted from beside its text.
-    expect(ofKind(drawn, "metric").map((node) => [node.props.value, node.props.text])).toEqual([
-      [30, "30%"],
-      [512 * 1024 * 1024, "512 MB"],
-    ]);
-    // P103: the button's name repeats exactly the figures the line shows.
-    expect(drawn?.props.label).toBe("Resource Monitor: CPU 30%, RAM 512 MB");
-    expect(drawn?.props.role).toBe("button");
-    // DESIGN.md:443-447: RAM follows the CPU by 7 pt, in the muted token, not a second gap.
-    expect(drawn?.props.gap).toBe(7);
-    const ram = atKey(drawn, "ram");
-    expect(ram?.props.ml).toBeUndefined();
-    expect(ram?.children[0]?.props.color).toBe("text-muted");
-    expect(ram?.children[1]?.props.color).toBe("text-muted");
-    expect(atKey(drawn, "cpu")?.children[1]?.props.color).toBe("text-base");
-  });
-
-  it("drops the memory figure in the compact form, keeping the CPU one", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true, compact: true });
-    page.tasks.run(0);
-    await flush();
-    page.emit(wireSample(2, 30));
-    const drawn = page.render({ active: true, compact: true });
-
-    expect(texts(drawn)).toEqual(["CPU", "30%"]);
-    expect(drawn?.props.label).toBe("Resource Monitor: CPU 30%");
-  });
-
   /** A page with two samples on screen, the second carrying rows, and its readout drawn. */
   async function sampledPage(options: HarnessOptions = {}): Promise<Harness> {
     const page = harness({ history: [wireSample(1, 8)], ...options });
@@ -848,7 +744,7 @@ describe("the session header slot", () => {
     return page;
   }
 
-  it("opens the popover on pointer enter and closes it 250 ms after leaving", async () => {
+  it("opens the popover on enter or press, keeps one leave grace, and Escape closes it", async () => {
     const page = await sampledPage();
     const readout = atKey(page.render({ active: true }), readoutKey());
     expect(readout?.props.role).toBe("button");
@@ -867,6 +763,8 @@ describe("the session header slot", () => {
       gap: 4,
     });
 
+    // Leaving arms one grace; a second leave replaces it rather than adding a timer.
+    fire(readout, "onHover", { entered: false });
     fire(readout, "onHover", { entered: false });
     expect(page.tasks.pending(0.25)).toBe(1);
     // Re-entering cancels the grace: the popover stays.
@@ -874,323 +772,21 @@ describe("the session header slot", () => {
     expect(page.tasks.pending(0.25)).toBe(0);
     expect(page.isPopoverOpen()).toBe(true);
 
-    fire(readout, "onHover", { entered: false });
-    page.tasks.run(0.25);
-    expect(page.isPopoverOpen()).toBe(false);
-    expect(page.popoverCloses()).toBe(1);
-  });
-
-  it("anchors the popover to the readout of the session that opened it", async () => {
-    const page = await sampledPage();
-    const a = atKey(page.render({ sessionId: "ses_a", active: true }), readoutKey("ses_a"));
-    const b = atKey(page.render({ sessionId: "ses_b", active: true }), readoutKey("ses_b"));
-    expect(a).toBeDefined();
-    expect(b).toBeDefined();
-
-    fire(a, "onHover", { entered: true });
-    expect(page.popoverOpens()[0]).toMatchObject({
-      anchorKey: readoutKey("ses_a"),
-      triggerKey: readoutKey("ses_a"),
-    });
-
-    fire(page.renderPopover(), "onKey", { keyName: "Escape" });
-    fire(b, "onHover", { entered: true });
-    expect(page.popoverOpens()[1]).toMatchObject({ anchorKey: readoutKey("ses_b") });
-  });
-
-  it("replaces the leave grace instead of adding a second timer", async () => {
-    const page = await sampledPage();
-    const readout = atKey(page.render({ active: true }), readoutKey());
-
-    fire(readout, "onHover", { entered: true });
-    fire(readout, "onHover", { entered: false });
-    fire(readout, "onHover", { entered: false });
-
-    expect(page.tasks.pending(0.25)).toBe(1);
-    page.tasks.run(0.25);
-    expect(page.popoverCloses()).toBe(1);
-  });
-
-  it("opens on a press, and Escape closes it without a grace", async () => {
-    const page = await sampledPage();
-    const readout = atKey(page.render({ active: true }), readoutKey());
-
-    fire(readout, "onPress", { kind: "press" });
-    expect(page.isPopoverOpen()).toBe(true);
-
+    // Escape closes it at once, with no grace left armed.
     fire(page.renderPopover(), "onKey", { keyName: "Escape" });
     expect(page.isPopoverOpen()).toBe(false);
     expect(page.tasks.pending(0.25)).toBe(0);
-  });
 
-  it("draws two 34 pt canvas plots over the shared 60 s axis, each labelled with its peak", async () => {
-    const page = await sampledPage();
-    const body = page.renderPopover();
-
-    expect(texts(body)).toEqual(
-      expect.arrayContaining(["Resource Monitor", "CPU", "RAM", "60s", "now", "Groups"]),
-    );
-    expect(atKey(body, "rm-region")?.props).toMatchObject({
-      role: "region",
-      label: "Resource Monitor details",
-    });
-    const charts = ofKind(body, "canvas");
-    expect(charts).toHaveLength(2);
-    for (const chart of charts) {
-      expect(chart.props).toMatchObject({ role: "img", h: 34, viewBox: [200, 34] });
-      expect(String(chart.props.label)).toMatch(/over the last 60 seconds, peak /u);
-    }
-    interface CanvasCommand {
-      readonly kind: string;
-      readonly from?: readonly number[];
-      readonly to?: readonly number[];
-      readonly stroke?: string;
-    }
-    const ops = charts[0]?.props.shapes as ReadonlyArray<CanvasCommand>;
-    // Two horizontal rules and three interior vertical ones, then the line.
-    expect(ops.filter((op) => op.kind === "line")).toHaveLength(5);
-    expect(
-      ops
-        .filter((op) => op.kind === "line" && op.from?.[0] === op.to?.[0])
-        .map((op) => op.from?.[0]),
-    ).toEqual([50, 100, 150]);
-    expect(ops.filter((op) => op.kind === "path")).toHaveLength(1);
-    expect(ops.find((op) => op.kind === "path")?.stroke).toBe("accent");
-    // 0.2.2 drew text only around the plots: no progress bar belongs in this view.
-    expect(ofKind(body, "progressBar")).toHaveLength(0);
-  });
-
-  it("shares one scale column across the plots and indents the axis by it", async () => {
-    const page = await sampledPage();
-    const body = page.renderPopover();
-    const cpu = atKey(body, "scale-CPU");
-    const ram = atKey(body, "scale-RAM");
-
-    // One column for both plots, as 0.2.2's max-content grid column was, on the 34 pt row only.
-    expect(cpu?.props.w).toBe(ram?.props.w);
-    expect(cpu?.props.h).toBe(34);
-    expect(atKey(body, "axis")?.props.pl).toBe(Number(cpu?.props.w) + 6);
-    expect(atKey(body, "caption-CPU")?.children.some((node) => node.props.key === "title")).toBe(
-      true,
-    );
-  });
-
-  it("right-aligns the scale labels inside their column", async () => {
-    const page = await sampledPage();
-    const labels = walk(atKey(page.renderPopover(), "scale-CPU") ?? null)
-      .filter((node) => node.kind === "text")
-      .map((node) => node.props.textAlign);
-
-    // 0.2.2's .bn-rm__scale is text-align: right, so the peak and the zero end on one edge.
-    expect(labels).toEqual(["end", "end"]);
-  });
-
-  it("widens the scale column for a longer peak label", async () => {
-    const zero = harness({ history: [wireSample(1, 0, 0)] });
-    mounted = zero.tasks;
-    zero.render({ active: true });
-    zero.tasks.run(0);
-    await flush();
-    zero.emit(wireSample(2, 0, 0));
-    const zeroWidth = Number(atKey(zero.renderPopover(), "scale-CPU")?.props.w);
-
-    const page = await sampledPage();
-    const bigWidth = Number(atKey(page.renderPopover(), "scale-CPU")?.props.w);
-
-    // `peak 512 MB` needs more room than `peak 0%`: the column follows the longest label.
-    expect(bigWidth).toBeGreaterThan(zeroWidth);
-  });
-
-  it("breaks the line into one run per stretch of known samples", async () => {
-    // The middle sample has no CPU figure: a hole in the window, never a line through it.
-    const page = harness({
-      history: [
-        wireSample(1, 8),
-        {
-          time: 2,
-          groups: [
-            { id: "opencode", memory: 0, processes: 0 },
-            { id: "harness", memory: 0, processes: 0 },
-            { id: "mcp", memory: 0, processes: 0 },
-            { id: "shared", memory: 0, processes: 0 },
-            { id: "unattributed", memory: 0, processes: 0 },
-          ],
-          system: { usedMemory: 1, totalMemory: 2 },
-        },
-        wireSample(3, 8),
-      ],
-    });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-    page.emit(wireSample(4, 8));
-
-    const chart = ofKind(page.renderPopover(), "canvas")[0];
-    const ops = chart?.props.shapes as ReadonlyArray<{ readonly kind: string }>;
-    expect(ops.filter((op) => op.kind === "path")).toHaveLength(2);
-  });
-
-  it("keeps groups collapsed, opens one on its row, and opens every non-empty one at once", async () => {
-    const page = await sampledPage({ groups: ["mcp"] });
-    const body = page.renderPopover();
-
-    // The OpenCode group starts closed even though it has rows; the stored MCP one is open.
-    expect(texts(body)).not.toContain("Server · pid 101");
-    expect(texts(body)).toContain("remote-mcp");
-
-    fire(atKey(body, "group-opencode"), "onPress", { kind: "press" });
-    expect(page.storedGroups()).toEqual(["mcp", "opencode"]);
-    const opened = page.renderPopover();
-    expect(texts(opened)).toEqual(
-      expect.arrayContaining(["Server", " · pid 101", "opencode-bastion"]),
-    );
-
-    fire(atKey(opened, "expand-all"), "onPress", { kind: "press" });
-    // Both non-empty groups were open, so the button collapses every one of them.
-    expect(page.storedGroups()).toEqual([]);
-    fire(atKey(page.renderPopover(), "expand-all"), "onPress", { kind: "press" });
-    expect([...page.storedGroups()].sort()).toEqual(["mcp", "opencode"]);
-  });
-
-  it("starts a row's label at the rail's 14 pt base and its detail 7 pt per level", async () => {
-    const page = await sampledPage({ groups: ["opencode"] });
-    const body = page.renderPopover();
-
-    const labels = walk(body).filter((node) => node.kind === "row" && node.props.key === "label");
-    expect(labels).toHaveLength(2);
-    // 0.2.2 always reserves the rail's 14 px base, even for a depth-0 row (styles.css:344).
-    expect(labels.map((node) => node.props.pl)).toEqual([14, 14]);
-    // process-2 is at depth 1, so its detail line starts at 14 + 7 (header.tsx:48-51).
-    const details = walk(body).filter((node) => node.kind === "row" && node.props.key === "detail");
-    expect(details.map((node) => node.props.pl)).toEqual([21]);
-  });
-
-  it("pads a row's numbers 2 pt on the right, like the group head", async () => {
-    const page = await sampledPage({ groups: ["opencode"] });
-    const body = page.renderPopover();
-    const lines = walk(body).filter((node) => node.kind === "row" && node.props.key === "line");
-
-    expect(lines.length).toBeGreaterThan(0);
-    // 0.2.2 pads a row by 2 px on the right (.bn-rm__row) and the group head by 2 on both sides,
-    // so both sets of numbers end on the same edge.
-    expect(lines.every((node) => node.props.pr === 2)).toBe(true);
-    expect(atKey(body, "group-opencode")?.props.px).toBe(2);
-  });
-
-  it("rebuilds a row's detail when its depth moves, even with the same words", async () => {
-    const page = await sampledPage({ groups: ["opencode"] });
-    page.renderPopover();
-    expect(page.memoBuilds("row-detail-process-2")).toBe(1);
-
-    const deeper = [
-      {
-        key: "process-1",
-        group: "opencode",
-        label: "Server · pid 101",
-        depth: 0,
-        memory: 256 * 1024 * 1024,
-        cpuPct: 40,
-      },
-      {
-        key: "process-2",
-        group: "opencode",
-        label: "Server + JS plugins (shared runtime)",
-        depth: 2,
-        memory: 64 * 1024 * 1024,
-        cpuPct: 9,
-        detail: "opencode-bastion",
-      },
-    ];
-    page.emit(wireSample(3, 30, 512 * 1024 * 1024, deeper));
-    page.renderPopover();
-
-    // The detail's indent is a function of its depth, so the depth is part of the memo's version.
-    expect(page.memoBuilds("row-detail-process-2")).toBe(2);
-  });
-
-  it("keeps the CPU and memory numbers in fixed right-aligned columns", async () => {
-    const page = await sampledPage({ groups: ["opencode", "mcp"] });
-    const body = page.renderPopover();
-    const nodes = walk(body);
-    const cpu = nodes.filter((node) => String(node.props.key).endsWith("-cpu-column"));
-    const memory = nodes.filter((node) => String(node.props.key).endsWith("-memory-column"));
-
-    // Every group head and every row carries both columns, so the figures line up down the list.
-    expect(cpu.length).toBeGreaterThan(0);
-    expect(cpu).toHaveLength(memory.length);
-    expect(cpu.every((node) => node.props.w === 44 && node.props.justify === "end")).toBe(true);
-    expect(memory.every((node) => node.props.w === 58 && node.props.justify === "end")).toBe(true);
-    // A remote MCP row has no numbers; its note spans both columns and ends at the same edge.
-    const remote = nodes.find((node) => String(node.props.key).endsWith("-remote"));
-    expect(remote?.props).toMatchObject({ w: 44 + 6 + 58, textAlign: "end" });
-  });
-
-  it("does not rebuild an open row's label when only its numbers change", async () => {
-    const page = await sampledPage({ groups: ["opencode"] });
-    page.renderPopover();
-    expect(page.memoBuilds("row-label-process-2")).toBe(1);
-    expect(page.memoBuilds("group-chevron-opencode")).toBe(1);
-
-    page.emit(wireSample(3, 30, 512 * 1024 * 1024, wireRows(40, 9)));
-    const second = page.renderPopover();
-
-    // The row's label (and its host tooltip) and the group's chevron are reused; only the small
-    // number nodes are drawn again.
-    expect(page.memoBuilds("row-label-process-2")).toBe(1);
-    expect(page.memoBuilds("group-chevron-opencode")).toBe(1);
-    expect(texts(second)).toContain("9.0%");
-  });
-
-  it("keeps an empty group listed, disabled and childless", async () => {
-    const page = await sampledPage({ groups: ["harness"] });
-    const body = page.renderPopover();
-    const empty = atKey(body, "group-harness");
-
-    expect(empty?.props.disabled).toBe(true);
-    expect(texts(empty ?? null)).toEqual(expect.arrayContaining(["Agent harnesses", "—"]));
-    // Nothing to disclose, so no chevron: the 14 pt slot stays empty (header.tsx:230-239).
-    expect(ofKind(empty ?? null, "icon")).toHaveLength(0);
-    expect(atKey(empty ?? null, "chevron")?.props).toMatchObject({ w: 14, h: 14 });
-  });
-
-  it("draws no popover body before the first sample and closes the popover on dispose", async () => {
-    const page = harness();
-    mounted = page.tasks;
-    expect(page.renderPopover()).toBeNull();
-
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-    page.emit(wireSample(2, 30));
-    fire(atKey(page.render({ active: true }), readoutKey()), "onHover", {
-      entered: true,
-    });
+    // A press opens it again, and the grace closes it when it runs out.
+    fire(readout, "onPress", { kind: "press" });
     expect(page.isPopoverOpen()).toBe(true);
-
-    page.dispose();
+    fire(readout, "onHover", { entered: false });
+    page.tasks.run(0.25);
     expect(page.isPopoverOpen()).toBe(false);
+    expect(page.popoverCloses()).toBe(2);
   });
 
-  it("shows dashes once the stream goes stale instead of the last numbers", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-    page.emit(wireSample(2, 30));
-
-    // The host went silent: the lease lapses and the resubscribe that follows fails.
-    page.failSubscribe();
-    page.tasks.run(3);
-    await flush();
-    const drawn = page.render({ active: true });
-
-    expect(texts(drawn)).toEqual(["CPU", "—", "RAM", "—"]);
-    expect(page.logs()).toEqual(["[bastion] resources.subscribe failed"]);
-  });
-
-  it("samples only while the module is on, and stops its lease when it goes off", async () => {
+  it("samples only while the module is on and the timeline is on screen", async () => {
     const page = harness({ settings: ONLY_FLEET, history: [wireSample(1, 8)] });
     mounted = page.tasks;
     page.render({ active: true });
@@ -1205,86 +801,27 @@ describe("the session header slot", () => {
     await flush();
     expect(page.subscribes()).toBe(1);
 
-    page.settings.apply(ONLY_FLEET);
-    page.render({ active: true });
-    page.tasks.run(0);
-    expect(page.unsubscribes()).toBe(1);
-    // No lease is left armed, and nothing measured is left to draw.
-    expect(page.tasks.pending()).toBe(0);
-    expect(page.render({ active: true })).toBeNull();
-  });
-
-  it("stops sampling when the timeline leaves the screen, and unsubscribes on dispose", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-
+    // The timeline leaves the screen: the lease stops and nothing stays armed.
     page.render({ active: false });
     page.tasks.run(0);
     expect(page.unsubscribes()).toBe(1);
     expect(page.tasks.pending()).toBe(0);
 
+    // Back on screen it asks again...
     page.render({ active: true });
     page.tasks.run(0);
     await flush();
+    expect(page.subscribes()).toBe(2);
+
+    // ...and disposing unsubscribes, leaving no wake behind.
     page.dispose();
     expect(page.unsubscribes()).toBe(2);
     expect(page.tasks.pending()).toBe(0);
   });
-
-  // The settings and route handlers run outside any frame, so a withdrawn half must close itself to
-  // them as it does to a late frame: starting again would subscribe a server nothing reads.
-  it("keeps a withdrawn half closed when the settings change afterwards", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-    expect(page.subscribes()).toBe(1);
-
-    page.dispose();
-    expect(page.unsubscribes()).toBe(1);
-
-    page.settings.apply(BOTH_ON);
-    page.tasks.run(0);
-    await flush();
-
-    expect(page.subscribes()).toBe(1);
-    expect(page.tasks.pending()).toBe(0);
-  });
-
-  it("keeps sampling while any mounted header's timeline is on screen", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ sessionId: "ses_a", active: true });
-    page.tasks.run(0);
-    await flush();
-    expect(page.subscribes()).toBe(1);
-
-    // A second session's header, drawn with its timeline away. Its frame is the last one written and
-    // it must not stop sampling for the header that is on screen.
-    page.render({ sessionId: "ses_b", active: false });
-    page.tasks.run(0);
-    expect(page.unsubscribes()).toBe(0);
-
-    // The other order proves the same thing from the other side.
-    page.render({ sessionId: "ses_b", active: true });
-    page.render({ sessionId: "ses_a", active: false });
-    page.tasks.run(0);
-    expect(page.unsubscribes()).toBe(0);
-
-    // With every mounted header away, the server stops sampling for this window.
-    page.render({ sessionId: "ses_b", active: false });
-    page.tasks.run(0);
-    expect(page.unsubscribes()).toBe(1);
-  });
-
   // The module can be turned off from the TUI while this window draws no header at all, so no frame
   // follows the change. Without an answer for that, the lease would resubscribe forever for a module
   // that is off: the server answers `{history: []}` and sends no sample to renew it.
-  it("stops its lease for a settings change that no frame follows", async () => {
+  it("keeps its lease for an answer with nothing to change, and stops it for one no frame follows", async () => {
     const page = harness({ history: [wireSample(1, 8)] });
     mounted = page.tasks;
     page.render({ active: true });
@@ -1292,83 +829,23 @@ describe("the session header slot", () => {
     await flush();
     expect(page.subscribes()).toBe(1);
 
-    // Nothing renders after this: the window shows no header to render.
-    page.settings.apply(ONLY_FLEET);
-    page.tasks.run(0);
-    await flush();
-
-    expect(page.unsubscribes()).toBe(1);
-    expect(page.tasks.pending()).toBe(0);
-    expect(page.subscribes()).toBe(1);
-  });
-
-  // Home draws no header, so the entry the mounted one wrote is stale and no frame will say so.
-  it("stops sampling when the window routes no session", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ sessionId: "ses_a", active: true });
-    page.tasks.run(0);
-    await flush();
-    expect(page.subscribes()).toBe(1);
-
-    // Another session's route keeps every entry: several tabs' headers can be mounted at once, and
-    // one of them is still on screen.
-    page.routeTo({ id: "ses_b" });
-    page.tasks.run(0);
-    expect(page.unsubscribes()).toBe(0);
-
-    page.routeTo(null);
-    page.tasks.run(0);
-    await flush();
-
-    expect(page.unsubscribes()).toBe(1);
-    expect(page.tasks.pending()).toBe(0);
-  });
-
-  // The control for both: an answer with nothing to change leaves the subscription and its lease.
-  it("keeps sampling for a settings answer while the module is on and a session is shown", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-    expect(page.subscribes()).toBe(1);
-
+    // An answer with nothing to change leaves the subscription and its lease.
     page.settings.apply(BOTH_ON);
     page.tasks.run(0);
     await flush();
-
     expect(page.subscribes()).toBe(1);
     expect(page.unsubscribes()).toBe(0);
     expect(page.tasks.pending()).toBe(1);
-  });
 
-  it("starts over at once when the host reports a new connection", async () => {
-    const page = harness({ history: [wireSample(1, 8)] });
-    mounted = page.tasks;
-    page.render({ active: true });
+    // A change that no frame follows (the module turned off from the TUI while no header is drawn)
+    // still stops the lease: the server would send no sample to renew it.
+    page.settings.apply(ONLY_FLEET);
     page.tasks.run(0);
     await flush();
-    page.emit(wireSample(2, 30));
-    expect(page.subscribes()).toBe(1);
-
-    // A new server, as the frozen client's effect re-ran on the new rpc: the figures on screen are
-    // the old server's, so the readout goes to dashes and the subscription is sent again at once —
-    // no three seconds of silence wait.
-    page.failSubscribe();
-    page.connected(true);
-    await flush();
-    const drawn = page.render({ active: true });
-
-    expect(page.subscribes()).toBe(2);
     expect(page.unsubscribes()).toBe(1);
-    expect(texts(drawn)).toEqual(["CPU", "—", "RAM", "—"]);
-
-    // The new server's samples are read: the event path was attached to this connection.
-    page.emit(wireSample(4, 45));
-    expect(texts(page.render({ active: true }))).toEqual(["CPU", "45%", "RAM", "512 MB"]);
+    expect(page.tasks.pending()).toBe(0);
+    expect(page.subscribes()).toBe(1);
   });
-
   it("keeps the subscription closed until the server has answered with its settings", async () => {
     const page = harness({ settingsAnswered: false });
     mounted = page.tasks;

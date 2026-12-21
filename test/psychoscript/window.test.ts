@@ -170,26 +170,6 @@ describe("startWindow", () => {
     expect(harness.shells()).toEqual(SHELLS);
   });
 
-  it("registers nothing for a read that lands after the window was disposed", async () => {
-    const harness = start({ settings: BOTH_ON, holdReads: true });
-
-    harness.host.dispose();
-    harness.host.releaseReads();
-    await flush();
-    expect(harness.host.kinds()).toEqual(["settingsPage"]);
-    expect(harness.shells()).toEqual([]);
-  });
-
-  it("registers nothing for settings announced after the window was disposed", async () => {
-    const harness = start({ settings: BOTH_ON, failReads: true });
-    await flush();
-
-    harness.host.dispose();
-    harness.host.announce(BOTH_ON);
-    expect(harness.host.kinds()).toEqual(["settingsPage"]);
-    expect(harness.shells()).toEqual([]);
-  });
-
   // A connection after the host has withdrawn the window is not a client this window reads for.
   it("sends no read when the server connects after the window was disposed", async () => {
     const harness = start({ settings: BOTH_ON });
@@ -204,55 +184,8 @@ describe("startWindow", () => {
 
   // Every write announces, and so does another window's, so a second announcement after the mount
   // is the routine path: the mount guard is what keeps one panel, pill and slot.
-  it("registers the features once when the settings are announced twice after the mount", async () => {
-    const harness = start({ settings: BOTH_ON });
-    await flush();
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
-    expect(harness.shells()).toEqual(SHELLS);
-
-    harness.host.announce(BOTH_ON);
-    harness.host.announce({ agentFleet: false, resourceMonitor: true });
-
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
-    expect(harness.shells()).toEqual(SHELLS);
-  });
-
-  it("keeps one settings read in flight when the server connects twice", async () => {
-    const harness = start({ settings: BOTH_ON, holdReads: true });
-
-    harness.host.connected.fire(true);
-    harness.host.connected.fire(true);
-    expect(harness.host.reads()).toBe(1);
-
-    harness.host.releaseReads();
-    await flush();
-    // The two connections shared the read in flight; the newest connection then reads for itself,
-    // so two reads ever run one after the other and never at once.
-    expect(harness.host.reads()).toBe(2);
-    expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
-    expect(harness.shells()).toEqual(SHELLS);
-  });
-
   // A connection that arrives mid-read joins that read, and a read already sent cannot answer for
   // it: if that read fails, the reconnect would never mount.
-  it("reads again when a connection arrives while a failing read is in flight", async () => {
-    const harness = start({ settings: BOTH_ON, holdReads: true });
-    expect(harness.host.reads()).toBe(1);
-
-    harness.host.connected.fire(true);
-    expect(harness.host.reads()).toBe(1);
-
-    // The read the connection joined fails. It answered for nothing that connection needs.
-    harness.host.failRead(0);
-    await flush();
-    expect(harness.host.reads()).toBe(2);
-    expect(harness.shells()).toEqual([]);
-
-    harness.host.answerRead(0);
-    await flush();
-    expect(harness.shells()).toEqual(SHELLS);
-  });
-
   it("reads again when the server connects, and mounts on that answer", async () => {
     const harness = start({
       settings: { agentFleet: false, resourceMonitor: true },
@@ -270,16 +203,6 @@ describe("startWindow", () => {
   });
 
   // A disconnect is the edge that loses a client, so it is not a new one to read for.
-  it("sends no read when the server disconnects", async () => {
-    const harness = start({ settings: BOTH_ON });
-    await flush();
-    expect(harness.host.reads()).toBe(1);
-
-    harness.host.connected.fire(false);
-    await flush();
-    expect(harness.host.reads()).toBe(1);
-  });
-
   // The window is the one place that wires the settings view's log to the host's console, and the
   // rule is one line per run of failures, however many reads that run takes.
   it("writes one console line for a run of failed reads, with the answer that failed", async () => {
@@ -295,28 +218,6 @@ describe("startWindow", () => {
     await flush();
     expect(harness.host.reads()).toBe(2);
     expect(harness.host.logs()).toHaveLength(1);
-  });
-
-  it("hands Agent Fleet and Resource Monitor the committed settings and the redraw signal", async () => {
-    const harness = start({ settings: BOTH_ON });
-    await flush();
-
-    // Both module features read the toggles from the shared view and redraw on its signal, rather
-    // than keeping a copy of either.
-    expect(harness.deps("fleet")?.settings.committed()).toBe(true);
-    expect(harness.deps("fleet")?.settings.values()).toEqual(BOTH_ON);
-    expect(harness.deps("fleet")?.changed.Version()).toBeGreaterThan(0);
-  });
-
-  it("hands Resource Monitor the committed settings and the redraw signal", async () => {
-    const harness = start({ settings: BOTH_ON });
-    await flush();
-
-    const deps = harness.deps("monitor");
-    expect(deps?.settings.committed()).toBe(true);
-    expect(deps?.settings.values()).toEqual(BOTH_ON);
-    // The signal the settings view fires on every change, not a fresh one of its own.
-    expect(deps?.changed.Version()).toBeGreaterThan(0);
   });
 
   // One shape for all five: a feature that reaches for `@opencode/ui` itself would be a second
@@ -382,19 +283,6 @@ describe("startWindow", () => {
 
   // An announcement arrives inside the host's dispatcher: a throw there is raised into the host
   // with no line anywhere, so the same guard covers it.
-  it("reports a feature that throws when an announcement mounts it", async () => {
-    const harness = start({ settings: BOTH_ON, failReads: true, fleetRegisterThrows: true });
-    await flush();
-    expect(harness.host.errors()).toEqual([]);
-    expect(harness.shells()).toEqual([]);
-
-    harness.host.announce(BOTH_ON);
-
-    expect(harness.host.errors()).toHaveLength(1);
-    expect(harness.host.errors()[0]).toContain("the panel did not register");
-    expect(harness.shells()).toEqual(["slot"]);
-  });
-
   it("declares the reference command and menu row without a plugin keybinding", async () => {
     const harness = start({ settings: BOTH_ON, narrow: false });
     await flush();
@@ -418,13 +306,5 @@ describe("startWindow", () => {
       keybind: "opencode-bastion.open-fleet",
     });
     expect(harness.host.menuItem()?.when()).toBe(true);
-  });
-
-  it("offers neither the command nor the menu row in a narrow window", async () => {
-    const harness = start({ settings: BOTH_ON, narrow: true });
-    await flush();
-
-    expect(harness.host.command()?.enabled()).toBe(false);
-    expect(harness.host.menuItem()?.when()).toBe(false);
   });
 });

@@ -7,9 +7,9 @@ type Handler = (...args: never[]) => void;
 type PropValue = string | number | boolean | undefined | Handler;
 
 /** What a render passed as a node's props: the host's style and own fields, as they arrived. */
-export type Props = Readonly<Record<string, PropValue>>;
+type Props = Readonly<Record<string, PropValue>>;
 
-export interface Node {
+interface Node {
   readonly kind: string;
   readonly props: Props;
   readonly children: ReadonlyArray<Node>;
@@ -59,14 +59,4 @@ export function recordingUi(): RecordedUi {
       text: (content, props = {}) => record("text", props, [], content),
     },
   };
-}
-
-/** Every node of one kind in a recorded tree, in creation order. */
-export function nodesOfKind(tree: ReadonlyArray<Node>, kind: string): Node[] {
-  const found: Node[] = [];
-  for (const node of tree) {
-    if (node.kind === kind) found.push(node);
-    found.push(...nodesOfKind(node.children, kind));
-  }
-  return found;
 }

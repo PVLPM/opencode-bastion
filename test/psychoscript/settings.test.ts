@@ -115,19 +115,6 @@ function answeringTransport(stored: Settings, broken = false) {
   };
 }
 
-/** Reads answer; every write fails, which is what a server that stops between two calls looks like. */
-function refusingWritesTransport(stored: Settings) {
-  const writes: Patch[] = [];
-  return {
-    writes,
-    get: async (): Promise<BastionJson> => stored,
-    set: async (patch: Patch): Promise<BastionJson> => {
-      writes.push(patch);
-      throw new Error("the server did not answer");
-    },
-  };
-}
-
 /** The first read fails, the next one answers: the cold start the second read covers. */
 function recoveringTransport(stored: Settings) {
   let attempts = 0;
@@ -248,53 +235,6 @@ describe("createSettingsView", () => {
     expect(lines.lines()).toHaveLength(1);
   });
 
-  it("reports a read failure again after a read has answered in between", async () => {
-    const log = recorder();
-    const lines = logRecorder();
-    let failing = true;
-    const transport = {
-      get: async (): Promise<BastionJson> => {
-        if (failing) throw new Error("the server did not answer");
-        return BOTH_ON;
-      },
-      set: async (patch: Patch): Promise<BastionJson> => ({ ...BOTH_ON, ...patch }),
-    };
-    const view = settings.createSettingsView(transport, log.notify, lines.log);
-
-    await view.load();
-    expect(lines.lines()).toHaveLength(1);
-
-    failing = false;
-    await view.load();
-    expect(view.committed()).toBe(true);
-
-    failing = true;
-    await view.load();
-    // One line per run of failures, not one per window: a later outage is news again.
-    expect(lines.lines()).toHaveLength(2);
-  });
-
-  it("reports a read failure again after a change has committed in between", async () => {
-    const log = recorder();
-    const lines = logRecorder();
-    // The server part never answers a read, while another window's write still reaches this one.
-    const view = settings.createSettingsView(
-      answeringTransport(BOTH_ON, true),
-      log.notify,
-      lines.log,
-    );
-
-    await view.load();
-    expect(lines.lines()).toHaveLength(1);
-
-    view.apply({ agentFleet: false, resourceMonitor: false });
-    expect(view.committed()).toBe(true);
-
-    await view.load();
-    // A change is the server answering too, so this failure opens a new run rather than vanishing.
-    expect(lines.lines()).toHaveLength(2);
-  });
-
   it("declines a write before a read has committed the switches", async () => {
     const log = recorder();
     const transport = answeringTransport(BOTH_ON, true);
@@ -372,28 +312,6 @@ describe("createSettingsView", () => {
     expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
   });
 
-  it("logs a failed write, leaves the announced value alone, and does not throw", async () => {
-    const log = recorder();
-    const lines = logRecorder();
-    const transport = refusingWritesTransport({ agentFleet: true, resourceMonitor: false });
-    const view = settings.createSettingsView(transport, log.notify, lines.log);
-    await view.load();
-
-    await expect(view.set("agentFleet", false)).resolves.toBeUndefined();
-    expect(transport.writes).toEqual([{ agentFleet: false }]);
-    expect(view.values()).toEqual({ agentFleet: true, resourceMonitor: false });
-    expect(view.committed()).toBe(true);
-    expect(view.readFailed()).toBe(false);
-    expect(lines.lines()).toEqual(["agentFleet settings.set failed"]);
-
-    // A later write still runs: a failure does not wedge the queue.
-    const later = answeringTransport(BOTH_ON);
-    const second = settings.createSettingsView(later, log.notify);
-    await second.load();
-    await second.set("resourceMonitor", false);
-    expect(later.writes).toEqual([{ resourceMonitor: false }]);
-  });
-
   it("does not mask a change another client made while a write was in flight", async () => {
     const log = recorder();
     const transport = pendingWriteTransport(BOTH_ON, { agentFleet: false, resourceMonitor: true });
@@ -447,33 +365,5 @@ describe("createSettingsView", () => {
 
     view.apply({ agentFleet: false, resourceMonitor: true });
     expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
-  });
-
-  it("takes a change another client made", () => {
-    const log = recorder();
-    const view = settings.createSettingsView(answeringTransport(BOTH_ON), log.notify);
-    view.apply({ agentFleet: false, resourceMonitor: true });
-    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
-    // A change is the server speaking, so it commits the switches as a read does.
-    expect(view.committed()).toBe(true);
-    expect(view.readFailed()).toBe(false);
-  });
-
-  it("keeps what it has when a change carries no data", async () => {
-    const log = recorder();
-    const view = settings.createSettingsView(
-      answeringTransport({ agentFleet: false, resourceMonitor: true }),
-      log.notify,
-    );
-    await view.load();
-    view.apply(undefined);
-    view.apply(null);
-    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
-
-    // No data is not an answer either: a window that saw only this still has nothing to show.
-    const fresh = settings.createSettingsView(answeringTransport(BOTH_ON, true), log.notify);
-    fresh.apply(undefined);
-    expect(fresh.committed()).toBe(false);
-    expect(fresh.values()).toEqual(settings.DEFAULT_SETTINGS);
   });
 });

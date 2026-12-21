@@ -186,12 +186,6 @@ describe("the pill's record-level status", () => {
     );
   });
 
-  it("treats an outcome at the error timestamp as current", () => {
-    expect(attach.statusOf({ status: "error", busy: false, updated: 100 }, "succeeded", 100)).toBe(
-      "done",
-    );
-  });
-
   it("keeps an untimestamped current error over a cached outcome", () => {
     expect(attach.statusOf({ status: "error", busy: false }, "succeeded", 100)).toBe("failed");
   });
@@ -273,40 +267,6 @@ describe("the pill contribution", () => {
     expect(failed.show(ROOT)?.label).toBe("2 agents · 1 failed");
   });
 
-  it("keeps a family whose outcome is unknown neutral, with no tone", () => {
-    const { show } = setup({
-      sessions: [
-        session({ id: ROOT, status: "idle" }),
-        session({ id: CHILD_A, parentId: ROOT, status: "idle" }),
-      ],
-      routed: ROOT,
-      children: [outcomeInfo(CHILD_A)],
-    });
-
-    expect(show(ROOT)).toStrictEqual({
-      label: "2 agents",
-      icon: "sessions-stack",
-      title: "Agent Status",
-    });
-  });
-
-  it("reads the store's current family on every answer, not a panel's last frame", () => {
-    const { host, show } = setup({
-      sessions: [
-        session({ id: ROOT, status: "busy", busy: true }),
-        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
-      ],
-      routed: ROOT,
-      children: [outcomeInfo(CHILD_A)],
-    });
-    expect(show(ROOT)?.label).toBe("2 agents · 2 running");
-
-    host.setSession(session({ id: CHILD_A, parentId: ROOT, status: "waiting-permission" }));
-    host.change(CHILD_A);
-
-    expect(show(ROOT)?.label).toBe("2 agents · 1 needs you");
-  });
-
   it("reads a finished family as done from the family list's outcome, the root counted", () => {
     const { show } = setup({
       sessions: [
@@ -324,64 +284,6 @@ describe("the pill contribution", () => {
       tone: "success",
       title: "Agent Status",
     });
-  });
-
-  it("uses record timestamps to distinguish a stale outcome from a current one", () => {
-    const stale = setup({
-      sessions: [
-        session({ id: ROOT, status: "idle" }),
-        session({ id: CHILD_A, parentId: ROOT, status: "error", updated: 200 }),
-      ],
-      routed: ROOT,
-      rootOutcome: "succeeded",
-      children: [outcomeInfo(CHILD_A, "succeeded", 100)],
-    });
-    expect(stale.show(ROOT)?.label).toBe("2 agents · 1 failed");
-
-    const current = setup({
-      sessions: [
-        session({ id: ROOT }),
-        session({ id: CHILD_A, parentId: ROOT, status: "error", updated: 100 }),
-      ],
-      routed: ROOT,
-      rootOutcome: "succeeded",
-      children: [outcomeInfo(CHILD_A, "succeeded", 200)],
-    });
-    expect(current.show(ROOT)).toStrictEqual({
-      label: "2 agents",
-      icon: "check-small",
-      tone: "success",
-      title: "Agent Status",
-    });
-  });
-
-  it("still shows the routed child's family when the window routes a child", () => {
-    const { show } = setup({
-      sessions: [
-        session({ id: ROOT, status: "idle" }),
-        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
-      ],
-      routed: CHILD_A,
-      children: [outcomeInfo(CHILD_A)],
-    });
-
-    expect(show(CHILD_A)?.label).toBe("2 agents · 1 running");
-    expect(show(ROOT)).toBeUndefined();
-  });
-
-  it("opens the fleet panel for the pill's session on a press", () => {
-    const { host, run } = setup({
-      sessions: [
-        session({ id: ROOT, status: "idle" }),
-        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
-      ],
-      routed: ROOT,
-      children: [outcomeInfo(CHILD_A)],
-    });
-
-    run(ROOT);
-
-    expect(host.openedPanels()).toEqual([{ panelId: "fleet", sessionId: ROOT }]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createPriceCache } from "../../../src/modules/agent-fleet/data/prices";
+import { createPriceCache } from "../../../../src/modules/agent-fleet/data/prices";
 
 /** A models.dev body, reduced to what pricing reads. */
 const BODY = {

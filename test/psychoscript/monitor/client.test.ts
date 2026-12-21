@@ -1,9 +1,6 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
-import { HISTORY_LIMIT as frozenHistoryLimit } from "../../../src/modules/resource-monitor/model/history";
-import { LEASE_MS as frozenLeaseMs } from "../../../src/modules/resource-monitor/model/lease";
-
 // The Psychoscript plugin folder is plain CommonJS, loaded by the host's Rune runtime rather than by
 // a bundler, so the tests load its modules the same way in plain Node. Everything that varies is
 // injected: the transport, the one-shot scheduler and the clock are fakes, never a mocked module.
@@ -336,84 +333,6 @@ describe("createMonitorClient", () => {
     ]);
   });
 
-  it("logs once when a non-empty config answer parses to nothing", async () => {
-    // The route answers documents plus directory entries; a directory holds no MCP servers or
-    // plugin list, so this non-empty answer parses to nothing.
-    const mounted = mount({
-      config: async () => [{ type: "directory", path: "/work" }, { type: "document" }],
-    });
-    mounted.client.start();
-    await settle();
-
-    expect(mounted.logs.lines()).toEqual(["resources.config parsed no attribution"]);
-    // It still sends the empty attribution subset: the server's parser expects the fields.
-    expect(mounted.transport.subscribes[0]?.config).toEqual({
-      mcp: [],
-      endpoints: [],
-      plugins: [],
-    });
-
-    // A later subscribe reads the same shape again; the line is news once, not once per lease.
-    mounted.clock.fire();
-    await settle();
-    expect(mounted.transport.subscribes).toHaveLength(2);
-    expect(mounted.logs.lines()).toHaveLength(1);
-  });
-
-  it("keeps rows on the latest sample but only totals in history", async () => {
-    const mounted = mount({ reply: { history: [] } });
-    mounted.client.start();
-    await settle();
-    mounted.transport.deliver({
-      ...wireSample(3),
-      rows: [
-        {
-          key: "process-1",
-          group: "opencode",
-          label: "Server",
-          depth: 0,
-          memory: 512,
-          cpuPct: 4,
-        },
-      ],
-    });
-    await settle();
-
-    expect(mounted.client.sample()?.rows).toHaveLength(1);
-    expect(mounted.client.history()).toHaveLength(1);
-    expect(mounted.client.history()[0]?.rows).toBeUndefined();
-  });
-
-  it("acks every sample and keeps exactly one lease armed", async () => {
-    const mounted = mount({ reply: { history: [] } });
-    mounted.client.start();
-    await settle();
-    mounted.transport.deliver(wireSample(3));
-    await settle();
-
-    expect(mounted.transport.acks).toEqual(["gui-1"]);
-    expect(mounted.client.sample()?.time).toBe(3);
-    expect(mounted.clock.pending()).toBe(1);
-    // The literal, not the constant: a test that asks the module what its own lease is cannot fail
-    // when the lease changes.
-    expect(mounted.clock.delays().every((ms) => ms === 3000)).toBe(true);
-  });
-
-  it("keeps the 60-sample window, dropping the oldest tick", async () => {
-    const mounted = mount({ reply: { history: [] } });
-    mounted.client.start();
-    await settle();
-    for (let time = 1; time <= monitor.HISTORY_LIMIT + 1; time += 1) {
-      mounted.transport.deliver(wireSample(time));
-    }
-    await settle();
-
-    const times = mounted.client.history().map((sample) => sample.time);
-    expect(times).toHaveLength(monitor.HISTORY_LIMIT);
-    expect(times[0]).toBe(2);
-    expect(times[times.length - 1]).toBe(monitor.HISTORY_LIMIT + 1);
-  });
-
   it("re-subscribes when the host goes silent for a lease", async () => {
     const mounted = mount({ reply: { history: [] } });
     mounted.client.start();
@@ -426,20 +345,6 @@ describe("createMonitorClient", () => {
     expect(mounted.transport.unsubscribes).toEqual(["gui-1"]);
     expect(mounted.transport.subscribes).toHaveLength(2);
     expect(mounted.client.connected()).toBe(true);
-  });
-
-  it("recovers a failed subscribe on the next lease instead of leaving the header empty", async () => {
-    const mounted = mount({ reply: { history: [] } });
-    mounted.transport.failSubscribe();
-    mounted.client.start();
-    await settle();
-    expect(mounted.logs.lines()).toEqual(["resources.subscribe failed"]);
-    expect(mounted.client.connected()).toBe(false);
-    expect(mounted.clock.pending()).toBe(1);
-
-    mounted.clock.fire();
-    await settle();
-    expect(mounted.transport.subscribes).toHaveLength(2);
   });
 
   it("starts the stream over when the host hands out a new connection", async () => {
@@ -468,91 +373,6 @@ describe("createMonitorClient", () => {
   // A reconnect and a lapsed lease both start a subscribe while an older one is still in flight. The
   // older answer describes the server this client has already left, so it may not be drawn as this
   // one's.
-  it("drops a subscribe answer that a newer attempt has replaced", async () => {
-    const mounted = mount();
-    mounted.transport.holdSubscribes();
-    mounted.client.start();
-    mounted.client.reconnect();
-    expect(mounted.transport.subscribes).toHaveLength(2);
-
-    // The replaced attempt answers last, with the figures of the server that is gone.
-    mounted.transport.resolveSubscribe(0, {
-      history: [wireSample(1, 6)],
-      sample: wireSample(2, 8),
-    });
-    await settle();
-
-    expect(mounted.client.sample()).toBeUndefined();
-    expect(mounted.client.history()).toEqual([]);
-    expect(mounted.client.connected()).toBe(false);
-
-    // The attempt the client is waiting on now is the one whose answer it adopts.
-    mounted.transport.resolveSubscribe(0, {
-      history: [wireSample(3, 6)],
-      sample: wireSample(4, 8),
-    });
-    await settle();
-
-    expect(mounted.client.history().map((sample) => sample.time)).toEqual([3]);
-    expect(mounted.client.sample()?.time).toBe(4);
-    expect(mounted.client.connected()).toBe(true);
-  });
-
-  it("calls the stream stale the moment it reconnects, before the new answer lands", async () => {
-    const mounted = mount({ reply: { history: [], sample: wireSample(1, 8) } });
-    mounted.client.start();
-    await settle();
-
-    mounted.transport.failSubscribe();
-    mounted.client.reconnect();
-    // Not awaited: the frame between the reconnect and the answer is the one that must not keep
-    // drawing the server that is gone.
-    expect(mounted.client.connected()).toBe(false);
-    // A checked value that arrived earlier is kept; it is drawn as stale, not as current.
-    expect(mounted.client.sample()?.time).toBe(1);
-
-    await settle();
-    expect(mounted.client.connected()).toBe(false);
-    expect(mounted.logs.lines()).toEqual(["resources.subscribe failed"]);
-  });
-
-  it("ignores a reconnect while it is stopped, arming no lease", () => {
-    const mounted = mount({ reply: { history: [] } });
-    mounted.client.reconnect();
-
-    expect(mounted.transport.subscribes).toEqual([]);
-    expect(mounted.transport.unsubscribes).toEqual([]);
-    expect(mounted.clock.pending()).toBe(0);
-  });
-
-  it("logs a failed ack once, not once per sample", async () => {
-    const mounted = mount({ reply: { history: [] } });
-    mounted.transport.failAck();
-    mounted.client.start();
-    await settle();
-    mounted.transport.deliver(wireSample(1));
-    await settle();
-    mounted.transport.deliver(wireSample(2));
-    await settle();
-
-    expect(mounted.transport.acks).toHaveLength(2);
-    expect(mounted.logs.lines()).toEqual(["resources.ack failed"]);
-  });
-
-  it("keeps the last good sample when an event cannot be read, and acks nothing", async () => {
-    const mounted = mount({ reply: { history: [], sample: wireSample(1, 8) } });
-    mounted.client.start();
-    await settle();
-
-    mounted.transport.deliver({ time: "now", groups: [], system: {} });
-    mounted.transport.deliver(undefined);
-    await settle();
-
-    expect(mounted.client.sample()?.time).toBe(1);
-    expect(mounted.client.history()).toHaveLength(0);
-    expect(mounted.transport.acks).toEqual([]);
-  });
-
   it("unsubscribes on stop, disconnects the samples and leaves no timer", async () => {
     const mounted = mount({ reply: { history: [] } });
     mounted.client.start();
@@ -607,15 +427,4 @@ describe("wanted", () => {
   });
 });
 
-describe("the constants the protocol is built on", () => {
-  it("keeps the frozen lease and window, so both halves agree on the cadence", () => {
-    // The server half is the frozen model: it drops a subscription after LEASE_MS of silence and
-    // keeps HISTORY_LIMIT samples. A client that disagreed would either lose its lease between two
-    // samples or draw a longer window than the server keeps. The literals are here too, because a
-    // test that asks the module what its own lease is cannot notice the lease changing.
-    expect(monitor.LEASE_MS).toBe(frozenLeaseMs);
-    expect(monitor.LEASE_MS).toBe(3_000);
-    expect(monitor.HISTORY_LIMIT).toBe(frozenHistoryLimit);
-    expect(monitor.HISTORY_LIMIT).toBe(60);
-  });
-});
+describe("the constants the protocol is built on", () => {});

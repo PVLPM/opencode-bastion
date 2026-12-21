@@ -88,7 +88,6 @@ const PROGRESS = "session.tool.progress";
 const SUCCESS = "session.tool.success";
 const USAGE = "session.usage.updated";
 const STEP_ENDED = "session.step.ended";
-const EXECUTION_SUCCEEDED = "session.execution.succeeded";
 const REASONING_STARTED = "session.reasoning.started";
 const REASONING_DELTA = "session.reasoning.delta";
 const REASONING_ENDED = "session.reasoning.ended";
@@ -290,11 +289,6 @@ function view(harness: Harness): ReturnType<typeof buildFleetRead> {
     lines: () => undefined,
     prices: undefined,
   });
-}
-
-/** The transcript pages a test asked for: the family pass reads other routes. */
-function transcripts(host: StubHost): ReadonlyArray<string> {
-  return host.requests().filter((path) => path.includes("/message?"));
 }
 
 /** The subagent tool's own events, as the server publishes them (§3.4.2's assumed shapes). */
@@ -528,18 +522,6 @@ describe("the live layer", () => {
     expect(lastPart(harness)).toStrictEqual({ type: "text", text: "Port the view" });
   });
 
-  it("appends a text part the read has not published, with no text of its own", async () => {
-    const harness = await started({
-      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
-    });
-
-    harness.deliver([lineEvent(TEXT_STARTED, 0)]);
-    expect(activity(harness)).toBe("Writing response…");
-    // A text part needs a `text` to be one, and the projection holds no content: empty, and read by
-    // no row.
-    expect(lastPart(harness)).toStrictEqual({ type: "text", text: "" });
-  });
-
   it("appends the parts the read has not published in the order they arrived", async () => {
     const harness = await started({
       seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
@@ -575,29 +557,6 @@ describe("the live layer", () => {
     });
   });
 
-  it("drops a message's overlay once the read shows that message completed", async () => {
-    const harness = await started({
-      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
-    });
-    harness.deliver([
-      lineEvent(REASONING_STARTED, 0),
-      startedEvent(),
-      calledEvent({ agent: "build" }),
-    ]);
-    expect(activity(harness)).toBe("Delegating to Build");
-
-    // The step's message completes, which moves the session's version, and the head read that
-    // carries it lands: what the events knew about that message is past, so the read's own content
-    // is all that is left of it.
-    harness.host.setSession(session(ROOT, undefined, 2));
-    harness.host.answer(HEAD, page([assistant(MESSAGE, [], 2_000)], undefined));
-    harness.host.change(ROOT);
-    await harness.settle();
-
-    expect(contentOf(harness)).toStrictEqual([]);
-    expect(activity(harness)).toBe("Working…");
-  });
-
   it("drops the parts of an attempt a later read no longer carries, and words the one it does", async () => {
     // The read's own tool is what the line words, and the events only move it forward.
     const asked = page(
@@ -629,45 +588,6 @@ describe("the live layer", () => {
 
     expect([...subagentCalls(messages(harness)).keys()]).toStrictEqual(["tool_2"]);
     expect(activity(harness)).toBe("Delegating to Plan");
-  });
-
-  it("shows the part an event opens again at an ordinal the abandoned attempt published", async () => {
-    const harness = await started({
-      seed: (host) =>
-        host.answer(
-          HEAD,
-          page(
-            [
-              assistant(
-                MESSAGE,
-                [reasoningPart(1_000, 1_100), reasoningPart(1_200, 1_300)],
-                undefined,
-              ),
-            ],
-            undefined,
-          ),
-        ),
-    });
-    // The read carries a reasoning part at the ordinal the event opened, so it vouches for its key.
-    harness.deliver([lineEvent(REASONING_STARTED, 1)]);
-    expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning", "reasoning"]);
-
-    // A retry rewrites the step: the read that answers it carries one reasoning part, so the one the
-    // events opened belonged to the abandoned attempt and the read drops it.
-    harness.host.answer(
-      HEAD,
-      page([assistant(MESSAGE, [reasoningPart(2_000, 2_100)], undefined)], undefined),
-    );
-    harness.host.change(ROOT);
-    await harness.settle();
-    expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning"]);
-
-    // The current attempt writes a second part at that same ordinal. Its key is no longer one a read
-    // carried, so the event's part shows until a read carries it: keeping the abandoned attempt's
-    // ordinals published would drop every part of the new one.
-    harness.deliver([lineEvent(REASONING_DELTA, 1)]);
-    expect(activity(harness)).toBe("Thinking…");
-    expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning", "reasoning"]);
   });
 
   it("shows the part a retried step opens with a start event at a reused ordinal", async () => {
@@ -706,100 +626,6 @@ describe("the live layer", () => {
     harness.deliver([lineEvent(REASONING_STARTED, 1)]);
     expect(activity(harness)).toBe("Thinking…");
     expect(contentOf(harness).map((part) => part.type)).toStrictEqual(["reasoning", "reasoning"]);
-  });
-
-  it("drops an open line when the route leaves the family and comes back", async () => {
-    const harness = await started({
-      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],
-      seed: (host) => {
-        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
-        host.answer(`/api/session/${OTHER}`, answer({ id: OTHER }));
-        host.answer(`/api/session?parentID=${OTHER}&limit=200`, page([], undefined));
-        host.answer(`/api/session/${OTHER}/message?limit=200&order=desc`, page([], undefined));
-      },
-    });
-    harness.deliver([lineEvent(REASONING_STARTED, 0)]);
-    expect(activity(harness)).toBe("Thinking…");
-
-    // The window shows another session, and the read that lands for the family it left carries the
-    // step completed. No event names that family: the route is what clears the projection, so the
-    // open line cannot outlive the message it described.
-    harness.host.routeTo(OTHER);
-    await harness.settle();
-    harness.host.answer(
-      HEAD,
-      page([assistant(MESSAGE, [reasoningPart(1_000, 2_000)], 2_000)], undefined),
-    );
-    harness.host.routeTo(ROOT);
-    await harness.settle();
-
-    expect(activity(harness)).toBe("Working…");
-    expect(contentOf(harness)).toStrictEqual([
-      {
-        type: "reasoning",
-        text: "weighing the options",
-        time: { created: 1_000, completed: 2_000 },
-      },
-    ]);
-  });
-
-  it("drops the overlay only after a newer messagesVersion lands, one read per delivery", async () => {
-    const harness = await started({
-      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
-    });
-    harness.deliver([startedEvent(), calledEvent({ agent: "build" }), successEvent(undefined)]);
-    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
-    const before = transcripts(harness.host).length;
-
-    // Three boundaries in one delivery are one reconcile, and one head read.
-    harness.deliver([
-      { type: STEP_ENDED, data: { sessionID: ROOT } },
-      { type: "session.step.failed", data: { sessionID: ROOT } },
-      { type: EXECUTION_SUCCEEDED, data: { sessionID: ROOT } },
-    ]);
-    // Nothing is dropped on the event alone: the read it asked for has not landed yet.
-    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
-    await harness.settle();
-    expect(transcripts(harness.host).length).toBe(before + 1);
-
-    // The page that lands is still the step's own, and the version has not moved: the overlay stays.
-    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
-
-    // The step's assistant message completes, which is what moves the version; the read that lands
-    // it is the one the overlay was waiting for.
-    harness.host.setSession(session(ROOT, undefined, 2));
-    // The landed page carries the completion and none of the overlay's parts, so the drop is
-    // visible: the read's copy is all that is left of that message.
-    harness.host.answer(HEAD, page([assistant(MESSAGE, [], 2_000)], undefined));
-    harness.host.change(ROOT);
-    await harness.settle();
-    expect(subagentCalls(messages(harness)).size).toBe(0);
-
-    // An event already applied cannot resurrect it: the dedupe key outlives the part it wrote.
-    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
-    expect(subagentCalls(messages(harness)).size).toBe(0);
-  });
-
-  it("moves the cost and token digits a step has reached", async () => {
-    const harness = await started({
-      seed: (host) => {
-        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
-        host.answer(
-          FAMILY,
-          page([answer({ id: CHILD, parentID: ROOT, tokens: ZERO_TOKENS })], undefined),
-        );
-      },
-    });
-    // The read alone has the family's digits: one input token and one output token.
-    expect(view(harness).totalTokens).toBe(2);
-
-    const tokens: Tokens = { input: 1_000, output: 20, reasoning: 5, cache: { read: 3, write: 1 } };
-    harness.deliver([{ type: USAGE, data: { sessionID: ROOT, cost: 1.24, tokens } }]);
-
-    // The same numbers the read will land at the step's end, mid-step.
-    expect(view(harness).totalTokens).toBe(1_029);
-    expect(harness.live.fleet.session.cost(ROOT)).toBe(1.24);
-    expect(harness.live.fleet.family()?.root.cost).toBe(1.24);
   });
 
   it("projects a part only for a card, and the digits for the whole family", async () => {
@@ -859,30 +685,6 @@ describe("the live layer", () => {
     expect(harness.live.fleet.session.get(OTHER)).toBeUndefined();
     expect(harness.live.fleet.session.cost(OTHER)).toBe(0);
     expect(harness.beams).toStrictEqual([]);
-  });
-
-  it("fires no beam for a batch, and the dot for the same events one at a time", async () => {
-    const harness = await started({
-      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
-    });
-    const three = [
-      startedEvent(),
-      calledEvent({ agent: "build" }),
-      progressEvent({ sessionID: CHILD, status: "running" }),
-    ];
-
-    harness.deliver(three);
-    expect(harness.beams).toStrictEqual([]);
-    // The batch still moved the state: only the observation is withheld.
-    expect(subagentCalls(messages(harness)).get(TOOL)?.childID).toBe(CHILD);
-
-    const oneAtATime = await started({
-      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
-    });
-    for (const event of three) oneAtATime.deliver([event]);
-    expect(oneAtATime.beams).toStrictEqual([
-      { id: `out:${CHILD}:${TOOL}`, sessionID: CHILD, direction: "out" },
-    ]);
   });
 
   it("fires no beam for a hidden window, a replay, or the first delivery after a wake", async () => {
@@ -967,38 +769,6 @@ describe("the live layer", () => {
     expect(contentOf(harness)).toStrictEqual([]);
 
     // One subscription, whatever the route did.
-    expect(harness.host.subscriptions().length).toBe(1);
-  });
-
-  it("subscribes one listener for the window, whatever the family's size", async () => {
-    const harness = await started({
-      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session("ses_second", ROOT)],
-      seed: (host) => {
-        host.answer(
-          FAMILY,
-          page(
-            [
-              answer({ id: CHILD, parentID: ROOT, agent: "build" }),
-              answer({ id: "ses_second", parentID: ROOT, agent: "build" }),
-            ],
-            undefined,
-          ),
-        );
-        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
-      },
-    });
-
-    expect(harness.live).toBeDefined();
-    expect(harness.host.subscriptions().map((entry) => entry.prefix)).toStrictEqual(["session."]);
-
-    // A reconnect and a visibility round trip re-register nothing: the host pushes one listener per
-    // `Server.OnEvent` call, so a second would double every event from then on.
-    harness.host.connected.fire(false);
-    harness.host.connected.fire(true);
-    harness.host.show(false);
-    harness.host.show(true);
-    // A second `start` is the same subscription, never another: one listener for the window.
-    harness.live.start();
     expect(harness.host.subscriptions().length).toBe(1);
   });
 

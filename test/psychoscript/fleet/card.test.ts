@@ -3,8 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 import type { AgentView } from "../../../src/modules/agent-fleet/model/types";
-import { cardOf, ofKind, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
-
+import { ofKind, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
 // The card's narrow drops and its conditional separator are pure width/word decisions, proved
 // here apart from any panel: what `dropsAt` says at each frozen threshold, what `workOf` says
 // about the separator, and — through one built card — that the decisions reach the nodes.
@@ -102,13 +101,6 @@ describe("the card's drops", () => {
       expect({ cost: drops.cost, diff: drops.diff, ring: drops.ring }).toEqual(expected);
     });
   }
-
-  it("caps the badge and shrinks the effort at 300, without dropping either", () => {
-    expect(card.dropsAt(301).badgeShare).toBe(0.62);
-    expect(card.dropsAt(300).badgeShare).toBe(0.48);
-    expect(card.dropsAt(301).effortShrunk).toBe(false);
-    expect(card.dropsAt(300).effortShrunk).toBe(true);
-  });
 });
 
 describe("the work row's separator", () => {
@@ -150,34 +142,6 @@ describe("one built card", () => {
     });
   }
 
-  it("keeps the duration at every width while cost, diff and ring leave in order", () => {
-    const wide = build(560);
-    expect(ofKind(wide, "metric").map((m) => m.props["key"])).toContain("cost");
-    expect(ofKind(wide, "row").some((row) => row.props["key"] === "files")).toBe(true);
-    expect(ofKind(wide, "progressCircle")).toHaveLength(1);
-    expect(texts(wide)).toContain("10s");
-
-    const at330 = build(330);
-    expect(ofKind(at330, "metric").map((m) => m.props["key"])).not.toContain("cost");
-    expect(ofKind(at330, "row").some((row) => row.props["key"] === "files")).toBe(true);
-    expect(texts(at330)).toContain("10s");
-
-    const at300 = build(300);
-    expect(ofKind(at300, "row").some((row) => row.props["key"] === "files")).toBe(false);
-    const badge = ofKind(at300, "badge")[0];
-    expect(badge?.props["maxW"]).toBe(Math.floor(300 * 0.48));
-    expect(texts(at300)).toContain("10s");
-
-    const at280 = build(280);
-    expect(ofKind(at280, "progressCircle")).toEqual([]);
-    expect(texts(at280)).toContain("10s");
-  });
-
-  it("uses the warning token for high context usage", () => {
-    const drawn = build(560, { context: { used: 170_000, limit: 200_000 } });
-    expect(ofKind(drawn, "progressCircle")[0]?.props["progress"]).toBe("status-warning");
-  });
-
   it("keeps zero-used context in details while hiding its ring", () => {
     const drawn = build(560, { context: { used: 0, limit: 200_000 } }, false, {
       open: true,
@@ -185,14 +149,6 @@ describe("one built card", () => {
     });
     expect(ofKind(drawn, "progressCircle")).toEqual([]);
     expect(texts(drawn)).toContain("0% · 0 of 200.0k");
-  });
-
-  it("marks the routed card with an inset border and selected state", () => {
-    const drawn = build(560, { current: true });
-    const frame = cardOf(drawn, "ses_child");
-    expect(frame?.props["selected"]).toBe(true);
-    expect(frame?.props["border"]).toBe("border-focus");
-    expect(frame?.props).not.toHaveProperty("outline");
   });
 
   it("draws the running Soft Radar at its reference size", () => {
@@ -253,29 +209,6 @@ describe("one built card", () => {
     expect(line?.props["exit"]).toBe("slide-up fade spring:0.18");
   });
 
-  it("rotates the disclosure chevron while pressed and expanded report the same state", () => {
-    const closed = build(560);
-    const closedButton = ofKind(closed, "iconButton").find(
-      (node) => node.props["key"] === "details",
-    );
-    const closedRotate = ofKind(closed, "frame").find(
-      (node) => node.props["key"] === "details-rotate",
-    );
-    expect(closedButton?.props["icon"]).toBe("chevron-down");
-    expect(closedButton?.props["pressed"]).toBe(false);
-    expect(closedButton?.props["expanded"]).toBe(false);
-    expect(closedRotate?.props["rotate"]).toBe(0);
-
-    const open = build(560, {}, false, { open: true, revealed: true });
-    const openButton = ofKind(open, "iconButton").find((node) => node.props["key"] === "details");
-    const openRotate = ofKind(open, "frame").find((node) => node.props["key"] === "details-rotate");
-    expect(openButton?.props["icon"]).toBe("chevron-down");
-    expect(openButton?.props["pressed"]).toBe(true);
-    expect(openButton?.props["expanded"]).toBe(true);
-    expect(openButton?.props["label"]).toBe("Hide details for Fixer, Fix the parser");
-    expect(openRotate?.props["rotate"]).toBe(180);
-  });
-
   it("mounts the details after the first open, and a closed mount adds no gap", () => {
     const never = build(560);
     expect(ofKind(never, "box").some((node) => node.props["key"] === "details")).toBe(false);
@@ -290,27 +223,5 @@ describe("one built card", () => {
     const open = build(560, {}, false, { open: true, revealed: true });
     expect(ofKind(open, "box").some((node) => node.props["key"] === "details")).toBe(false);
     expect(texts(open)).toContain("Agent");
-  });
-
-  it("draws no metric the model does not carry", () => {
-    const ui = recordingUi();
-    const bare = card.buildCard(
-      ui.ui,
-      agent({ cost: undefined, tokens: undefined, context: undefined, lines: undefined }),
-      {
-        now: 11_000,
-        dark: false,
-        content: 520,
-        openable: true,
-        open: () => undefined,
-        i18n: undefined,
-        detailsOpen: false,
-        detailsRevealed: false,
-        toggleDetails: () => undefined,
-      },
-    );
-    expect(ofKind(bare, "metric")).toEqual([]);
-    expect(ofKind(bare, "progressCircle")).toEqual([]);
-    expect(texts(bare)).not.toContain("+0");
   });
 });

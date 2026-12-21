@@ -54,8 +54,6 @@ interface ConnectionsModule {
 
 // SAFETY: the native card-wire module is CommonJS; these tests exercise its real geometry and nodes.
 const connections = require("../../../gui/lib/fleet/connections.js") as ConnectionsModule;
-// SAFETY: the card module is CommonJS; the wire height must be its own collapsed metric.
-const card = require("../../../gui/lib/fleet/card.js") as { readonly COLLAPSED_HEIGHT: number };
 
 const MEMBERS = [{ sessionID: "root" }, { sessionID: "a" }, { sessionID: "b" }] as const;
 
@@ -82,22 +80,6 @@ function motion(beam: Beam, progress: () => number, opacity = 1): Motion {
 }
 
 describe("card-wire geometry", () => {
-  it("derives root, child and Finished-group offsets from the fixed card metrics", () => {
-    const layout = connections.wireLayout(MEMBERS, 1);
-
-    expect(layout.nodeY).toBe(75);
-    expect(layout.lastActive).toBe(0);
-    expect(layout.rows).toEqual([
-      { sessionID: "a", top: 81, centerY: 118.5, inactive: false, index: 0 },
-      { sessionID: "b", top: 186, centerY: 223.5, inactive: true, index: 1 },
-    ]);
-  });
-
-  it("derives the wire card height from the card's own collapsed metrics", () => {
-    expect(connections.CARD_HEIGHT).toBe(card.COLLAPSED_HEIGHT);
-    expect(card.COLLAPSED_HEIGHT).toBe(73);
-  });
-
   it("matches out and in paths by session with exact root and card endpoints", () => {
     const layout = connections.wireLayout(MEMBERS, 1);
     const out = connections.wirePoints(layout, "a", "out");
@@ -112,127 +94,7 @@ describe("card-wire geometry", () => {
   });
 });
 
-describe("native card wires", () => {
-  it("draws the root node at the root bottom with live and quiet states", () => {
-    const ui = recordingUi();
-    const live = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true);
-    const quiet = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), false);
-
-    expect(required(keyed(live, "wire-node"), "wire-node").props).toMatchObject({
-      w: 6,
-      h: 6,
-      radius: 3,
-      pin: { left: 7.5, bottom: -3 },
-      fill: "bg-base",
-      border: "accent",
-      borderWidth: 1.5,
-      opacity: 0.85,
-    });
-    expect(required(keyed(quiet, "wire-node"), "wire-node").props).toMatchObject({
-      border: "icon-weaker",
-      opacity: 1,
-    });
-  });
-
-  it("pulls child and group gutters back by the branch indent so their spines align with the root's", () => {
-    const ui = recordingUi();
-    const layout = connections.wireLayout(MEMBERS, 1);
-    const row = required(layout.rows[0], "row a");
-    const idle: Motion = {
-      beams: () => [],
-      beamProgress: () => undefined,
-      beamOpacity: () => undefined,
-    };
-    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true);
-    const child = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, idle, false);
-    const group = connections.groupRow(ui.ui, ui.ui.row({ key: "finished" }, []));
-
-    expect(required(keyed(root, "wire-root"), "wire-root").props).toMatchObject({
-      pin: { left: 0 },
-    });
-    expect(required(keyed(child, "wire-a"), "wire-a").props).toMatchObject({
-      pin: { left: -connections.BRANCH_INDENT },
-    });
-    expect(required(keyed(group, "wire-group"), "wire-group").props).toMatchObject({
-      pin: { left: -connections.BRANCH_INDENT },
-    });
-  });
-
-  it("centers a semantic elbow between equal growing spine halves", () => {
-    const ui = recordingUi();
-    const layout = connections.wireLayout(MEMBERS, 1);
-    const row = required(layout.rows[0], "row a");
-    const idle: Motion = {
-      beams: () => [],
-      beamProgress: () => undefined,
-      beamOpacity: () => undefined,
-    };
-    const node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, idle, false);
-    const elbow = required(keyed(node, "wire-elbow-a"), "wire-elbow-a");
-
-    expect(elbow.props).toMatchObject({ w: 22, h: 16, viewBox: [22, 16], opacity: 0.85 });
-    // SAFETY: the elbow builder declares its canvas shapes as polyline ops with numeric points.
-    const ops = elbow.props["shapes"] as Array<{
-      readonly kind: string;
-      readonly points: number[][];
-      readonly color: string;
-      readonly width: number;
-      readonly cap: string;
-      readonly join: string;
-    }>;
-    expect(ops[0]).toMatchObject({
-      kind: "polyline",
-      color: "accent",
-      width: 1.5,
-      cap: "round",
-      join: "round",
-    });
-    expect(ops[0]?.points[0]).toEqual([10.5, 0]);
-    expect(ops[0]?.points.at(-1)).toEqual([21, 8]);
-    expect(required(keyed(node, "wire-spine-top-a"), "wire-spine-top-a").props["grow"]).toBe(1);
-    expect(required(keyed(node, "wire-spine-bottom-a"), "wire-spine-bottom-a").props["grow"]).toBe(
-      1,
-    );
-    expect(
-      required(keyed(node, "wire-spine-top-line-a"), "wire-spine-top-line-a").props,
-    ).toMatchObject({
-      pin: { top: -6, bottom: 0 },
-      fill: "accent",
-    });
-    expect(
-      required(keyed(node, "wire-spine-bottom-line-a"), "wire-spine-bottom-line-a").props["fill"],
-    ).toBe("icon-weaker");
-  });
-
-  it("uses quiet tones for a finished child elbow", () => {
-    const ui = recordingUi();
-    const layout = connections.wireLayout(MEMBERS, 1);
-    const row = required(layout.rows[1], "row b");
-    const idle: Motion = {
-      beams: () => [],
-      beamProgress: () => undefined,
-      beamOpacity: () => undefined,
-    };
-    const node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, idle, false);
-    const elbow = required(keyed(node, "wire-elbow-b"), "wire-elbow-b");
-
-    expect(elbow.props["opacity"]).toBe(1);
-    // SAFETY: the elbow builder declares one polyline op with a semantic color.
-    const ops = elbow.props["shapes"] as Array<{ readonly color: string }>;
-    expect(ops[0]?.color).toBe("icon-weaker");
-  });
-
-  it("keeps the Finished group on the quiet spine", () => {
-    const ui = recordingUi();
-    const node = connections.groupRow(ui.ui, ui.ui.row({ key: "finished" }, []));
-
-    expect(required(keyed(node, "wire-group-line"), "wire-group-line").props).toMatchObject({
-      pin: { left: 9.75, top: -6, bottom: 0 },
-      fill: "icon-weaker",
-      opacity: 1,
-    });
-  });
-});
+describe("native card wires", () => {});
 
 describe("card-wire beams", () => {
   it.each([

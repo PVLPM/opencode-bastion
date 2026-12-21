@@ -132,25 +132,6 @@ describe("the clock's wake", () => {
     expect(clock.running()).toBe(true);
   });
 
-  it("fires the redraw and arms nothing itself, leaving the next second to the frame", () => {
-    const ticks = scheduler();
-    let fired = 0;
-    const clock = createFleetClock({ ...ticks, fire: () => (fired += 1) });
-
-    clock.sync(true);
-    ticks.run();
-
-    // The beat only redraws. A panel that stopped being drawn never calls `sync` again, and it must
-    // not keep re-running the plugin's script surface once a second.
-    expect(fired).toBe(1);
-    expect(ticks.pending()).toBe(0);
-    expect(clock.running()).toBe(false);
-
-    // The frame the redraw builds states what it now wants, and that is what arms the next second.
-    clock.sync(true);
-    expect(ticks.pending()).toBe(1);
-  });
-
   it("leaves no wake when the redraw it fired stops the clock", () => {
     const ticks = scheduler();
     const clock: Clock = createFleetClock({

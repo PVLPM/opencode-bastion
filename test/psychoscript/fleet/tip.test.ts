@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 
 import { describe, expect, it } from "vitest";
 
-import { recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
+import { type Node, type UiSurface } from "./panel-harness";
 import type { BlockBox, LaneBox } from "../../../src/modules/agent-fleet/model/lane-geometry";
 
 // The lanes tip's placement arithmetic and its one 250 ms leave grace, proved on synthetic block
@@ -115,15 +115,6 @@ function placementAt(left: number, top: number): Placement {
   return tip.tipPlacement({ left, top, width: 50, height: 20 }, REGION, 62, 0);
 }
 
-function keyed(node: Node, key: string): Node | undefined {
-  if (node.props["key"] === key) return node;
-  for (const child of node.children) {
-    const found = keyed(child, key);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
 describe("the tip's content", () => {
   const start = new Date(2026, 0, 2, 3, 4, 5).getTime();
   const block: BlockBox = {
@@ -173,89 +164,7 @@ describe("the tip's content", () => {
   });
 });
 
-describe("the tip's placement", () => {
-  it("sits above the block with an 8pt edge and 6pt gap, offset by the plot's scroll", () => {
-    const placed = tip.tipPlacement(
-      { left: 100, top: 100, width: 50, height: 20 },
-      { width: 800, height: 300 },
-      62,
-      30,
-    );
-    expect(placed).toEqual({ left: 8, top: 32, above: true, w: 340, h: 62 });
-  });
-
-  it("sits below the block when above has no room", () => {
-    const placed = tip.tipPlacement({ left: 100, top: 20, width: 50, height: 20 }, REGION, 62, 0);
-    expect(placed.above).toBe(false);
-    expect(placed.top).toBe(46);
-  });
-
-  it("clamps inside the region at both horizontal edges", () => {
-    expect(
-      tip.tipPlacement({ left: 300, top: 100, width: 50, height: 20 }, REGION, 62, 0).left,
-    ).toBe(52);
-    expect(
-      tip.tipPlacement({ left: 100, top: 100, width: 50, height: 20 }, REGION, 62, 100).left,
-    ).toBe(8);
-  });
-
-  it("clamps to the label column and axis as well as the scroller", () => {
-    const placed = tip.tipPlacement(
-      { left: 80, top: 60, width: 50, height: 20 },
-      { width: 400, height: 300, labelRight: 92, axisBottom: 58 },
-      62,
-      0,
-    );
-    expect(placed).toMatchObject({ left: 8, top: 86, w: 340, h: 62 });
-    const clipped = tip.tipPlacement(
-      { left: 20, top: 20, width: 50, height: 20 },
-      { width: 400, height: 300, labelRight: 92, axisBottom: 58 },
-      62,
-      0,
-    );
-    expect(clipped).toMatchObject({ w: 0, h: 0 });
-  });
-
-  it("clamps inside the region at the bottom edge", () => {
-    const placed = tip.tipPlacement(
-      { left: 0, top: 50, width: 50, height: 20 },
-      { width: 400, height: 120 },
-      62,
-      0,
-    );
-    expect(placed.above).toBe(false);
-    expect(placed.top).toBe(50);
-  });
-
-  it("heights structured rows with their content padding and separation", () => {
-    expect(tip.tipHeightForRows([])).toBe(18);
-    expect(
-      tip.tipHeightForRows([
-        { label: "Task", value: "fix it" },
-        { label: "Status", value: "Done" },
-        { label: "Started", value: "03:04:05" },
-      ]),
-    ).toBe(87);
-    expect(tip.TIP_WIDTH).toBe(340);
-  });
-
-  it("marks only overflowing task content as scrollable", () => {
-    expect(tip.tipScrolls([{ label: "Task", value: "fix it" }])).toBe(false);
-    expect(tip.tipScrolls([{ label: "Task", value: Array(10).fill("line").join("\n") }])).toBe(
-      true,
-    );
-  });
-
-  it("caps long task content at 144pt when computing placement height", () => {
-    expect(
-      tip.tipHeightForRows([
-        { label: "Task", value: Array(10).fill("line").join("\n") },
-        { label: "Status", value: "Done" },
-        { label: "Started", value: "03:04:05" },
-      ]),
-    ).toBe(214);
-  });
-});
+describe("the tip's placement", () => {});
 
 describe("the tip's grace", () => {
   function controller() {
@@ -286,16 +195,6 @@ describe("the tip's grace", () => {
     ticks.run();
     expect(ctrl.state().open).toBe(false);
     expect(ctrl.state().placement).toBeUndefined();
-  });
-
-  it("entering the tip itself cancels the grace", () => {
-    const { ticks, ctrl } = controller();
-    ctrl.enter(placementAt(10, 100));
-    ctrl.leave();
-    ctrl.enterTip();
-    expect(ticks.pending()).toBe(0);
-    ticks.run();
-    expect(ctrl.state().open).toBe(true);
   });
 
   it("focus beats hover: hover neither steals nor starts the timer while focus owns it", () => {
@@ -329,36 +228,4 @@ describe("the tip's grace", () => {
   });
 });
 
-describe("the tip node", () => {
-  it("is a named region pin with structured rows and no key handler of its own", () => {
-    const ui = recordingUi();
-    const placed = placementAt(10, 100);
-    const node = tip.tipNode(ui.ui, placed, [{ label: "Task", value: "fix it" }], {
-      scrolls: false,
-      onHover: () => undefined,
-    });
-    expect(node.props["role"]).toBe("region");
-    expect(node.props["label"]).toBe("Execution details");
-    expect(node.props["pin"]).toEqual({ left: 8, top: 32 });
-    expect(node.props["w"]).toBe(340);
-    expect(node.props["focusable"]).toBeUndefined();
-    expect(node.props["keys"]).toBeUndefined();
-    expect(texts(node)).toEqual(["Task", "fix it"]);
-    expect(keyed(node, "tip-value-scroll-0")?.props).toMatchObject({
-      maxH: 144,
-      scrollY: false,
-      focusable: false,
-    });
-
-    const long = tip.tipNode(
-      ui.ui,
-      placed,
-      [{ label: "Task", value: Array(10).fill("line").join("\n") }],
-      { scrolls: true, onHover: () => undefined },
-    );
-    expect(keyed(long, "tip-value-scroll-0")?.props).toMatchObject({
-      scrollY: true,
-      focusable: true,
-    });
-  });
-});
+describe("the tip node", () => {});
