@@ -111,9 +111,10 @@ package; restart Desktop after either.
 
 Desktop 2.6 loads desktop plugins as a Psychoscript folder instead of the
 earlier Solid GUI API, so on 2.6 the Desktop half is `gui/`: `plugin.toml` plus
-plain CommonJS, run by the host's Rune interpreter. It is a second package
-(`opencode-bastion-gui`); the root package keeps the server part, the TUI and
-the stored settings, so a 2.6 window wants both.
+plain CommonJS, run by the host's Rune interpreter. The folder's manifest is
+`gui/plugin.toml` (`opencode-bastion`, `Bastion`, 0.3.0); the root package
+`opencode-bastion` keeps the server part, the TUI and the stored settings, and
+the same package ships this GUI folder, so a 2.6 window wants both.
 
 ```sh
 pnpm check:gui                     # tsc over gui/ against types/opencode/*.d.ts
@@ -141,12 +142,12 @@ boots the plugin:
 
 `--plugin-index` writes to stderr. A load that worked reads:
 
-- `plugin index: plugin: opencode-bastion-gui 0.1.0 (contract 1.22, Dev, On) from <the folder>` —
+- `plugin index: plugin: opencode-bastion 0.3.0 (contract 1.22, Dev, On) from <the folder>` —
   the manifest was accepted, the folder is a Dev-tier plugin and it is on.
-- `plugin index: settings search: Bastion › opencode-bastion-gui.bastion › Agent Fleet ...` and the
+- `plugin index: settings search: Bastion › opencode-bastion.bastion › Agent Fleet ...` and the
   same line for Resource Monitor — the settings page and its two rows registered. The page itself
   is in the settings nav under **Bastion** (`--scene plugin-inspector` shows it).
-- `plugin opencode-bastion-gui: Bastion could not read the module settings ... answered 0` — the
+- `plugin opencode-bastion: Bastion could not read the module settings ... answered 0` — the
   expected line in a scene, which has no server: the panel, pill, command, menu row and header
   slot wait for the first settings answer, so a scene never registers them. Anything else on that
   line, or any unknown-prop, missing-capability or manifest error, is a real failure.
