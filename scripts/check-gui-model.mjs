@@ -10,13 +10,6 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const bundlePath = "gui/lib/model.bundle.js";
 
-/**
- * The JavaScript the view still carries from 0.2.2. Each is deleted, with the Solid GUI, once the
- * port has replaced its subject; any that offend a rule today are skipped until then. Nothing that
- * ships is skipped afterwards.
- */
-const LEGACY_JS = new Set(["gui/lib/monitor/format.js", "gui/lib/monitor/parse.js"]);
-
 /** The three host modules a window half may require by name (AGENTS.md, "Architecture rules"). */
 const VIEW_REQUIRES = new Set(["@opencode/plugin", "@opencode/ui", "@rune/signal"]);
 
@@ -121,7 +114,7 @@ if (bundleText === undefined) {
 }
 
 const viewFiles = (await listJavaScript(path.join(repoRoot, "gui"), "gui")).filter(
-  (relative) => relative !== bundlePath && !LEGACY_JS.has(relative),
+  (relative) => relative !== bundlePath,
 );
 
 for (const relative of viewFiles) {
