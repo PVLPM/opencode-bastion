@@ -12,7 +12,7 @@ const GRACE_SECONDS = 0.25;
 /**
  * @typedef {Readonly<{
  *   isOpen: () => boolean,
- *   open: () => void,
+ *   open: (anchorKey: string) => void,
  *   close: () => void,
  *   after: (seconds: number, run: () => void) => TaskHandle,
  *   stop: (handle: TaskHandle) => void,
@@ -22,7 +22,7 @@ const GRACE_SECONDS = 0.25;
 
 /**
  * @typedef {Readonly<{
- *   enter: () => void,
+ *   enter: (anchorKey: string) => void,
  *   leave: () => void,
  *   enterPopover: () => void,
  *   leavePopover: () => void,
@@ -71,11 +71,15 @@ function createPopoverController(deps) {
   }
 
   return {
-    /** The pointer or focus reached the readout: open it, or keep it open. */
-    enter() {
+    /**
+     * The pointer or focus reached the readout: open it under that readout, or keep it open.
+     *
+     * @param {string} anchorKey
+     */
+    enter(anchorKey) {
       cancel();
       if (deps.isOpen()) return;
-      deps.open();
+      deps.open(anchorKey);
       deps.onChange();
     },
     /** The pointer left the readout: the popover stays for the grace, so it can be entered. */

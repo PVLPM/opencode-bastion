@@ -466,6 +466,11 @@ function atKey(node: Node | null, key: string): Node | undefined {
   return walk(node).find((entry) => entry.props.key === key);
 }
 
+/** The readout's key for one session: the host draws a header per session it shows. */
+function readoutKey(sessionId = ""): string {
+  return `resource-monitor-readout:${sessionId}`;
+}
+
 /** Runs the handler a recorded node carries under `name`, as the host would. */
 function fire(node: Node | null | undefined, name: string, event: HostEvent): void {
   const handler = node?.props[name];
@@ -823,20 +828,18 @@ describe("the session header slot", () => {
 
   it("opens the popover on pointer enter and closes it 250 ms after leaving", async () => {
     const page = await sampledPage();
-    const readout = atKey(page.render({ active: true }), "resource-monitor-readout");
+    const readout = atKey(page.render({ active: true }), readoutKey());
     expect(readout?.props.role).toBe("button");
     expect(page.isPopoverOpen()).toBe(false);
 
     fire(readout, "onHover", { entered: true });
     expect(page.isPopoverOpen()).toBe(true);
     // The readout reports its state, as aria-expanded did: the host has no `pressed` on a frame.
-    expect(atKey(page.render({ active: true }), "resource-monitor-readout")?.props.selected).toBe(
-      true,
-    );
+    expect(atKey(page.render({ active: true }), readoutKey())?.props.selected).toBe(true);
     expect(page.popoverOpens()[0]).toMatchObject({
       id: "resource-monitor",
-      anchorKey: "resource-monitor-readout",
-      triggerKey: "resource-monitor-readout",
+      anchorKey: readoutKey(),
+      triggerKey: readoutKey(),
       side: "bottom",
       align: "end",
       gap: 4,
@@ -855,9 +858,27 @@ describe("the session header slot", () => {
     expect(page.popoverCloses()).toBe(1);
   });
 
+  it("anchors the popover to the readout of the session that opened it", async () => {
+    const page = await sampledPage();
+    const a = atKey(page.render({ sessionId: "ses_a", active: true }), readoutKey("ses_a"));
+    const b = atKey(page.render({ sessionId: "ses_b", active: true }), readoutKey("ses_b"));
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+
+    fire(a, "onHover", { entered: true });
+    expect(page.popoverOpens()[0]).toMatchObject({
+      anchorKey: readoutKey("ses_a"),
+      triggerKey: readoutKey("ses_a"),
+    });
+
+    fire(page.renderPopover(), "onKey", { keyName: "Escape" });
+    fire(b, "onHover", { entered: true });
+    expect(page.popoverOpens()[1]).toMatchObject({ anchorKey: readoutKey("ses_b") });
+  });
+
   it("replaces the leave grace instead of adding a second timer", async () => {
     const page = await sampledPage();
-    const readout = atKey(page.render({ active: true }), "resource-monitor-readout");
+    const readout = atKey(page.render({ active: true }), readoutKey());
 
     fire(readout, "onHover", { entered: true });
     fire(readout, "onHover", { entered: false });
@@ -870,7 +891,7 @@ describe("the session header slot", () => {
 
   it("opens on a press, and Escape closes it without a grace", async () => {
     const page = await sampledPage();
-    const readout = atKey(page.render({ active: true }), "resource-monitor-readout");
+    const readout = atKey(page.render({ active: true }), readoutKey());
 
     fire(readout, "onPress", { kind: "press" });
     expect(page.isPopoverOpen()).toBe(true);
@@ -1051,7 +1072,7 @@ describe("the session header slot", () => {
     page.tasks.run(0);
     await flush();
     page.emit(wireSample(2, 30));
-    fire(atKey(page.render({ active: true }), "resource-monitor-readout"), "onHover", {
+    fire(atKey(page.render({ active: true }), readoutKey()), "onHover", {
       entered: true,
     });
     expect(page.isPopoverOpen()).toBe(true);

@@ -29,6 +29,16 @@ const { formatCpu, formatMemory, totalCpu, totalMemory } = monitor;
 const SLOT_ID = "resource-monitor";
 const POPOVER_ID = "resource-monitor";
 const READOUT_KEY = "resource-monitor-readout";
+/**
+ * The readout's key, scoped to its session: the host draws one header per session it shows, and a
+ * popover anchored to a key two headers share could land under the wrong one.
+ *
+ * @param {string | undefined} sessionId
+ * @returns {string}
+ */
+function readoutKey(sessionId) {
+  return `${READOUT_KEY}:${sessionId ?? ""}`;
+}
 /** The store entry the open groups live in: this device's presentation state, like the lanes zoom. */
 const GROUPS_KEY = "resource-monitor.groups";
 /** The popover's width, as 0.2.2 drew it. */
@@ -113,7 +123,7 @@ function header(ui, client, props, at) {
   return ui.frame(
     {
       ...READOUT,
-      key: READOUT_KEY,
+      key: readoutKey(props.sessionId),
       role: "button",
       label,
       focusable: true,
@@ -196,11 +206,11 @@ function register(ctx, deps) {
 
   const popover = createPopoverController({
     isOpen: () => Popover.IsOpen(POPOVER_ID),
-    open: () =>
+    open: (anchorKey) =>
       Popover.Open({
         id: POPOVER_ID,
-        anchorKey: READOUT_KEY,
-        triggerKey: READOUT_KEY,
+        anchorKey,
+        triggerKey: anchorKey,
         side: "bottom",
         align: "end",
         gap: 4,
@@ -361,7 +371,7 @@ function register(ctx, deps) {
       // a key unique within the render it belongs to.
       return view.Memo(`${MEMO_KEY}:${props.sessionId ?? ""}`, version, () =>
         header(ui, client, props, {
-          enter: () => popover.enter(),
+          enter: () => popover.enter(readoutKey(props.sessionId)),
           leave: () => popover.leave(),
           open: () => Popover.IsOpen(POPOVER_ID),
         }),
