@@ -28,6 +28,12 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   `DESIGN.md` table "Contract 1.22 gaps" records each one, what 0.2.2 did and
   what the GUI does instead.
 
+### Known gaps
+
+- **Card motion.** Cards move with the host's layout animation and fade in and
+  out, but the 0.2.2 move timings, the staggered arrival and the wires gliding
+  with them are deferred to 0.3.1; see `DESIGN.md`, "Contract 1.22 gaps".
+
 ## 0.2.2
 
 ### Improved
