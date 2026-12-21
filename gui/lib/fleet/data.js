@@ -985,16 +985,23 @@ function createFleetData(ctx, spawn) {
     if (sessionID === undefined || root === null) return;
     const generation = (walks += 1);
     walking = generation;
-    spawn(async () => {
-      try {
-        await walk(sessionID, root);
-      } finally {
-        // Only the walk still owning the slot may free it: a superseded one would otherwise
-        // clear the marker of the walk that replaced it.
-        if (walking === generation) walking = 0;
-      }
-      if (walking === 0) step();
-    });
+    try {
+      spawn(async () => {
+        try {
+          await walk(sessionID, root);
+        } finally {
+          // Only the walk still owning the slot may free it: a superseded one would otherwise
+          // clear the marker of the walk that replaced it.
+          if (walking === generation) walking = 0;
+        }
+        if (walking === 0) step();
+      });
+    } catch (error) {
+      // A spawn that throws synchronously never starts the walk, so its own finally cannot free
+      // the slot; without this, one failed start would block every later walk.
+      if (walking === generation) walking = 0;
+      throw error;
+    }
   }
 
   /** Starts a pass, forgetting what the previous one gave up on. */

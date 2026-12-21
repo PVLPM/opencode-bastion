@@ -982,6 +982,41 @@ describe("the paged walk", () => {
   });
 });
 
+it("walks again after a pass whose spawn threw", async () => {
+  const queue: Array<() => Promise<void>> = [];
+  const host = createStubHost({
+    settings: { agentFleet: true, resourceMonitor: false },
+    sessions: [session(ROOT, undefined)],
+    routed: ROOT,
+    hostWindows: 1,
+    holdStoreChanged: false,
+  });
+  host.answer(ROOT_GET, answer({ id: ROOT }));
+  host.answer(FAMILY, page([], undefined));
+  host.answer(HEAD, page([user("msg1", 10)], undefined));
+  let spawns = 0;
+  const data = createFleetData(host.ctx, (run) => {
+    spawns += 1;
+    // The family read's pass is the first spawn; the walk it starts is the second, and it throws.
+    if (spawns === 2) throw new Error("spawn failed");
+    queue.push(run);
+  });
+  data.start();
+  data.panel(true);
+  const first = queue.shift();
+  if (first === undefined) throw new Error("no pass is scheduled");
+  await expect(first()).rejects.toThrow("spawn failed");
+
+  // The failed walk released its slot, so a later change still walks.
+  host.change(ROOT);
+  for (;;) {
+    const next = queue.shift();
+    if (next === undefined) break;
+    await next();
+  }
+  expect(transcripts(host)).toContain(HEAD);
+});
+
 describe("the holder registry", () => {
   it("adds this window's token on mount and keeps the family's window out of the entry", async () => {
     const { host, data, settle } = setup(familyOf());
