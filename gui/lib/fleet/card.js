@@ -329,19 +329,20 @@ function metaRow(ui, agent, at, drops) {
       }),
     );
   }
-  const summary = agent.context === undefined ? undefined : contextSummaryOf(agent.context);
-  if (agent.context !== undefined && summary !== undefined && drops.ring) {
+  const context = agent.context;
+  const percent = context === undefined || context.limit <= 0 ? undefined : contextPercent(context);
+  if (context !== undefined && percent !== undefined && percent > 0 && drops.ring) {
     children.push(
       ui.progressCircle({
         key: "context",
-        percentage: contextPercent(agent.context),
+        percentage: percent,
         appearance: "compact",
         size: 14,
         strokeWidth: 2,
         track: "surface-4",
-        progress: contextPercent(agent.context) >= 85 ? "status-danger" : "icon-base",
-        label: contextLabel(agent.context),
-        help: contextTip(agent.context),
+        progress: percent >= 85 ? "status-warning" : "icon-base",
+        label: contextLabel(context),
+        help: contextTip(context),
       }),
     );
   }

@@ -173,6 +173,17 @@ describe("one built card", () => {
     expect(texts(at280)).toContain("10s");
   });
 
+  it("uses the warning token for high context usage", () => {
+    const drawn = build(560, false, { context: { used: 170_000, limit: 200_000 } });
+    expect(ofKind(drawn, "progressCircle")[0]?.props["progress"]).toBe("status-warning");
+  });
+
+  it("keeps zero-used context in details while hiding its ring", () => {
+    const drawn = build(560, true, { context: { used: 0, limit: 200_000 } });
+    expect(ofKind(drawn, "progressCircle")).toEqual([]);
+    expect(texts(drawn)).toContain("0% · 0 of 200.0k");
+  });
+
   it("marks the routed card with an inset border and selected state", () => {
     const drawn = build(560, false, { current: true });
     const frame = cardOf(drawn, "ses_child");

@@ -150,13 +150,13 @@ function moneyTip(money) {
 
 /**
  * The context summary the ring and the details share: the share, then the two numbers it came
- * from. Nothing when the limit is unknown or zero, or nothing has been used.
+ * from. Nothing when the limit is unknown or zero; zero used is a measured 0%.
  *
  * @param {Context} context
  * @returns {string | undefined}
  */
 function contextSummaryOf(context) {
-  if (context.limit <= 0 || context.used <= 0) return undefined;
+  if (context.limit <= 0) return undefined;
   const percent = Math.round(Math.min(100, (Math.max(0, context.used) / context.limit) * 100));
   return `${percent}% · ${formatTokens(context.used)} of ${formatTokens(context.limit)}`;
 }
