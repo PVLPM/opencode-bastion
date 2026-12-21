@@ -1,0 +1,294 @@
+import { createRequire } from "node:module";
+
+import { describe, expect, it } from "vitest";
+
+import { createStubHost, type Json, type StubHost, type StubSession } from "../stub-host";
+
+// The composer pill's contribution: what it shows for each state of the routed family, when it
+// shows nothing, and where a press goes — all from records, with no message page read. The
+// pill's line itself is the bundle's and is pinned by the model tests; these read what the
+// contribution hands the host.
+
+const require = createRequire(import.meta.url);
+
+interface SessionRecord {
+  readonly status?: string | undefined;
+  readonly busy: boolean;
+}
+
+interface AttachOptions {
+  readonly enabled: () => boolean;
+  readonly panelId: string;
+}
+
+interface AttachModule {
+  readonly attachPill: (ctx: StubHost["ctx"], options: AttachOptions) => void;
+  readonly statusOf: (
+    session: SessionRecord,
+    outcome: "succeeded" | "failed" | "interrupted" | undefined,
+  ) => string;
+}
+
+// SAFETY: gui/lib/fleet/attach.js is plain CommonJS, so a runtime require is the only loader; the
+// declared shape repeats its `module.exports`, and these tests check it by behavior.
+const attach = require("../../../gui/lib/fleet/attach.js") as AttachModule;
+
+const ROOT = "ses_root";
+const CHILD_A = "ses_a";
+const CHILD_B = "ses_b";
+
+function session(
+  values: Readonly<{ id: string; parentId?: string; status?: string; busy?: boolean }>,
+): StubSession {
+  return {
+    id: values.id,
+    parentId: values.parentId,
+    serverId: "local",
+    directory: "/work",
+    busy: values.busy ?? false,
+    status: values.status,
+    messagesVersion: 1,
+  };
+}
+
+function outcomeInfo(id: string, outcome?: string, idle = 1_000): Json {
+  const info = {
+    id,
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0, idle },
+    location: { directory: "/work" },
+  };
+  return outcome === undefined ? info : { ...info, outcome };
+}
+
+interface Shown {
+  readonly label: string;
+  readonly icon: string;
+  readonly tone?: string;
+  readonly title?: string;
+}
+
+interface Harness {
+  readonly host: StubHost;
+  readonly show: (sessionId: string) => Shown | undefined;
+  readonly run: (sessionId: string) => void;
+}
+
+function setup(options: {
+  readonly sessions: ReadonlyArray<StubSession>;
+  readonly routed: string;
+  readonly enabled?: boolean;
+  readonly rootOutcome?: string;
+  readonly children?: ReadonlyArray<Json>;
+}): Harness {
+  const host = createStubHost({
+    settings: { agentFleet: true, resourceMonitor: true },
+    sessions: options.sessions,
+    routed: options.routed,
+  });
+  host.answer(`/api/session/${ROOT}`, outcomeInfo(ROOT, options.rootOutcome));
+  host.answer(`/api/session?parentID=${ROOT}&limit=200`, {
+    data: options.children ?? [],
+    cursor: {},
+  });
+  attach.attachPill(host.ctx, {
+    enabled: () => options.enabled ?? true,
+    panelId: "fleet",
+  });
+  const pill = host.pill();
+  if (pill?.show === undefined || pill.run === undefined)
+    throw new Error("the pill contribution was not registered");
+  const showSpec = pill.show;
+  const runSpec = pill.run;
+  return {
+    host,
+    show: (sessionId) => {
+      // SAFETY: the stub recorded the module's own spec; its answer is the pill view it described.
+      const shown = showSpec({ sessionId, directory: "/work" }) as Shown | null | undefined;
+      return shown ?? undefined;
+    },
+    run: (sessionId) => {
+      runSpec({ sessionId, directory: "/work" });
+    },
+  };
+}
+
+describe("the pill's record-level status", () => {
+  const cases: ReadonlyArray<
+    readonly [string, SessionRecord, "succeeded" | "failed" | "interrupted" | undefined, string]
+  > = [
+    ["waiting on a question", { status: "waiting-question", busy: false }, undefined, "waiting"],
+    [
+      "waiting on a permission",
+      { status: "waiting-permission", busy: false },
+      undefined,
+      "waiting",
+    ],
+    ["a failed run", { status: "error", busy: false }, undefined, "failed"],
+    ["busy by its flag alone", { status: undefined, busy: true }, undefined, "running"],
+    ["busy by its detailed state", { status: "busy", busy: false }, undefined, "running"],
+    ["an idle run that succeeded", { status: "idle", busy: false }, "succeeded", "done"],
+    ["an idle run that was interrupted", { status: "idle", busy: false }, "interrupted", "unknown"],
+    ["an idle run with no outcome yet", { status: "idle", busy: false }, undefined, "unknown"],
+  ];
+
+  for (const [name, record, outcome, expected] of cases) {
+    it(`reads ${name} as ${expected}`, () => {
+      expect(attach.statusOf(record, outcome)).toBe(expected);
+    });
+  }
+});
+
+describe("the pill contribution", () => {
+  it("shows nothing before the orchestrator delegates, and reads no message page doing it", () => {
+    const { host, show } = setup({
+      sessions: [session({ id: ROOT, status: "busy", busy: true })],
+      routed: ROOT,
+    });
+
+    expect(show(ROOT)).toBeUndefined();
+    expect(host.requests().filter((path) => path.includes("/message"))).toEqual([]);
+    expect(
+      host
+        .resourceReads()
+        .map((read) => read.path)
+        .filter((path) => path.includes("/message")),
+    ).toEqual([]);
+  });
+
+  it("shows nothing above another session's composer, while the module is off, or in a narrow window", () => {
+    const sessions = [
+      session({ id: ROOT, status: "busy", busy: true }),
+      session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+    ];
+    const children = [outcomeInfo(CHILD_A)];
+
+    const routedOnly = setup({ sessions, routed: ROOT, children });
+    expect(routedOnly.show(CHILD_A)).toBeUndefined();
+    expect(routedOnly.show(ROOT)).toStrictEqual({
+      label: "2 agents · 2 running",
+      icon: "sessions-stack",
+      title: "Agent Status",
+    });
+
+    const off = setup({ sessions, routed: ROOT, children, enabled: false });
+    expect(off.show(ROOT)).toBeUndefined();
+
+    const narrow = setup({ sessions, routed: ROOT, children });
+    narrow.host.setNarrow(true);
+    expect(narrow.show(ROOT)).toBeUndefined();
+  });
+
+  it("lets the most actionable state win: waiting, then failed, then running", () => {
+    const waiting = setup({
+      sessions: [
+        session({ id: ROOT, status: "busy", busy: true }),
+        session({ id: CHILD_A, parentId: ROOT, status: "waiting-permission" }),
+        session({ id: CHILD_B, parentId: ROOT, status: "error" }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A), outcomeInfo(CHILD_B)],
+    });
+    expect(waiting.show(ROOT)).toStrictEqual({
+      label: "3 agents · 1 needs you",
+      icon: "circle-exclamation",
+      tone: "warning",
+      title: "Agent Status",
+    });
+    expect(waiting.host.pill()?.id).toBe("agent-status");
+
+    const failed = setup({
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "error" }),
+      ],
+      routed: ROOT,
+      rootOutcome: "succeeded",
+      children: [outcomeInfo(CHILD_A)],
+    });
+    expect(failed.show(ROOT)?.label).toBe("2 agents · 1 failed");
+  });
+
+  it("keeps a family whose outcome is unknown neutral, with no tone", () => {
+    const { show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "idle" }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A)],
+    });
+
+    expect(show(ROOT)).toStrictEqual({
+      label: "2 agents",
+      icon: "sessions-stack",
+      title: "Agent Status",
+    });
+  });
+
+  it("reads the store's current family on every answer, not a panel's last frame", () => {
+    const { host, show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "busy", busy: true }),
+        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A)],
+    });
+    expect(show(ROOT)?.label).toBe("2 agents · 2 running");
+
+    host.setSession(session({ id: CHILD_A, parentId: ROOT, status: "waiting-permission" }));
+    host.change(CHILD_A);
+
+    expect(show(ROOT)?.label).toBe("2 agents · 1 needs you");
+  });
+
+  it("reads a finished family as done from the family list's outcome, the root counted", () => {
+    const { show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "idle" }),
+      ],
+      routed: ROOT,
+      rootOutcome: "succeeded",
+      children: [outcomeInfo(CHILD_A, "succeeded")],
+    });
+
+    expect(show(ROOT)).toStrictEqual({
+      label: "2 agents",
+      icon: "check-small",
+      tone: "success",
+      title: "Agent Status",
+    });
+  });
+
+  it("still shows the routed child's family when the window routes a child", () => {
+    const { show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+      ],
+      routed: CHILD_A,
+      children: [outcomeInfo(CHILD_A)],
+    });
+
+    expect(show(CHILD_A)?.label).toBe("2 agents · 1 running");
+    expect(show(ROOT)).toBeUndefined();
+  });
+
+  it("opens the fleet panel for the pill's session on a press", () => {
+    const { host, run } = setup({
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A)],
+    });
+
+    run(ROOT);
+
+    expect(host.openedPanels()).toEqual([{ panelId: "fleet", sessionId: ROOT }]);
+  });
+});
