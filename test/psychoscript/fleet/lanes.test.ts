@@ -815,8 +815,8 @@ describe("the native lanes region", () => {
     expect(keyed(node, "lanes-now-label-bg")?.props["pin"]).toMatchObject({ left: nowX - 64 });
   });
 
-  it("does not animate the first mount, wipes only a later block, and skips it under reduced motion", async () => {
-    const host = setup();
+  it("wipes only a later block's visual layer and skips it under reduced motion", async () => {
+    const host = setup({ zoom: 40 });
     let node = host.mount({ lanes: makeLanes() });
     expect(keyed(node, "lane-block:child-a")?.props["w"]).toBeGreaterThan(0);
     const quiet = required(keyed(node, "lanes-connectors-quiet"), "lanes-connectors-quiet");
@@ -825,7 +825,18 @@ describe("the native lanes region", () => {
     const axisBuilds = host.memoBuilds("lanes-axis-ticks");
 
     node = host.mount({ lanes: makeLanes(true) });
-    expect(keyed(node, "lane-block:child-b")?.props["w"]).toBe(0);
+    const entering = required(keyed(node, "lane-block:child-b"), "lane-block:child-b");
+    const finalWidth = Number(entering.props["w"]);
+    expect(finalWidth).toBe(40);
+    expect(entering.props["focusable"]).toBe(true);
+    expect(keyed(node, "lane-block-bg:child-b")).toBeDefined();
+    expect(keyed(node, "lane-block-bg:child-b")?.props["w"]).toBe(0);
+    const enteringLabel = required(
+      keyed(node, "lane-block-label:child-b"),
+      "lane-block-label:child-b",
+    );
+    expect(enteringLabel.props["w"]).toBe(finalWidth);
+    expect(enteringLabel.props["opacity"]).toBe(0);
     expect(host.memoBuilds("lane-block:child-a")).toBe(existingBuilds);
     const enteringBuilds = host.memoBuilds("lane-block:child-b");
     await host.flushFrames();
@@ -834,14 +845,20 @@ describe("the native lanes region", () => {
     expect(host.memoBuilds("lane-block:child-b")).toBeGreaterThan(enteringBuilds);
     expect(host.memoBuilds("lane-block:child-a")).toBe(existingBuilds);
     expect(host.memoBuilds("lanes-axis-ticks")).toBe(axisBuilds);
-    const width = Number(keyed(node, "lane-block:child-b")?.props["w"]);
-    expect(width).toBeGreaterThan(0);
-    expect(width).toBeLessThan(5);
+    expect(keyed(node, "lane-block:child-b")?.props["w"]).toBe(finalWidth);
+    const visualWidth = Number(keyed(node, "lane-block-bg:child-b")?.props["w"]);
+    expect(visualWidth).toBeGreaterThan(0);
+    expect(visualWidth).toBeLessThan(finalWidth);
+    expect(keyed(node, "lane-block-label:child-b")?.props["w"]).toBe(finalWidth);
+    expect(Number(keyed(node, "lane-block-label:child-b")?.props["opacity"])).toBeGreaterThan(0);
 
-    const reduced = setup({ reduced: true });
+    const reduced = setup({ reduced: true, zoom: 40 });
     reduced.mount({ lanes: makeLanes() });
     const still = reduced.mount({ lanes: makeLanes(true) });
-    expect(keyed(still, "lane-block:child-b")?.props["w"]).toBe(5);
+    expect(keyed(still, "lane-block:child-b")?.props["w"]).toBe(40);
+    expect(keyed(still, "lane-block-bg:child-b")?.props["w"]).toBe(40);
+    expect(keyed(still, "lane-block-label:child-b")?.props["w"]).toBe(40);
+    expect(keyed(still, "lane-block-label:child-b")?.props["opacity"]).toBe(1);
     expect(reduced.motion.progress("enter:child-b")).toBe(1);
   });
 

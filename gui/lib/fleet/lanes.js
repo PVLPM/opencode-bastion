@@ -497,7 +497,7 @@ function createLanesRegion(deps) {
           block,
           index,
           x: position(`x:${id}`, block.x),
-          w: position(`w:${id}`, block.width) * deps.motion.progress(`enter:${id}`),
+          w: position(`w:${id}`, block.width),
         };
       }
     }
@@ -683,8 +683,6 @@ function createLanesRegion(deps) {
       /** @type {UiNode[]} */
       const rows = [];
       /** @type {UiNode[]} */
-      const underlays = [];
-      /** @type {UiNode[]} */
       const blocks = [];
       /** @type {UiNode[]} */
       const labels = [];
@@ -729,7 +727,8 @@ function createLanesRegion(deps) {
           const x = position(`x:${block.id}`, block.x);
           const targetWidth = position(`w:${block.id}`, block.width);
           const enter = deps.motion.progress(`enter:${block.id}`);
-          const w = Math.max(0, targetWidth * enter);
+          const w = Math.max(0, targetWidth);
+          const visualWidth = Math.max(0, w * enter);
           const y = LANE_AXIS_HEIGHT + metrics.blockTop;
           const tone = blockTone(block.status);
           const common = JSON.stringify([
@@ -742,16 +741,19 @@ function createLanesRegion(deps) {
             blockAccessibleLabel(lane, block),
             lane.agent,
           ]);
-          if (block.status !== "unknown" && w > 0) {
-            underlays.push(
-              memoNode(view, `lane-block-bg:${block.id}`, common, () => {
+          const visualCommon = JSON.stringify([x, y, visualWidth, block.status, open, active]);
+          /** @type {UiNode[]} */
+          const visuals = [];
+          if (block.status !== "unknown") {
+            visuals.push(
+              memoNode(view, `lane-block-bg:${block.id}`, visualCommon, () => {
                 /** @type {UiBoxProps} */
                 const props = {
                   key: `lane-block-bg:${block.id}`,
                   role: "none",
-                  w,
+                  w: visualWidth,
                   h: LANE_BLOCK_HEIGHT,
-                  pin: { left: x, top: y },
+                  pin: { left: 0, top: 0 },
                   radius: LANE_BLOCK_RADIUS,
                   clip: LANE_BLOCK_RADIUS,
                   fill: tone.fill,
@@ -764,14 +766,14 @@ function createLanesRegion(deps) {
               }),
             );
             if (block.status !== "done") {
-              underlays.push(
-                memoNode(view, `lane-block-border:${block.id}`, common, () =>
+              visuals.push(
+                memoNode(view, `lane-block-border:${block.id}`, visualCommon, () =>
                   ui.box({
                     key: `lane-block-border:${block.id}`,
                     role: "none",
-                    w,
+                    w: visualWidth,
                     h: LANE_BLOCK_HEIGHT,
-                    pin: { left: x, top: y },
+                    pin: { left: 0, top: 0 },
                     radius: LANE_BLOCK_RADIUS,
                     border: tone.border,
                     borderWidth: 1,
@@ -794,14 +796,13 @@ function createLanesRegion(deps) {
                   h: LANE_BLOCK_HEIGHT,
                   pin: { left: x, top: y },
                   radius: LANE_BLOCK_RADIUS,
-                  clip: LANE_BLOCK_RADIUS,
                   onHover: (event) => {
                     if (event.entered === true) inspect(block.id, "hover");
                     else if (inspected === block.id) deps.tip.leave();
                   },
                   onPress: () => inspect(block.id, "focus"),
                 },
-                [],
+                visuals,
               ),
             ),
           );
@@ -833,12 +834,12 @@ function createLanesRegion(deps) {
               ),
             );
           }
-          if (w <= 0) continue;
+          if (visualWidth <= 0) continue;
           if (block.status === "unknown") {
-            unknownVersion.push([block.id, x, y, w]);
+            unknownVersion.push([block.id, x, y, visualWidth]);
             unknownOps.push({
               kind: "rect",
-              rect: [x, y, w, LANE_BLOCK_HEIGHT],
+              rect: [x, y, visualWidth, LANE_BLOCK_HEIGHT],
               radius: LANE_BLOCK_RADIUS,
               stroke: "border-strong",
               strokeWidth: 1,
@@ -847,18 +848,19 @@ function createLanesRegion(deps) {
             continue;
           }
           if (block.status === "done") continue;
-          edgeVersion.push([block.id, x, y, w, block.status]);
-          const right = x + w;
+          edgeVersion.push([block.id, x, y, visualWidth, block.status]);
+          const right = x + visualWidth;
           if (block.status === "running") {
+            const edgeWidth = Math.min(2, visualWidth);
             edgeOps.push({
               kind: "rect",
-              rect: [right - 2, y, 2, LANE_BLOCK_HEIGHT],
+              rect: [right - edgeWidth, y, edgeWidth, LANE_BLOCK_HEIGHT],
               fill: tone.fill,
             });
             continue;
           }
           const waiting = block.status === "waiting";
-          const edgeWidth = waiting ? 4 : Math.min(6, w);
+          const edgeWidth = waiting ? Math.min(4, visualWidth) : Math.min(6, visualWidth);
           const edgeHeight = waiting ? LANE_BLOCK_HEIGHT : 6;
           const left = right - (waiting ? edgeWidth : 1 + edgeWidth);
           const top = waiting ? y : y + 1;
@@ -898,7 +900,7 @@ function createLanesRegion(deps) {
       }
 
       /** @type {UiNode[]} */
-      const children = [...grid, ...rows, ...underlays, ...blocks];
+      const children = [...grid, ...rows, ...blocks];
       if (edgeOps.length > 0) {
         children.push(
           memoNode(view, "lanes-block-edges", JSON.stringify(edgeVersion), () => {
