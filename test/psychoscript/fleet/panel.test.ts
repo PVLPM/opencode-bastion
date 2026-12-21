@@ -180,7 +180,7 @@ describe("the Agent Fleet panel", () => {
     expect(rows).not.toContain("Lanes");
   });
 
-  it("cycles the needs-you button through the waiting cards and drops the running chip at 330", async () => {
+  it("cycles the needs-you button through waiting cards and drops the running chip at the header's narrow width", async () => {
     const mounted = start(
       {
         sessions: [
@@ -235,7 +235,7 @@ describe("the Agent Fleet panel", () => {
     press();
     expect(mounted.host.focusedKeys()).toEqual([CHILD_A, CHILD_B]);
 
-    const narrow = await draw(mounted, 330);
+    const narrow = await draw(mounted, 340);
     expect(ofKind(narrow, "pill").some((node) => node.props["key"] === "running")).toBe(false);
     expect(texts(narrow)).toContain("3 agents");
   });
@@ -276,6 +276,64 @@ describe("the Agent Fleet panel", () => {
 
     const at260 = await draw(mounted, 260);
     expect(ofKind(at260, "progressCircle")).toEqual([]);
+  });
+
+  it.each([
+    { id: ROOT, content: 292, rings: 1 },
+    { id: CHILD_A, content: 270, rings: 0 },
+  ])("uses $id's own content width at pane 330", async ({ id, content, rings }) => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      (host) => {
+        seedFamily(host, finishedRoot({ cost: 0.42, tokens: USAGE }), [
+          wireInfo({
+            id: CHILD_A,
+            parentID: ROOT,
+            agent: "fixer",
+            title: "Fix A (@fixer subagent)",
+            cost: 0.42,
+            tokens: USAGE,
+            modelID: "claude",
+            providerID: "anthropic",
+            outcome: "succeeded",
+            created: T0,
+            idle: T0 + 5_000,
+          }),
+        ]);
+        const turns = (): ReadonlyArray<Json> => [
+          wireAssistant("msg_reply", T0 + 5_000, T0 + 10_000, {
+            cost: 0.42,
+            tokens: USAGE,
+            variant: "medium",
+          }),
+          wireUser("msg_user", "Ship the parser", T0),
+        ];
+        seedSession(host, ROOT, turns());
+        seedSession(host, CHILD_A, turns());
+        for (const sessionID of [ROOT, CHILD_A]) {
+          host.answer(`/api/session/${sessionID}/diff?from=msg_user&to=msg_user`, {
+            data: [{ file: "a.ts", additions: 12, deletions: 3 }],
+          });
+        }
+      },
+    );
+
+    const drawn = await draw(mounted, 330);
+    const card = cardOf(drawn, id);
+    expect(ofKind(card ?? null, "metric").map((metric) => metric.props["key"])).not.toContain(
+      "cost",
+    );
+    expect(ofKind(card ?? null, "row").some((row) => row.props["key"] === "files")).toBe(false);
+    expect(ofKind(card ?? null, "badge")[0]?.props["maxW"]).toBe(Math.floor(content * 0.48));
+    expect(
+      ofKind(card ?? null, "text").find((text) => text.props["key"] === "effort")?.props["maxW"],
+    ).toBe(21);
+    expect(ofKind(card ?? null, "progressCircle")).toHaveLength(rings);
   });
 
   it.each([

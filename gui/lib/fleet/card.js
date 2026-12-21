@@ -38,7 +38,6 @@ const {
  * @typedef {import("../fleet-view/view.js").ClockI18n} ClockI18n
  * @typedef {Readonly<{
  *   now: number,
- *   width: number,
  *   content: number,
  *   openable: boolean,
  *   open: (sessionID: string) => void,
@@ -62,11 +61,11 @@ const {
  */
 
 /**
- * What the pane's width drops from a card, and nothing else decides it. `cost`, `diff` and `ring`
+ * What the card's own content width drops, and nothing else decides it. `cost`, `diff` and `ring`
  * say whether each piece still shows; the badge's share of row one and the effort's shrink are
  * the 300pt step's other half, exactly as 0.2.2's container queries spelled them.
  *
- * @param {number} width the pane's width, the container the card lays out in
+ * @param {number} width the card content's width, the container the rows lay out in
  * @returns {Drops}
  */
 function dropsAt(width) {
@@ -511,7 +510,7 @@ function detailsBlock(ui, agent, at) {
  * @returns {UiNode}
  */
 function buildCard(ui, agent, at) {
-  const drops = dropsAt(at.width);
+  const drops = dropsAt(at.content);
   const live = agent.status === "running" || agent.status === "waiting";
   const open = () => {
     if (at.openable) at.open(agent.sessionID);

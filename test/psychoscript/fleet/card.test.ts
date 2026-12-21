@@ -18,7 +18,6 @@ interface ClockI18n {
 
 interface CardAt {
   readonly now: number;
-  readonly width: number;
   readonly content: number;
   readonly openable: boolean;
   readonly open: (sessionID: string) => void;
@@ -130,12 +129,11 @@ describe("the work row's separator", () => {
 });
 
 describe("one built card", () => {
-  function build(width: number, detailsOpen = false, overrides: Partial<AgentView> = {}): Node {
+  function build(content: number, detailsOpen = false, overrides: Partial<AgentView> = {}): Node {
     const ui = recordingUi();
     return card.buildCard(ui.ui, agent(overrides), {
       now: 11_000,
-      width,
-      content: Math.max(80, width - 38),
+      content,
       openable: true,
       open: () => undefined,
       i18n: undefined,
@@ -160,7 +158,7 @@ describe("one built card", () => {
     const at300 = build(300);
     expect(ofKind(at300, "row").some((row) => row.props["key"] === "files")).toBe(false);
     const badge = ofKind(at300, "badge")[0];
-    expect(badge?.props["maxW"]).toBe(Math.floor((300 - 38) * 0.48));
+    expect(badge?.props["maxW"]).toBe(Math.floor(300 * 0.48));
     expect(texts(at300)).toContain("10s");
 
     const at280 = build(280);
@@ -228,7 +226,6 @@ describe("one built card", () => {
       agent({ cost: undefined, tokens: undefined, context: undefined, lines: undefined }),
       {
         now: 11_000,
-        width: 560,
         content: 520,
         openable: true,
         open: () => undefined,

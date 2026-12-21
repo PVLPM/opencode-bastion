@@ -120,7 +120,7 @@ function contentWidth(width, root) {
  *
  * @param {UiLibrary} ui
  * @param {FleetView} fleet
- * @param {number} width
+ * @param {number} width the header's own width inside the panel's padding
  * @param {() => void} onWaiting
  * @returns {UiNode}
  */
@@ -225,7 +225,6 @@ function familyPanel(ui, fleet, lanesNode, at) {
     (member, index) =>
       buildCard(ui, member, {
         now: at.now,
-        width: at.width,
         content: contentWidth(at.width, index === 0),
         openable: at.openable(member.sessionID),
         open: at.open,
@@ -254,7 +253,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
     list.push(ui.col(BRANCH, { key: "branch" }, branchChildren));
   }
   const sections = [
-    header(ui, fleet, at.width, at.cycleWaiting),
+    header(ui, fleet, at.width - PANEL_INSET, at.cycleWaiting),
     ui.col(LIST, { key: "cards" }, list),
   ];
   if (lanesNode !== undefined) sections.push(lanesNode);

@@ -367,16 +367,24 @@ export function wireAssistant(
   id: string,
   created: number,
   completed: number | undefined,
-  values: Readonly<{ cost?: number; tokens?: Json; modelID?: string; providerID?: string }> = {},
+  values: Readonly<{
+    cost?: number;
+    tokens?: Json;
+    modelID?: string;
+    providerID?: string;
+    variant?: string | undefined;
+  }> = {},
 ): Json {
+  const model: NonNullable<WireInfo["model"]> = {
+    id: values.modelID ?? "claude",
+    providerID: values.providerID ?? "anthropic",
+  };
+  if (values.variant !== undefined) model.variant = values.variant;
   return {
     id,
     type: "assistant",
     time: completed === undefined ? { created } : { created, completed },
-    model: {
-      id: values.modelID ?? "claude",
-      providerID: values.providerID ?? "anthropic",
-    },
+    model,
     tokens: values.tokens ?? ZERO_TOKENS,
     cost: values.cost ?? 0,
     content: [],
