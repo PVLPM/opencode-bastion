@@ -89,10 +89,8 @@ describe("the Bastion settings page", () => {
       throw new Error("the Agent Fleet switch has no handler");
     }
 
-    // SAFETY: ui.switch delivers `{ checked }`; the recording stub erases handler argument types.
-    await (onChange as unknown as (event: { checked: boolean }) => Promise<void>)({
-      checked: true,
-    });
+    // SAFETY: ui.switch delivers `{ checked }`; the recording stub erases the handler's signature.
+    await (onChange as (event: { checked: boolean }) => Promise<void>)({ checked: true });
 
     // The write is the switched module's alone, and it settles without an announcement.
     expect(writes).toEqual([["agentFleet", true]]);

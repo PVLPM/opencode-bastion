@@ -30,6 +30,7 @@ interface AttachModule {
     session: SessionRecord,
     outcome: "succeeded" | "failed" | "interrupted" | undefined,
     idleAt?: number | undefined,
+    connected?: boolean,
   ) => string;
 }
 
