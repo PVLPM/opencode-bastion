@@ -2,7 +2,8 @@ import { createRequire } from "node:module";
 
 import { describe, expect, it } from "vitest";
 
-import { recordingUi, type Node, type UiSurface } from "./panel-harness";
+import { recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
+import type { BlockBox, LaneBox } from "../../../src/modules/agent-fleet/model/lane-geometry";
 
 // The lanes tip's placement arithmetic and its one 250 ms leave grace, proved on synthetic block
 // geometry with a fake scheduler — the live anchoring from real blocks is T5b's run.
@@ -17,10 +18,14 @@ interface Placement {
   readonly h: number;
 }
 
+interface TipRow {
+  readonly label: string;
+  readonly value: string;
+}
+
 interface TipNodeAt {
   readonly scrolls: boolean;
   readonly onHover: (entered: boolean) => void;
-  readonly onEscape: () => void;
 }
 
 interface TipModule {
@@ -38,10 +43,10 @@ interface TipModule {
     readonly stop: (handle: number) => void;
     readonly onChange: () => void;
   }) => {
-    readonly enter: (placement: Placement) => void;
+    readonly enter: (placement: Placement) => boolean;
     readonly leave: () => void;
     readonly enterTip: () => void;
-    readonly focus: (placement: Placement) => void;
+    readonly focus: (placement: Placement) => boolean;
     readonly releaseFocus: () => void;
     readonly place: (placement: Placement) => void;
     readonly close: () => void;
@@ -54,7 +59,7 @@ interface TipModule {
   readonly tipNode: (
     ui: UiSurface,
     placement: Placement,
-    lines: readonly string[],
+    lines: readonly TipRow[],
     at: TipNodeAt,
   ) => Node;
 }
@@ -62,6 +67,10 @@ interface TipModule {
 // SAFETY: gui/lib/fleet/tip.js is plain CommonJS, so a runtime require is the only loader; the
 // declared shape repeats its `module.exports`, and these tests check it by behavior.
 const tip = require("../../../gui/lib/fleet/tip.js") as TipModule;
+// SAFETY: the panel's pure view module is CommonJS; these tests exercise its real row builder.
+const viewModel = require("../../../gui/lib/fleet-view/view.js") as {
+  readonly blockTip: (lane: LaneBox, block: BlockBox, i18n: undefined) => readonly TipRow[];
+};
 
 interface Scheduler {
   readonly after: (seconds: number, run: () => void) => number;
@@ -99,6 +108,55 @@ const REGION = { width: 400, height: 300 } as const;
 function placementAt(left: number, top: number): Placement {
   return tip.tipPlacement({ left, top, width: 50, height: 20 }, REGION, 62, 0);
 }
+
+describe("the tip's content", () => {
+  const start = new Date(2026, 0, 2, 3, 4, 5).getTime();
+  const block: BlockBox = {
+    id: "block-a",
+    x: 0,
+    width: 80,
+    start,
+    end: start + 65_000,
+    status: "done",
+    label: "Short label",
+    text: "Full prompt",
+    labelWidth: 80,
+    live: false,
+  };
+  const root: LaneBox = {
+    sessionID: "ses_root",
+    agent: "Orchestrator",
+    title: undefined,
+    root: true,
+    blocks: [block],
+  };
+
+  it("builds prompt, status, start-with-seconds and duration rows with shared formatters", () => {
+    expect(viewModel.blockTip(root, block, undefined)).toEqual([
+      { label: "Prompt", value: "Full prompt" },
+      { label: "Status", value: "Done" },
+      { label: "Started", value: "03:04:05" },
+      { label: "Duration", value: "1m 05s" },
+    ]);
+  });
+
+  it("uses Task off the root and falls back through label, title, then Not recorded", () => {
+    const child = { ...root, root: false, title: "Lane title" };
+    expect(
+      viewModel.blockTip(child, { ...block, text: undefined, label: "Short label" }, undefined)[0],
+    ).toEqual({ label: "Task", value: "Short label" });
+    expect(
+      viewModel.blockTip(child, { ...block, text: undefined, label: undefined }, undefined)[0],
+    ).toEqual({ label: "Task", value: "Lane title" });
+    expect(
+      viewModel.blockTip(
+        { ...child, title: undefined },
+        { ...block, text: undefined, label: undefined },
+        undefined,
+      )[0],
+    ).toEqual({ label: "Task", value: "Not recorded" });
+  });
+});
 
 describe("the tip's placement", () => {
   it("sits above the block when there is room, offset by the plot's scroll", () => {
@@ -188,8 +246,8 @@ describe("the tip's grace", () => {
   it("focus beats hover: hover neither steals nor starts the timer while focus owns it", () => {
     const { ticks, ctrl } = controller();
     const focused = placementAt(10, 100);
-    ctrl.focus(focused);
-    ctrl.enter(placementAt(200, 100));
+    expect(ctrl.focus(focused)).toBe(true);
+    expect(ctrl.enter(placementAt(200, 100))).toBe(false);
     expect(ctrl.state().placement).toEqual(focused);
     expect(ctrl.state().owner).toBe("focus");
 
@@ -217,19 +275,19 @@ describe("the tip's grace", () => {
 });
 
 describe("the tip node", () => {
-  it("is a named region pin, scrollable and focusable only while it scrolls, Escape its way out", () => {
+  it("is a named region pin with structured rows and no key handler of its own", () => {
     const ui = recordingUi();
     const placed = placementAt(10, 100);
-    const node = tip.tipNode(ui.ui, placed, ["Task: fix it"], {
+    const node = tip.tipNode(ui.ui, placed, [{ label: "Task", value: "fix it" }], {
       scrolls: false,
       onHover: () => undefined,
-      onEscape: () => undefined,
     });
     expect(node.props["role"]).toBe("region");
     expect(node.props["label"]).toBe("Execution details");
     expect(node.props["pin"]).toEqual({ left: 10, top: 38 });
     expect(node.props["w"]).toBe(340);
     expect(node.props["focusable"]).toBe(false);
-    expect(node.props["keys"]).toEqual(["Escape"]);
+    expect(node.props["keys"]).toBeUndefined();
+    expect(texts(node)).toEqual(["Task", "fix it"]);
   });
 });

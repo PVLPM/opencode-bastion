@@ -10,6 +10,7 @@
 
 const {
   COST_EXPLANATION,
+  formatClock,
   formatDuration,
   formatElapsed,
   formatTokens,
@@ -26,9 +27,9 @@ const {
  * @typedef {FleetView["root"]} AgentView
  * @typedef {NonNullable<AgentView["cost"]>} Money
  * @typedef {NonNullable<AgentView["lines"]>} LineStats
- * @typedef {ReturnType<ModelBundle["buildLanesRead"]>} LanesView
- * @typedef {LanesView["lanes"][number]} Lane
- * @typedef {Lane["blocks"][number]} LaneBlock
+ * @typedef {import("../model.bundle.js").LaneBox} Lane
+ * @typedef {import("../model.bundle.js").BlockBox} LaneBlock
+ * @typedef {import("../fleet/tip.js").TipRow} TipRow
  * @typedef {Readonly<{ used: number, limit: number }>} Context
  * @typedef {Readonly<{ Date: I18nService["Date"], Number: I18nService["Number"] }>} ClockI18n
  */
@@ -241,6 +242,28 @@ function clockText(i18n, ms) {
 }
 
 /**
+ * The lane tip's 24-hour clock, including seconds as 0.2.2 drew it. Host digits are kept when
+ * available; the bundle owns the clock and padding formatters.
+ *
+ * @param {ClockI18n | undefined} i18n
+ * @param {number} ms
+ * @returns {string}
+ */
+function laneClock(i18n, ms) {
+  return formatClock(ms, (timestamp) => {
+    const at = new Date(timestamp);
+    const number = (/** @type {number} */ value) => {
+      if (i18n === undefined || i18n.Number === undefined) {
+        return String(value).padStart(2, "0");
+      }
+      const text = i18n.Number(value);
+      return padClockHour(text, [text], i18n.Number(0));
+    };
+    return `${number(at.getHours())}:${number(at.getMinutes())}:${number(at.getSeconds())}`;
+  });
+}
+
+/**
  * A lane block's tooltip: who ran it, how it ended, when it started, how long it took and the
  * prompt it answered. This is one of the two places prompt text is allowed (the other is the lane
  * label); the lanes tip itself is T5b's.
@@ -248,18 +271,18 @@ function clockText(i18n, ms) {
  * @param {Lane} lane
  * @param {LaneBlock} block
  * @param {ClockI18n | undefined} i18n
- * @returns {string}
+ * @returns {readonly TipRow[]}
  */
 function blockTip(lane, block, i18n) {
-  const parts = [lane.agent, statusLabel(block.status), clockText(i18n, block.start)];
-  parts.push(
-    block.end === undefined
-      ? "no end recorded"
-      : formatDuration(Math.max(0, block.end - block.start)),
-  );
-  const text = block.text ?? lane.title;
-  if (text !== undefined && text !== "") parts.push(text);
-  return parts.join(" · ");
+  return [
+    {
+      label: lane.root && block.text !== undefined ? "Prompt" : "Task",
+      value: block.text ?? block.label ?? lane.title ?? "Not recorded",
+    },
+    { label: "Status", value: statusLabel(block.status) },
+    { label: "Started", value: laneClock(i18n, block.start) },
+    { label: "Duration", value: formatDuration(Math.max(0, block.end - block.start)) },
+  ];
 }
 
 /**

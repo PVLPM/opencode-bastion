@@ -34,11 +34,16 @@ interface Placement {
   readonly w: number;
   readonly h: number;
 }
+interface TipRow {
+  readonly label: string;
+  readonly value: string;
+}
+
 interface Tip {
-  readonly enter: (placement: Placement) => void;
+  readonly enter: (placement: Placement) => boolean;
   readonly leave: () => void;
   readonly enterTip: () => void;
-  readonly focus: (placement: Placement) => void;
+  readonly focus: (placement: Placement) => boolean;
   readonly releaseFocus: () => void;
   readonly place: (placement: Placement) => void;
   readonly close: () => void;
@@ -81,7 +86,7 @@ interface RegionDeps {
   readonly invalidate: () => void;
   readonly motion: Motion;
   readonly tip: Tip;
-  readonly tipText: (lane: LaneBox, block: BlockBox, i18n: I18n | undefined) => string;
+  readonly tipText: (lane: LaneBox, block: BlockBox, i18n: I18n | undefined) => readonly TipRow[];
 }
 interface View {
   readonly dark: boolean;
@@ -185,6 +190,10 @@ const lanesModule = require("../../../gui/lib/fleet/lanes.js") as LanesModule;
 // SAFETY: as above, these CommonJS siblings supply the real loop and tip controller.
 const motionModule = require("../../../gui/lib/fleet/beams.js") as MotionModule;
 const tipModule = require("../../../gui/lib/fleet/tip.js") as TipModule;
+// SAFETY: the pure panel view is CommonJS; the region tests use its real tip row builder.
+const viewModel = require("../../../gui/lib/fleet-view/view.js") as {
+  readonly blockTip: RegionDeps["tipText"];
+};
 
 const BLOCK: BlockBox = {
   id: "block-a",
@@ -527,7 +536,7 @@ function setup(options: SetupOptions = {}): Setup {
     invalidate,
     motion,
     tip,
-    tipText: () => "Execution details",
+    tipText: viewModel.blockTip,
   });
   const recorded = recordingUi();
   const memo = new Map<string, string | number | boolean | null | undefined>();
@@ -902,7 +911,34 @@ describe("the native lanes region", () => {
     expect(keys.map((key) => host.memoBuilds(key))).toEqual(before);
   });
 
-  it("opens the tip from hover and keyboard invocation, accents related links and dismisses with Escape", () => {
+  it("renders structured task, delegation, status, start and duration rows", () => {
+    const host = setup();
+    let node = host.mount();
+    const block = required(keyed(node, "lane-block:child-a"), "lane-block:child-a");
+    on<{ entered?: boolean }>(block, "onHover")({ entered: true });
+    node = host.mount();
+    const tip = required(keyed(node, "tip"), "tip");
+
+    expect(keyed(tip, "tip-label-0")?.content).toBe("Task");
+    expect(keyed(tip, "tip-value-0")?.content).toBe("Fix the parser\nand its tests");
+    expect(keyed(tip, "tip-label-1")?.content).toBe("Delegated by");
+    expect(keyed(tip, "tip-value-1")?.content).toBe("Orchestrator");
+    expect(keyed(tip, "tip-label-2")?.content).toBe("Status");
+    expect(keyed(tip, "tip-value-2")?.content).toBe("Running");
+    expect(keyed(tip, "tip-label-3")?.content).toBe("Started");
+    expect(keyed(tip, "tip-value-3")?.content).toMatch(/^\d{2}:\d{2}:\d{2}$/u);
+    expect(keyed(tip, "tip-label-4")?.content).toBe("Duration");
+    expect(keyed(tip, "tip-value-4")?.content).toBe("8s");
+
+    const root = required(keyed(node, "lane-block:root-a"), "lane-block:root-a");
+    on<{ entered?: boolean }>(root, "onHover")({ entered: true });
+    node = host.mount();
+    const rootTip = required(keyed(node, "tip"), "tip");
+    expect(keyed(rootTip, "tip-label-0")?.content).toBe("Prompt");
+    expect(keyed(rootTip, "tip-value-0")?.content).toBe("Coordinate the work");
+  });
+
+  it("keeps keyboard inspection ownership and dismisses Escape through the lanes ancestor", () => {
     const host = setup();
     let node = host.mount();
     const block = required(keyed(node, "lane-block:child-a"), "lane-block:child-a");
@@ -916,8 +952,16 @@ describe("the native lanes region", () => {
     on<Record<string, never>>(block, "onPress")({});
     expect(host.tip.state()).toMatchObject({ open: true, owner: "focus" });
     node = host.mount();
+    const root = required(keyed(node, "lane-block:root-a"), "lane-block:root-a");
+    on<{ entered?: boolean }>(root, "onHover")({ entered: true });
+    node = host.mount();
     const tip = required(keyed(node, "tip"), "tip");
-    on<KeyEvent>(tip, "onKey")({ keyName: "Escape" });
+    expect(texts(tip)).toContain("Fix the parser\nand its tests");
+    expect(texts(tip)).not.toContain("Coordinate the work");
+
+    const region = required(keyed(node, "lanes"), "lanes");
+    expect(region.props["keys"]).toContain("Escape");
+    on<KeyEvent>(region, "onKey")({ key: "lane-block:child-a", keyName: "Escape" });
     expect(host.tip.state().open).toBe(false);
     expect(host.focus).toHaveBeenCalledWith("lane-block:child-a");
   });

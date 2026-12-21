@@ -42,6 +42,7 @@ const { tipHeightForRows, tipNode, tipPlacement } = require("./tip.js");
 /** @typedef {import("../model.bundle.js").LanesGeometry} LanesGeometry */
 /** @typedef {Parameters<typeof laneGeometry>[0]} LanesView */
 /** @typedef {NonNullable<Parameters<typeof laneGeometry>[3]>} LaneScale */
+/** @typedef {import("./tip.js").TipRow} TipRow */
 /**
  * @typedef {Readonly<{
  *   value: (key: string, target: number) => number,
@@ -59,8 +60,8 @@ const { tipHeightForRows, tipNode, tipPlacement } = require("./tip.js");
  * @typedef {Readonly<{
  *   close: () => void,
  *   state: () => import("./tip.js").TipState,
- *   enter: (placement: import("./tip.js").Placement) => void,
- *   focus: (placement: import("./tip.js").Placement) => void,
+ *   enter: (placement: import("./tip.js").Placement) => boolean,
+ *   focus: (placement: import("./tip.js").Placement) => boolean,
  *   leave: () => void,
  *   place: (placement: import("./tip.js").Placement) => void,
  *   enterTip: () => void,
@@ -76,7 +77,7 @@ const { tipHeightForRows, tipNode, tipPlacement } = require("./tip.js");
  *   invalidate: () => void,
  *   motion: FrameLoop,
  *   tip: TipController,
- *   tipText: (lane: LaneBox, block: BlockBox, i18n: ClockI18n | undefined) => string,
+ *   tipText: (lane: LaneBox, block: BlockBox, i18n: ClockI18n | undefined) => readonly TipRow[],
  * }>} RegionDeps
  */
 
@@ -506,21 +507,23 @@ function createLanesRegion(deps) {
 
   /**
    * @param {string} id
-   * @returns {string[]}
+   * @returns {TipRow[]}
    */
   function tipLines(id) {
     const found = findBlock(id);
     if (found === undefined || activeGeometry === undefined) return [];
-    /** @type {string[]} */
-    const lines = [];
+    const [task, ...rest] = deps.tipText(found.lane, found.block, activeI18n);
+    /** @type {TipRow[]} */
+    const lines = task === undefined ? [] : [task];
+    const sourceAgent = activeGeometry.sourceAgent;
     const inbound = activeGeometry.inbound.get(id);
-    if (activeGeometry.sourceAgent !== undefined && inbound?.has("delegate")) {
-      lines.push(`Delegated by ${activeGeometry.sourceAgent}`);
+    if (sourceAgent !== undefined && inbound?.has("delegate")) {
+      lines.push({ label: "Delegated by", value: sourceAgent });
     }
-    if (activeGeometry.sourceAgent !== undefined && inbound?.has("followup")) {
-      lines.push(`Follow-up from ${activeGeometry.sourceAgent}`);
+    if (sourceAgent !== undefined && inbound?.has("followup")) {
+      lines.push({ label: "Follow-up from", value: sourceAgent });
     }
-    lines.push(deps.tipText(found.lane, found.block, activeI18n));
+    lines.push(...rest);
     return lines;
   }
 
@@ -563,9 +566,19 @@ function createLanesRegion(deps) {
   function inspect(id, owner) {
     const placement = placementFor(id);
     if (placement === undefined) return;
+    const accepted = owner === "focus" ? deps.tip.focus(placement) : deps.tip.enter(placement);
+    if (!accepted) return;
     inspected = id;
-    if (owner === "focus") deps.tip.focus(placement);
-    else deps.tip.enter(placement);
+    deps.invalidate();
+  }
+
+  /** @returns {void} */
+  function dismiss() {
+    const id = inspected;
+    const owner = deps.tip.state().owner;
+    inspected = undefined;
+    deps.tip.close();
+    if (id !== undefined && owner === "focus") deps.focus(`lane-block:${id}`);
     deps.invalidate();
   }
 
@@ -1386,14 +1399,6 @@ function createLanesRegion(deps) {
               if (entered) deps.tip.enterTip();
               else deps.tip.leave();
             },
-            onEscape: () => {
-              const id = inspected;
-              const owner = deps.tip.state().owner;
-              inspected = undefined;
-              deps.tip.close();
-              if (id !== undefined && owner === "focus") deps.focus(`lane-block:${id}`);
-              deps.invalidate();
-            },
           }),
         );
       }
@@ -1404,8 +1409,12 @@ function createLanesRegion(deps) {
         key: "lanes",
         direction: "col",
         gap: 0,
-        keys: ["ArrowUp", "ArrowDown", "Home", "End"],
+        keys: ["ArrowUp", "ArrowDown", "Home", "End", "Escape"],
         onKey: (event) => {
+          if (event.keyName === "Escape") {
+            if (deps.tip.state().open) dismiss();
+            return;
+          }
           if (!open || event.key !== "lanes-height") return;
           const next = keyboardHeight(event.keyName ?? "", height, panelHeight);
           if (next !== undefined) resize(next, true, false);

@@ -10,6 +10,7 @@
 // slice proves the arithmetic and the timer on synthetic geometry.
 
 /**
+ * @typedef {Readonly<{ label: string, value: string }>} TipRow
  * @typedef {Readonly<{ left: number, top: number, width: number, height: number }>} BlockGeom
  * @typedef {Readonly<{ width: number, height: number }>} RegionGeom
  * @typedef {Readonly<{ left: number, top: number, above: boolean, w: number, h: number }>} Placement
@@ -78,10 +79,10 @@ function tipPlacement(block, region, tipHeight, scrollX) {
  *
  * @param {TipDeps} deps
  * @returns {Readonly<{
- *   enter: (placement: Placement) => void,
+ *   enter: (placement: Placement) => boolean,
  *   leave: () => void,
  *   enterTip: () => void,
- *   focus: (placement: Placement) => void,
+ *   focus: (placement: Placement) => boolean,
  *   releaseFocus: () => void,
  *   place: (placement: Placement) => void,
  *   close: () => void,
@@ -105,24 +106,25 @@ function createTipController(deps) {
   /**
    * @param {Placement} next
    * @param {"hover" | "focus"} by
-   * @returns {void}
+   * @returns {boolean}
    */
   function open(next, by) {
     cancel();
     owner = by;
     placement = next;
     deps.onChange();
+    return true;
   }
 
   return {
     /**
      * @param {Placement} next
-     * @returns {void}
+     * @returns {boolean}
      */
     enter(next) {
       // Focus owns the tip: a pointer entering another block neither steals it nor moves it.
-      if (owner === "focus") return;
-      open(next, "hover");
+      if (owner === "focus") return false;
+      return open(next, "hover");
     },
     /**
      * @returns {void}
@@ -145,10 +147,10 @@ function createTipController(deps) {
     },
     /**
      * @param {Placement} next
-     * @returns {void}
+     * @returns {boolean}
      */
     focus(next) {
-      open(next, "focus");
+      return open(next, "focus");
     },
     /**
      * @returns {void}
@@ -202,7 +204,15 @@ const TIP_BOX = Object.freeze({
   shadow: "raised",
   scrollY: true,
 });
-const TIP_LINE = Object.freeze({ size: 11, color: "text-base" });
+const TIP_LABEL = Object.freeze({ size: 11, color: "text-weak", lineHeight: 17, noWrap: true });
+const TIP_VALUE = Object.freeze({
+  size: 11,
+  color: "text-base",
+  lineHeight: 17,
+  wrap: true,
+  grow: 1,
+  shrink: true,
+});
 
 /**
  * The pinned tip node itself: a named region a sibling of the plot draws, out of flow at its
@@ -211,8 +221,8 @@ const TIP_LINE = Object.freeze({ size: 11, color: "text-base" });
  *
  * @param {UiLibrary} ui
  * @param {Placement} placement
- * @param {readonly string[]} lines
- * @param {Readonly<{ scrolls: boolean, onHover: (entered: boolean) => void, onEscape: () => void }>} at
+ * @param {readonly TipRow[]} lines
+ * @param {Readonly<{ scrolls: boolean, onHover: (entered: boolean) => void }>} at
  * @returns {UiNode}
  */
 function tipNode(ui, placement, lines, at) {
@@ -225,15 +235,16 @@ function tipNode(ui, placement, lines, at) {
       pin: { left: placement.left, top: placement.top },
       h: placement.h,
       focusable: at.scrolls,
-      keys: ["Escape"],
       onHover: (event) => {
         at.onHover(event.entered === true);
       },
-      onKey: () => {
-        at.onEscape();
-      },
     },
-    lines.map((line, index) => ui.text(line, TIP_LINE, { key: `line-${index}` })),
+    lines.map((row, index) =>
+      ui.row({ key: `tip-row-${index}`, gap: 14, align: "start" }, [
+        ui.text(row.label, TIP_LABEL, { key: `tip-label-${index}` }),
+        ui.text(row.value, TIP_VALUE, { key: `tip-value-${index}` }),
+      ]),
+    ),
   );
 }
 
