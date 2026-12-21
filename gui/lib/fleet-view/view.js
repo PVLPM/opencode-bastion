@@ -154,8 +154,8 @@ function moneyTip() {
  * @returns {string | undefined}
  */
 function contextSummaryOf(context) {
-  if (context.limit <= 0) return undefined;
-  const percent = Math.round(Math.min(100, (Math.max(0, context.used) / context.limit) * 100));
+  const percent = contextPercent(context);
+  if (percent === undefined) return undefined;
   return `${percent}% · ${formatTokens(context.used)} of ${formatTokens(context.limit)}`;
 }
 
