@@ -80,6 +80,20 @@ async function draw(mounted: MountedPanel, width = 560) {
   return mounted.render({ width });
 }
 
+/** Starts the region's real height transition and leaves its frame wait pending. */
+async function armHeightFrame(
+  mounted: MountedPanel,
+  node: ReturnType<MountedPanel["render"]>,
+): Promise<void> {
+  const region = ofKind(node, "frame").find((frame) => frame.props["key"] === "lanes");
+  if (region === undefined) throw new Error("missing lanes region");
+  // SAFETY: the region declares this key handler; the event is the same one the host routes.
+  const key = region.props["onKey"] as unknown as (event: { key: string; keyName: string }) => void;
+  key({ key: "lanes-height", keyName: "ArrowUp" });
+  await mounted.task.flush();
+  expect(mounted.task.pendingFrames()).toBe(1);
+}
+
 /** Seeds the family answers: the root's own record, its children, and each child's own children. */
 function seedFamily(
   host: StubHost,
@@ -652,6 +666,53 @@ describe("the panel's prices wiring", () => {
     const secondDrawn = await draw(second);
     expect(priceCalls(second.host).length).toBeGreaterThan(0);
     expect(ofKind(secondDrawn, "metric").map((m) => m.props["text"])).toContain("~$3.00");
+  });
+
+  it("leaves zero pending lane frames after a route removes the family", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build", title: "Ship the parser" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      seedDetailsFamily,
+    );
+    await draw(mounted);
+    const node = mounted.render({ width: 560, height: 800 });
+    await armHeightFrame(mounted, node);
+
+    mounted.host.routeTo(undefined);
+    const drawn = mounted.render({ width: 560, height: 800 });
+    expect(texts(drawn)).toEqual(["No session."]);
+    await mounted.task.runFrame(0);
+
+    expect(mounted.task.pendingFrames()).toBe(0);
+  });
+
+  it("leaves zero pending lane frames when lanes disappear but the family remains", async () => {
+    const sessions = [
+      storeSession({ id: ROOT, agent: "build", title: "Ship the parser" }),
+      storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+    ];
+    const mounted = start({ sessions }, seedDetailsFamily);
+    await draw(mounted);
+    const node = mounted.render({ width: 560, height: 800 });
+    seedSession(mounted.host, ROOT, []);
+    seedSession(mounted.host, CHILD_A, []);
+    for (const session of sessions) {
+      mounted.host.setSession({ ...session, messagesVersion: 2 });
+      mounted.host.change(session.id);
+    }
+    await mounted.task.settle();
+    await armHeightFrame(mounted, node);
+
+    const drawn = mounted.render({ width: 560, height: 800 });
+    expect(texts(drawn)).not.toContain("Lanes");
+    expect(texts(drawn)).toContain("Ship the parser");
+    await mounted.task.runFrame(0);
+
+    expect(mounted.task.pendingFrames()).toBe(0);
   });
 
   it("mounts lanes and wires zoom, resize announcements and reduced motion", async () => {

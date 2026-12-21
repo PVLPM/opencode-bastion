@@ -199,7 +199,10 @@ function header(ui, fleet, width, onWaiting) {
  * @returns {UiNode | undefined}
  */
 function lanesMount(region, ui, view, lanes, now, width, height, active, i18n) {
-  if (lanes === undefined || lanes.from === undefined) return undefined;
+  if (lanes === undefined || lanes.from === undefined) {
+    region.hide();
+    return undefined;
+  }
   return region.mount(ui, view, lanes, now, width, height, active, i18n);
 }
 
@@ -490,6 +493,7 @@ function register(ctx, deps) {
     visible = shown;
     motion.sync();
     if (!shown) {
+      lanesRegion.hide();
       tip.close();
       clock.sync(false);
       return;
@@ -649,6 +653,7 @@ function register(ctx, deps) {
     // rather than when the next frame happens not to arrive.
     onClose: () => {
       drawing = false;
+      lanesRegion.hide();
       clock.sync(false);
       motion.sync();
       tip.close();
@@ -661,16 +666,19 @@ function register(ctx, deps) {
       // Without the host's nodes and the shared view the panel has nothing to draw and nothing
       // true to draw it from: no frame, no clock, and no memo to keep.
       if (ui === undefined || shared === undefined) {
+        lanesRegion.hide();
         clock.sync(false);
         return null;
       }
       if (!enabled()) {
+        lanesRegion.hide();
         clock.sync(false);
         return null;
       }
       if (!visible) {
         // Offer the last visible version back unchanged. Even the build callback is inert, so a
         // cache miss cannot start model, price or lane work while the window is hidden.
+        lanesRegion.hide();
         clock.sync(false);
         return seenFrame === "" ? null : view.Memo(MEMO, seenFrame, () => null);
       }
@@ -687,7 +695,10 @@ function register(ctx, deps) {
         const fleet = parts?.fleet;
         shownFleet = fleet;
         followClock(fleet);
-        if (fleet === undefined || parts === undefined) return emptyPanel(ui);
+        if (fleet === undefined || parts === undefined) {
+          lanesRegion.hide();
+          return emptyPanel(ui);
+        }
         const rows = members(fleet);
         /** @type {Map<string, string>} */
         const versions = new Map();

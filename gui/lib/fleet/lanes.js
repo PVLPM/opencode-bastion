@@ -280,6 +280,7 @@ function blockTone(status) {
  * @returns {Readonly<{
  *   mount: (ui: UiLibrary, view: View, lanes: LanesView, now: number, width: number, height: number, active: boolean, i18n: ClockI18n | undefined) => UiNode | undefined,
  *   isOpen: () => boolean,
+ *   hide: () => void,
  *   dispose: () => void,
  * }>}
  */
@@ -302,6 +303,8 @@ function createLanesRegion(deps) {
   let inspected;
   /** @type {LanesGeometry | undefined} */
   let activeGeometry;
+  /** @type {string | undefined} */
+  let familyID;
   /** @type {ClockI18n | undefined} */
   let activeI18n;
   let cachedKey = "";
@@ -321,6 +324,10 @@ function createLanesRegion(deps) {
       if (next.open === open && next.height === height) return;
       open = next.open;
       height = next.height;
+      if (!open) {
+        inspected = undefined;
+        deps.tip.close();
+      }
       deps.motion.cancel("height");
       deps.motion.setLanesVisible(open);
       deps.invalidate();
@@ -598,6 +605,26 @@ function createLanesRegion(deps) {
     deps.tip.place(placement);
   }
 
+  /** Full removal, unlike collapse: no old-family work may survive into the next frame. */
+  function hide() {
+    activeGeometry = undefined;
+    cachedGeometry = undefined;
+    cachedKey = "";
+    positions = new Map();
+    seenBlocks = new Set();
+    seenConnectors = new Set();
+    scrollX = 0;
+    scrollY = 0;
+    pinned = true;
+    drag = undefined;
+    inspected = undefined;
+    familyID = undefined;
+    activeI18n = undefined;
+    deps.tip.close();
+    deps.motion.clear();
+    deps.motion.setLanesVisible(false);
+  }
+
   /**
    * @param {UiLibrary} ui
    * @param {View} view
@@ -611,12 +638,18 @@ function createLanesRegion(deps) {
    */
   function mount(ui, view, lanes, now, width, heightValue, active, i18n) {
     if (disposed) return undefined;
-    if (lanes.from === undefined) {
-      activeGeometry = undefined;
-      inspected = undefined;
-      deps.tip.close();
+    if (!active) {
+      hide();
       return undefined;
     }
+    if (lanes.from === undefined) {
+      hide();
+      return undefined;
+    }
+    const nextFamily =
+      lanes.lanes.find((lane) => lane.root)?.sessionID ?? lanes.lanes[0]?.sessionID;
+    if (familyID !== undefined && familyID !== nextFamily) hide();
+    familyID = nextFamily;
     panelHeight = heightValue;
     panelWidth = width;
     activeI18n = i18n;
@@ -1442,11 +1475,12 @@ function createLanesRegion(deps) {
     isOpen() {
       return open;
     },
+    hide,
     /** @returns {void} */
     dispose() {
       disposed = true;
+      hide();
       for (const connection of connections) connection.Disconnect();
-      deps.tip.close();
     },
   });
 }

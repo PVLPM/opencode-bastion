@@ -162,6 +162,8 @@ export function recordingUi(): RecordedUi {
 /** The fake `task` global: spawn/defer queues a test settles by hand, delays it runs by hand. */
 interface FakeTask {
   readonly settle: () => Promise<void>;
+  /** Runs queued work without advancing a frame wait, leaving its pending state observable. */
+  readonly flush: () => Promise<void>;
   readonly pendingDelays: () => number;
   readonly pendingFrames: () => number;
   readonly runDelays: (seconds: number) => void;
@@ -223,6 +225,18 @@ function fakeTask(): FakeTask {
         if (spawns.length === 0 && defers.length === 0) return;
       }
       throw new Error("the fake task queues never settled");
+    },
+    flush: async () => {
+      for (let round = 0; round < 50; round += 1) {
+        while (spawns.length > 0 || defers.length > 0) {
+          for (const run of spawns.splice(0, spawns.length)) void run();
+          for (const run of defers.splice(0, defers.length)) run();
+          await flush();
+        }
+        await flush();
+        if (spawns.length === 0 && defers.length === 0) return;
+      }
+      throw new Error("the fake task queues never flushed");
     },
     pendingDelays: () => delays.size,
     pendingFrames: () => frames.length,
