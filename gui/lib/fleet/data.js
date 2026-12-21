@@ -663,8 +663,8 @@ function createFleetData(ctx, spawn) {
    * count of either describes. A member the window's store does not hold has no such version, and
    * `Sessions.Get` promises only the sessions the app knows (api.md:148-149), so its own newest page
    * is the version source instead — the same record the family list answers, so the version still
-   * moves when a message lands (§3.2). T3b settles which branch runs on 2.6.0; until it reports, both
-   * exist.
+   * moves when a message lands (§3.2). Contract 1.22 (Desktop 2.6.4+) carries both: the store's
+   * version when it has the session, the page's newest id when it does not.
    *
    * @param {string} sessionID
    * @returns {string | undefined}
@@ -902,8 +902,10 @@ function createFleetData(ctx, spawn) {
       if (!entries.has(sessionID)) return;
       /**
        * The store's value at this instant, read the way `adopt` reads it, and not the mirror the
-       * subscription fills: the host delivers `Changed` asynchronously, so another window's write —
-       * an emptied entry included — can be in the value while the mirror still holds what it replaced.
+       * subscription fills: `Changed` is delivered asynchronously ("Fires with the new value", the
+       * contract's `StoreValue`), while `StoreService` promises one shared in-memory copy that
+       * `Get` reads without waiting, so another window's write — an emptied entry included — can be
+       * in the value while the mirror still holds what it replaced.
        */
       const held = entryValue(sessionID).Get();
       const ids = new Set(held.list.map((message) => message.id));

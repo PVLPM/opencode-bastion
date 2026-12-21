@@ -8,7 +8,7 @@ project's own work, under [`LICENSE`](LICENSE).
 The vendoring record is `docs/third-party/provider-marks.md`, which also holds
 the two upstream licence texts copied here; that directory is development-only
 and is not shipped, so this file is what travels with the marks in `gui/icons/`.
-`gui/icons/radar.svg` is this project's drawing of the host mark (see its
+`gui/icons/radar.svg` is a redrawing of the host's running mark (see its
 section). `scripts/check-gui-folder.mjs` fails if `package.json` `files` stops
 naming this notice, and `scripts/verify-package-contents.mjs` fails if the packed
 tarball does not contain it.

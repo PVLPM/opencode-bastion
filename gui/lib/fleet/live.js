@@ -9,11 +9,12 @@
 // - **One subscription.** `Server.OnEvent` pushes a listener per call for the whole life of the
 //   window half, so a second call would deliver every event twice. `start` subscribes once and a
 //   reconnect clears the projection, never the wiring (§3.4.4).
-// - **Forward only, once each.** Delivery is batched and lossy: a dormant plugin's events are
-//   buffered (256, oldest dropped) and replayed when the window next wakes. So a part moves along
-//   the transcript's own ladder and never back, an event is applied once by its
-//   `(type, message, tool)` key, and an event whose assistant message the read has already moved
-//   past is dropped.
+// - **Forward only, once each.** Delivery is lossy, not batched: a dormant plugin's events are
+//   buffered (256, oldest dropped) and replayed when the window next wakes, while a hidden window
+//   receives its events one at a time (and Desktop 2.6.6 masks streaming ticks for hidden
+//   siblings). So a part moves along the transcript's own ladder and never back, an event is
+//   applied once by its `(type, message, tool)` key, and an event whose assistant message the read
+//   has already moved past is dropped.
 // - **A batch fires no beam.** A beam is an observation of a transition while someone could see
 //   it, so a delivery of more than one event, a hidden window and the first delivery after a wake
 //   all update the state and advance the detector without creating one.
@@ -277,7 +278,13 @@ function createFleetLive(ctx, data, defer, onBeam) {
   /** The digits a step's own events reported, which the read lands at its end. */
   /** @type {Map<string, Readonly<{ cost: number, tokens: Member["tokens"] }>>} */
   const digits = new Map();
-  /** The events already applied, so a replay is a no-op (rule 2). */
+  /**
+   * The events already applied, so a replay is a no-op (rule 2). It grows for the window half's
+   * life: one key per applied event, never bounded. The one prune is `mergeContent`'s, which forgets
+   * an abandoned attempt's keys so that a retry reusing its place shows from its own first event;
+   * a reconnect replay of those old events can then re-open that abandoned overlay row, and it is
+   * the price of the retry working. Bounding the set would trade the replay guarantee for it.
+   */
   /** @type {Set<string>} */
   const seen = new Set();
   /** For each session whose step ended: the `messagesVersion` that boundary saw. */
@@ -607,7 +614,8 @@ function createFleetLive(ctx, data, defer, onBeam) {
       overlay.published.delete(key);
       // The events that opened it are that attempt's too, and this is what forgets them: a new
       // attempt reuses the place, and its first event would otherwise read as a replay of the old
-      // one's and leave the part showing only from a later event spelled differently.
+      // one's and leave the part showing only from a later event spelled differently. The scan is
+      // over the whole `seen` set, once per abandoned part; abandoned parts are rare, so it stays.
       const tail = seenTail(message.id, key);
       for (const event of seen) {
         if (event.endsWith(tail)) seen.delete(event);

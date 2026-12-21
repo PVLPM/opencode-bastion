@@ -93,9 +93,10 @@ Add the absolute path of this folder to `plugins` in your OpenCode config
 
 Notes:
 
-- The build deliberately does not empty `dist/`. A running Desktop that reads the
-  bundle during a rebuild briefly fails with `PluginNotFoundError` when the
-  directory disappears; the single file is overwritten in place instead.
+- The build deliberately does not empty `dist/` or `gui/lib/`. A running Desktop
+  that reads a part or the model bundle during a rebuild would briefly miss it
+  if the directory were emptied; each output file is overwritten in place
+  instead.
 - Source maps are off in the production bundle.
 - There is no release or publish automation in the repository. Maintainers handle
   integration and releases.

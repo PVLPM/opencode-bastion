@@ -8,7 +8,8 @@ reproducible, and it does not make the panel claim more than the data supports.
 
 Ask for, or run:
 
-- `pnpm verify` output (format, Oxlint, Knip, jscpd, tsc, Vitest, build).
+- `pnpm verify` output (format, Oxlint, Knip, jscpd, tsc, build, `check:gui`,
+  Vitest), in the order `package.json` runs them.
 - The targeted test or reproduction for the changed behavior.
 - For UI changes: the widths (320/560), themes and motion setting that were
   checked in Desktop, per `docs/agents/design.md`; there is no preview gallery.
