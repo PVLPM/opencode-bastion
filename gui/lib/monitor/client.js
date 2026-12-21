@@ -142,7 +142,7 @@ function publicConfig(config) {
       name: endpoint.name,
       port: endpoint.port,
     })),
-    plugins: config.plugins.map((plugin) => plugin),
+    plugins: [...config.plugins],
   };
 }
 

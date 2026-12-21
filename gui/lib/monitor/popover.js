@@ -24,7 +24,6 @@ const GRACE_SECONDS = 0.25;
  * @typedef {Readonly<{
  *   enter: () => void,
  *   leave: () => void,
- *   press: () => void,
  *   enterPopover: () => void,
  *   leavePopover: () => void,
  *   close: () => void,
@@ -81,10 +80,6 @@ function createPopoverController(deps) {
     },
     /** The pointer left the readout: the popover stays for the grace, so it can be entered. */
     leave,
-    /** The readout was pressed, as a keyboard activation does: the same as entering it. */
-    press() {
-      this.enter();
-    },
     /** The pointer is inside the popover: it is not dismissed under it. */
     enterPopover() {
       cancel();

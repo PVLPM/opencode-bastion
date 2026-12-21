@@ -131,8 +131,8 @@ function startWindow(ctx, parts) {
     });
   }
 
-  // The page is the one contribution that mounts before the settings arrive: it draws the read,
-  // its failure and the switches it leaves un-committed.
+  // The page is the one contribution that registers before the settings arrive: it draws the
+  // switches un-committed until a read answers. A read or write failure is logged, not drawn.
   register(features.settingsPage);
   // The TUI, or another window, may turn a module on or off, and a server part that registers late
   // publishes the settings it stored: that answer commits and mounts, exactly as a read's does.
