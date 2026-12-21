@@ -440,6 +440,8 @@ function buildView(ui, state) {
       key: "rm-popover",
       direction: "col",
       gap: 6,
+      // 0.2.2's popover padding (styles.css:94).
+      pad: 10,
       keys: ["Escape"],
       onKey: () => state.onEscape(),
       onHover: (event) => state.onHover(event.entered === true),
