@@ -88,6 +88,7 @@ const PROGRESS = "session.tool.progress";
 const SUCCESS = "session.tool.success";
 const USAGE = "session.usage.updated";
 const STEP_ENDED = "session.step.ended";
+const EXECUTION_SUCCEEDED = "session.execution.succeeded";
 const REASONING_STARTED = "session.reasoning.started";
 const REASONING_DELTA = "session.reasoning.delta";
 const REASONING_ENDED = "session.reasoning.ended";
@@ -267,6 +268,11 @@ async function started(options: Setup = {}): Promise<Harness> {
 /** The routed session's transcript as the view hands it to the model. */
 function messages(harness: Harness): ReturnType<FleetReadData["session"]["message"]["list"]> {
   return harness.live.fleet.session.message.list(ROOT);
+}
+
+/** The transcript reads the host was asked for, in order. */
+function transcripts(harness: Harness): ReadonlyArray<string> {
+  return harness.host.requests().filter((path) => path.includes("/message?"));
 }
 
 /** The activity line the bundled model derives from that transcript. */
@@ -522,6 +528,18 @@ describe("the live layer", () => {
     expect(lastPart(harness)).toStrictEqual({ type: "text", text: "Port the view" });
   });
 
+  it("appends a text part the read has not published, with no text of its own", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+
+    harness.deliver([lineEvent(TEXT_STARTED, 0)]);
+    expect(activity(harness)).toBe("Writing response…");
+    // A text part needs a `text` to be one, and the projection holds no content: empty, and read by
+    // no row.
+    expect(lastPart(harness)).toStrictEqual({ type: "text", text: "" });
+  });
+
   it("appends the parts the read has not published in the order they arrived", async () => {
     const harness = await started({
       seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
@@ -555,6 +573,43 @@ describe("the live layer", () => {
       text: "weighing the options",
       time: { created: 1_000, completed: 1_100 },
     });
+  });
+
+  it("drops the overlay only after a newer messagesVersion lands, one read per delivery", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" }), successEvent(undefined)]);
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+    const before = transcripts(harness).length;
+
+    // Three boundaries in one delivery are one reconcile, and one head read.
+    harness.deliver([
+      { type: STEP_ENDED, data: { sessionID: ROOT } },
+      { type: "session.step.failed", data: { sessionID: ROOT } },
+      { type: EXECUTION_SUCCEEDED, data: { sessionID: ROOT } },
+    ]);
+    // Nothing is dropped on the event alone: the read it asked for has not landed yet.
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+    await harness.settle();
+    expect(transcripts(harness).length).toBe(before + 1);
+
+    // The page that lands is still the step's own, and the version has not moved: the overlay stays.
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+
+    // The step's assistant message completes, which is what moves the version; the read that lands
+    // it is the one the overlay was waiting for.
+    harness.host.setSession(session(ROOT, undefined, 2));
+    // The landed page carries the completion and none of the overlay's parts, so the drop is
+    // visible: the read's copy is all that is left of that message.
+    harness.host.answer(HEAD, page([assistant(MESSAGE, [], 2_000)], undefined));
+    harness.host.change(ROOT);
+    await harness.settle();
+    expect(subagentCalls(messages(harness)).size).toBe(0);
+
+    // An event already applied cannot resurrect it: the dedupe key outlives the part it wrote.
+    harness.deliver([startedEvent(), calledEvent({ agent: "build" })]);
+    expect(subagentCalls(messages(harness)).size).toBe(0);
   });
 
   it("drops the parts of an attempt a later read no longer carries, and words the one it does", async () => {
