@@ -138,7 +138,15 @@ function attachPill(ctx, options) {
     connected = up;
     familyVersion.Fire();
   });
-  Sessions.Changed.Connect(() => {
+  Sessions.Changed.Connect((session) => {
+    // The pill reads one family: the routed root and its direct children. Another session's
+    // change moves nothing it draws, and refiring for every change would cost every window two
+    // Server.Resource reads each time.
+    if (session === null || session === undefined) return;
+    const routed = Sessions.Routed();
+    if (routed === null || routed === undefined) return;
+    const root = rootOf(routed, (id) => Sessions.Get(id));
+    if (session.id !== root.id && session.parentId !== root.id) return;
     familyVersion.Fire();
   });
 

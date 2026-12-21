@@ -296,6 +296,30 @@ describe("the pill contribution", () => {
     });
   });
 
+  it("re-reads the family only when a session in it changes", () => {
+    const { host, show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "busy", busy: true }),
+        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+        session({ id: "ses_other", status: "busy", busy: true }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A)],
+    });
+
+    expect(show(ROOT)?.label).toBe("2 agents · 2 running");
+    const reads = () => host.resourceReads().length;
+    const baseline = reads();
+
+    host.change("ses_other");
+    show(ROOT);
+    expect(reads()).toBe(baseline);
+
+    host.change(CHILD_A);
+    show(ROOT);
+    expect(reads()).toBeGreaterThan(baseline);
+  });
+
   it("stops presenting a live family while disconnected, and repaints on reconnect", () => {
     const { host, show } = setup({
       sessions: [
