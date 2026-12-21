@@ -367,18 +367,22 @@ function createFleetData(ctx, spawn) {
   /**
    * The family root of a session, by walking `parentId` up through the sessions this window has
    * loaded. A parent the window has not loaded ends the walk: the furthest ancestor it knows is a
-   * truthful answer, and guessing past it would root the family on nothing.
+   * truthful answer, and guessing past it would root the family on nothing. A parent cycle is not
+   * a chain either: the walk stops at the last session before one it already visited.
    *
    * @param {Session} session
    * @returns {Session}
    */
   function rootOf(session) {
     let current = session;
+    const seen = new Set([session.id]);
     for (;;) {
       const parentID = current.parentId;
       if (parentID === undefined) return current;
       const parent = Sessions.Get(parentID);
       if (parent === null || parent === undefined) return current;
+      if (seen.has(parent.id)) return current;
+      seen.add(parent.id);
       current = parent;
     }
   }

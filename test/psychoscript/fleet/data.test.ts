@@ -639,6 +639,15 @@ describe("the family read", () => {
     expect(data.session.root("ses_unknown")).toBe("ses_unknown");
   });
 
+  it("bounds the family-root walk on a parent cycle", () => {
+    const a = "ses_a";
+    const b = "ses_b";
+    const { data } = setup({ sessions: [session(ROOT, undefined), session(a, b), session(b, a)] });
+
+    // A cycle among loaded sessions is not a chain: the walk stops at one of its own, not forever.
+    expect([a, b]).toContain(data.session.root(a));
+  });
+
   it("names one store value per session, never an aggregate", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 1)], undefined));
