@@ -239,11 +239,22 @@ function railColumns(ui, row) {
 function rowNode(ui, row, tree) {
   const [name, pid] = splitPid(row.label);
   const raw = tree.rows.get(row.key);
-  const label = ui.row({ key: "label", align: "center", gap: 0, grow: 1, shrink: true }, [
-    ...railColumns(ui, row),
-    ui.text(name, ROW_NAME, { key: "name" }),
-    pid === undefined ? null : ui.text(pid, ROW_PID, { key: "pid" }),
-  ]);
+  const label = ui.row(
+    {
+      key: "label",
+      align: "center",
+      gap: 0,
+      grow: 1,
+      shrink: true,
+      // 0.2.2 put the depth in the label's native title; a host tooltip is the native form here.
+      help: `${row.label} · depth ${row.depth}`,
+    },
+    [
+      ...railColumns(ui, row),
+      ui.text(name, ROW_NAME, { key: "name" }),
+      pid === undefined ? null : ui.text(pid, ROW_PID, { key: "pid" }),
+    ],
+  );
   const numbers =
     row.remote === true
       ? [ui.text("remote", REMOTE, { key: "remote" })]
