@@ -28,6 +28,7 @@ interface Motion {
 }
 
 interface ConnectionsModule {
+  readonly BRANCH_INDENT: number;
   readonly wireLayout: (
     members: ReadonlyArray<Readonly<{ sessionID: string }>>,
     activeCount: number,
@@ -124,6 +125,30 @@ describe("native card wires", () => {
     });
   });
 
+  it("pulls child and group gutters back by the branch indent so their spines align with the root's", () => {
+    const ui = recordingUi();
+    const layout = connections.wireLayout(MEMBERS, 1);
+    const row = required(layout.rows[0], "row a");
+    const idle: Motion = {
+      beams: () => [],
+      beamProgress: () => undefined,
+      beamOpacity: () => undefined,
+    };
+    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true);
+    const child = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, idle, false);
+    const group = connections.groupRow(ui.ui, ui.ui.row({ key: "finished" }, []));
+
+    expect(required(keyed(root, "wire-root"), "wire-root").props).toMatchObject({
+      pin: { left: 0 },
+    });
+    expect(required(keyed(child, "wire-a"), "wire-a").props).toMatchObject({
+      pin: { left: -connections.BRANCH_INDENT },
+    });
+    expect(required(keyed(group, "wire-group"), "wire-group").props).toMatchObject({
+      pin: { left: -connections.BRANCH_INDENT },
+    });
+  });
+
   it("centers a semantic elbow between equal growing spine halves", () => {
     const ui = recordingUi();
     const layout = connections.wireLayout(MEMBERS, 1);
@@ -204,34 +229,35 @@ describe("card-wire beams", () => {
   it.each([
     { direction: "out", start: [8, -8.5], end: [18.5, 34] },
     { direction: "in", start: [18.5, 34], end: [8, -8.5] },
-  ] as const)("travels $direction from the matching root and card endpoints", ({
-    direction,
-    start,
-    end,
-  }) => {
-    const ui = recordingUi();
-    const layout = connections.wireLayout(MEMBERS, 1);
-    const row = required(layout.rows[0], "row a");
-    const beam: Beam = { id: `${direction}:a`, sessionID: "a", direction };
-    let progress = 0;
-    const clock = motion(beam, () => progress);
-    let node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
-    const id = `card-beam:${beam.id}`;
+  ] as const)(
+    "travels $direction from the matching root and card endpoints",
+    ({ direction, start, end }) => {
+      const ui = recordingUi();
+      const layout = connections.wireLayout(MEMBERS, 1);
+      const row = required(layout.rows[0], "row a");
+      const beam: Beam = { id: `${direction}:a`, sessionID: "a", direction };
+      let progress = 0;
+      const clock = motion(beam, () => progress);
+      let node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
+      const id = `card-beam:${beam.id}`;
 
-    expect(required(keyed(node, id), id).props).toMatchObject({
-      w: 5,
-      h: 5,
-      radius: 3,
-      fill: "accent",
-      pin: { left: start[0], top: start[1] },
-      opacity: 1,
-    });
-    expect(required(keyed(node, `card-beam-glow:${beam.id}`), "glow").props["opacity"]).toBe(0.22);
+      expect(required(keyed(node, id), id).props).toMatchObject({
+        w: 5,
+        h: 5,
+        radius: 3,
+        fill: "accent",
+        pin: { left: start[0], top: start[1] },
+        opacity: 1,
+      });
+      expect(required(keyed(node, `card-beam-glow:${beam.id}`), "glow").props["opacity"]).toBe(
+        0.22,
+      );
 
-    progress = 1;
-    node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
-    expect(required(keyed(node, id), id).props["pin"]).toEqual({ left: end[0], top: end[1] });
-  });
+      progress = 1;
+      node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
+      expect(required(keyed(node, id), id).props["pin"]).toEqual({ left: end[0], top: end[1] });
+    },
+  );
 
   it("applies the opacity envelope to dot and glow and renders nothing under reduced motion", () => {
     const ui = recordingUi();

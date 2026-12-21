@@ -205,7 +205,9 @@ function groupRow(ui, node) {
       key: "wire-group",
       role: "none",
       w: BRANCH_INDENT,
-      pin: { left: 0, top: 0, bottom: 0 },
+      // The group row sits inside the branch's left indent, so the gutter is pulled back by it:
+      // the spine then lines up with the root's at SPINE_X instead of running under the cards.
+      pin: { left: -BRANCH_INDENT, top: 0, bottom: 0 },
     },
     [spineLine(ui, "wire-group-line", true, { left: 9.75, top: -CARD_GAP, bottom: 0 })],
   );
@@ -309,7 +311,9 @@ function childRow(ui, card, layout, row, motion, reduced) {
       role: "none",
       w: BRANCH_INDENT,
       direction: "col",
-      pin: { left: 0, top: 0, bottom: 0 },
+      // A child row is inside the branch's left indent, so the gutter is pulled back by it: the
+      // spine lines up with the root's at SPINE_X instead of running under the cards.
+      pin: { left: -BRANCH_INDENT, top: 0, bottom: 0 },
     },
     children,
   );
@@ -320,6 +324,7 @@ module.exports = {
   SPINE_X,
   CORNER,
   NODE_RADIUS,
+  BRANCH_INDENT,
   CARD_HEIGHT,
   CARD_GAP,
   GROUP_HEIGHT,
