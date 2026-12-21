@@ -45,30 +45,35 @@ const MAX_DEPTH = 6;
 const OPEN_KEYS = ["Enter"];
 
 // Frozen node styles: the host decodes a frozen props object once and copies the node after.
-const CAPTION = Object.freeze({ size: 11, color: "text-weak" });
-const SCALE = Object.freeze({ size: 11, color: "text-weak", tabular: true, textAlign: "end" });
-const NUMBER = Object.freeze({ size: 12, tabular: true });
-const NUMBER_DIM = Object.freeze({ size: 12, tabular: true, color: "text-weak" });
+const CAPTION = Object.freeze({ size: 11, color: "text-faint" });
+const SCALE = Object.freeze({ size: 11, color: "text-faint", tabular: true, textAlign: "end" });
+const NUMBER = Object.freeze({ size: 12, tabular: true, color: "text-muted" });
+const NUMBER_DIM = Object.freeze({ size: 12, tabular: true, color: "text-faint" });
 const GROUP_NAME = Object.freeze({
   size: 12,
-  color: "text-strong",
+  color: "text-chrome",
   grow: 1,
   shrink: true,
   truncate: true,
 });
 const ROW_NAME = Object.freeze({
   size: 12,
-  color: "text-base",
+  color: "text-muted",
+  shrink: true,
+  truncate: true,
+});
+const ROW_PID = Object.freeze({ size: 12, color: "text-faint" });
+const ROW_NUM = Object.freeze({ size: 12, tabular: true, color: "text-muted" });
+const ROW_NUM_DIM = Object.freeze({ size: 12, tabular: true, color: "text-faint" });
+const REMOTE = Object.freeze({ size: 11, color: "text-faint" });
+const DETAIL = Object.freeze({
+  size: 11,
+  color: "text-faint",
   grow: 1,
   shrink: true,
   truncate: true,
 });
-const ROW_PID = Object.freeze({ size: 11, color: "text-weak" });
-const ROW_NUM = Object.freeze({ size: 11, tabular: true });
-const ROW_NUM_DIM = Object.freeze({ size: 11, tabular: true, color: "text-weak" });
-const REMOTE = Object.freeze({ size: 11, color: "text-weak" });
-const DETAIL = Object.freeze({ size: 11, color: "text-weak", truncate: true });
-const GROUP_LIST = Object.freeze({ gap: 0, maxH: 216, scrollY: true });
+const GROUP_LIST = Object.freeze({ gap: 0, mt: 2, maxH: 216, scrollY: true });
 /** 0.2.2's fixed right-aligned number columns (styles.css:245, :315; DESIGN.md:477-478). */
 const CPU_WIDTH = 44;
 const MEMORY_WIDTH = 58;
@@ -198,18 +203,21 @@ function scaleWidth(labels) {
 function plot(ui, title, values, peak, label, scale) {
   /** @type {CanvasOp[]} */
   const ops = [
-    { kind: "line", from: [0, 0.5], to: [WIDTH, 0.5], color: "border-weak", width: 1 },
+    // Inset by one point: a rule on the canvas edge loses half its width to the clip. The grid is
+    // 0.2.2's faint rule at 22% (styles.css:155-160), written as an alpha hex because a canvas op
+    // has no opacity of its own; the same neutral works in both themes.
+    { kind: "line", from: [0, 1], to: [WIDTH, 1], color: "#80808038", width: 1 },
     {
       kind: "line",
-      from: [0, HEIGHT - 0.5],
-      to: [WIDTH, HEIGHT - 0.5],
-      color: "border-weak",
+      from: [0, HEIGHT - 1],
+      to: [WIDTH, HEIGHT - 1],
+      color: "#80808038",
       width: 1,
     },
   ];
   for (const share of GRID_COLUMNS) {
     const x = share * WIDTH;
-    ops.push({ kind: "line", from: [x, 0], to: [x, HEIGHT], color: "border-weak", width: 1 });
+    ops.push({ kind: "line", from: [x, 0], to: [x, HEIGHT], color: "#80808038", width: 1 });
   }
   for (const segment of chartSegments(values, WIDTH, HEIGHT)) {
     ops.push({
@@ -255,7 +263,7 @@ function plot(ui, title, values, peak, label, scale) {
  *
  * @param {UiLibrary} ui
  * @param {BreakdownRow} row
- * @returns {ReadonlyArray<UiNode>}
+ * @returns {UiNode[]}
  */
 function railColumns(ui, row) {
   const columns = [];
@@ -267,15 +275,23 @@ function railColumns(ui, row) {
     const children = [];
     if (continues) {
       children.push(
-        ui.box({ key: "line", w: 1, h: last && row.last ? 10 : 18, fill: "border-base", ml: 3 }),
+        // The rail spans the row and its detail line, as 0.2.2's absolute rail did; a last
+        // branch stops at the elbow.
+        ui.box({
+          key: "line",
+          w: 1,
+          h: last && row.last ? 10 : "full",
+          fill: "text-muted",
+          ml: 3,
+        }),
       );
     }
     if (last) {
       children.push(
-        ui.box({ key: "elbow", w: 4, h: 1, fill: "border-base", pin: { left: 3, top: 10 } }),
+        ui.box({ key: "elbow", w: 4, h: 1, fill: "text-muted", pin: { left: 3, top: 10 } }),
       );
     }
-    columns.push(ui.frame({ key: `rail-${level}`, w: 7, h: 18 }, children));
+    columns.push(ui.frame({ key: `rail-${level}`, w: 7 }, children));
   }
   return columns;
 }
@@ -305,8 +321,9 @@ function railColumns(ui, row) {
 function rowNode(ui, row, tree) {
   const [name, pid] = splitPid(row.label);
   const raw = tree.rows.get(row.key);
-  // The label's tooltip is the expensive part: it is rebuilt only when the label or its rail
-  // changes, never when a number does.
+  const levels = Math.min(row.depth, MAX_DEPTH);
+  // The label's tooltip is the expensive part: it is rebuilt only when the label changes, never
+  // when a number does. The rail is drawn beside the whole row instead (see below).
   const label = memoNode(
     tree,
     `row-label-${row.key}`,
@@ -321,12 +338,11 @@ function rowNode(ui, row, tree) {
           shrink: true,
           // 0.2.2 pads the row label by 14 pt before the rail, then 7 pt per level
           // (styles.css:344, header.tsx:48-51); the detail line below starts at the same offset.
-          pl: 14,
+          pl: 14 + levels * 7,
           // 0.2.2 put the depth in the label's native title; a host tooltip is the native form.
           help: `${row.label} · depth ${row.depth}`,
         },
         [
-          ...railColumns(ui, row),
           ui.text(name, ROW_NAME, { key: "name" }),
           pid === undefined ? null : ui.text(pid, ROW_PID, { key: "pid" }),
         ],
@@ -355,21 +371,31 @@ function rowNode(ui, row, tree) {
         ];
   /** @type {UiNode[]} */
   // 0.2.2 pads a row's line by 2 pt on the right too (.bn-rm__row), so its numbers end on the
-  // same edge as the group head's, which pads both sides.
+  // same edge as the group head's, which pads both sides. Its 20 pt minimum is the label line's.
   const lines = [
-    ui.row({ key: "line", align: "center", gap: COLUMN_GAP, pr: 2 }, [label, ...numbers]),
+    ui.row({ key: "line", w: "full", minH: 20, align: "center", gap: COLUMN_GAP, pr: 2 }, [
+      label,
+      ...numbers,
+    ]),
   ];
   const detail = row.detail;
   if (detail !== undefined) {
     lines.push(
       memoNode(tree, `row-detail-${row.key}`, `${detail}|${row.depth}`, () =>
-        ui.row({ key: "detail", pl: 14 + Math.min(row.depth, MAX_DEPTH) * 7 }, [
+        ui.row({ key: "detail", pl: 14 + levels * 7, shrink: true }, [
           ui.text(detail, DETAIL, { key: "text", help: detail, helpSide: "top" }),
         ]),
       ),
     );
   }
-  return ui.col({ key: `row-${row.key}`, gap: 0 }, lines);
+  // The rail hangs off the row, not the label, so its vertical crosses the detail line that
+  // follows the runtime row (0.2.2 styles.css:334-346): it is out of flow, top to bottom.
+  return ui.col({ key: `row-${row.key}`, gap: 0 }, [
+    levels === 0
+      ? null
+      : ui.row({ key: "rail", pin: { left: 0, top: 0, bottom: 0 }, pl: 14 }, railColumns(ui, row)),
+    ...lines,
+  ]);
 }
 
 /**
@@ -394,6 +420,7 @@ function groupNode(ui, group, tree) {
       role: "button",
       focusable: true,
       disabled: group.empty,
+      direction: "row",
       align: "center",
       gap: COLUMN_GAP,
       h: 22,
@@ -493,40 +520,42 @@ function buildView(ui, state) {
           label: "Resource Monitor details",
         },
         [
-          ui.col({ key: "rm-body", gap: 6 }, [
-            ui.text("Resource Monitor", {
-              key: "heading",
-              role: "heading",
-              size: 12,
-              weight: "medium",
-            }),
-            plot(
-              ui,
-              "CPU",
-              cpu,
-              peakLabel(cpu),
-              `CPU over the last 60 seconds, ${peakLabel(cpu)}`,
-              scale,
-            ),
-            plot(
-              ui,
-              "RAM",
-              ram,
-              memoryPeakLabel(ram),
-              `RAM over the last 60 seconds, ${memoryPeakLabel(ram)}`,
-              scale,
-            ),
-            ui.row({ key: "axis", justify: "between", pl: scale + COLUMN_GAP }, [
-              ui.text("60s", CAPTION, { key: "from" }),
-              ui.text("now", CAPTION, { key: "to" }),
+          ui.col({ key: "rm-body", w: "full", gap: 0 }, [
+            // 0.2.2's charts grid: a 2 pt row gap, the RAM series 5 pt below the CPU one, and
+            // the axis right under the second plot (styles.css:103-174).
+            ui.col({ key: "charts", gap: 2 }, [
+              plot(
+                ui,
+                "CPU",
+                cpu,
+                peakLabel(cpu),
+                `CPU over the last 60 seconds, ${peakLabel(cpu)}`,
+                scale,
+              ),
+              ui.frame({ key: "ram-series", direction: "col", mt: 5 }, [
+                plot(
+                  ui,
+                  "RAM",
+                  ram,
+                  memoryPeakLabel(ram),
+                  `RAM over the last 60 seconds, ${memoryPeakLabel(ram)}`,
+                  scale,
+                ),
+              ]),
+              ui.row({ key: "axis", justify: "between", pl: scale + COLUMN_GAP }, [
+                ui.text("60s", CAPTION, { key: "from" }),
+                ui.text("now", CAPTION, { key: "to" }),
+              ]),
             ]),
             ui.frame(
               {
                 key: "groups-head",
+                direction: "row",
                 align: "center",
                 justify: "between",
-                pt: 6,
-                mt: 4,
+                h: 22,
+                pt: 7,
+                mt: 9,
                 border: "border-weak",
                 borderSides: [1, 0, 0, 0],
               },
@@ -548,11 +577,18 @@ function buildView(ui, state) {
               groups.map((group) => groupNode(ui, group, tree)),
             ),
             ui.frame(
-              { key: "system", pt: 6, mt: 4, border: "border-weak", borderSides: [1, 0, 0, 0] },
+              {
+                key: "system",
+                direction: "row",
+                pt: 7,
+                mt: 8,
+                border: "border-weak",
+                borderSides: [1, 0, 0, 0],
+              },
               [
                 ui.text(formatSystem(state.sample), {
-                  size: 11,
-                  color: "text-weak",
+                  size: 12,
+                  color: "text-faint",
                   tabular: true,
                 }),
               ],

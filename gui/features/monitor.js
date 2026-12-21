@@ -4,8 +4,9 @@
 // while the module is on, the server has answered with its settings, and the session's timeline is
 // on screen.
 //
-// Styles are the contract's nodes and semantic tokens only; sizes are plain numbers. The host's icon
-// set has no CPU or memory mark, so the two figures are named in short caps instead of drawn.
+// Styles are the contract's nodes and semantic tokens only; sizes are plain numbers. The two
+// marks are the plugin's own icons, `gui/icons/cpu.svg` and `gui/icons/ram.svg`, drawn from the
+// paths 0.2.2's metric-icon.tsx had: the host's icon set has no CPU or memory mark.
 //
 // The host's `ui` nodes and the shared settings view keep their one home in the window wiring and
 // arrive as `deps`, exactly as the settings page takes them. This file therefore requires no host
@@ -48,14 +49,19 @@ const MEMO_KEY = "monitor";
 /** The one activation key the readout takes. */
 const OPEN_KEYS = ["Enter"];
 
-// The readout's measurements: 7 points between the CPU and memory figures, 4 between a figure and
+// The readout's measurements: 8 points between the CPU and memory figures, 4 between a figure and
 // its name, and the button's own padding (DESIGN.md:443-447).
 // A frame stacks its children vertically unless it names a direction.
-const READOUT = Object.freeze({ direction: "row", gap: 7, align: "center", px: 5, py: 6 });
+const READOUT = Object.freeze({ direction: "row", gap: 8, align: "center", px: 6, py: 6 });
 const METRIC = Object.freeze({ gap: 4, align: "center" });
-const MARK = Object.freeze({ size: 11, color: "text-muted" });
-const FIGURE = Object.freeze({ size: 12, color: "text-base", tabular: true });
-const FIGURE_MUTED = Object.freeze({ size: 12, color: "text-muted", tabular: true });
+const MARK = Object.freeze({ size: 12, color: "icon-weak" });
+const FIGURE = Object.freeze({ size: 13, weight: 530, color: "text-chrome", tabular: true });
+const FIGURE_MUTED = Object.freeze({
+  size: 13,
+  weight: 530,
+  color: "text-muted",
+  tabular: true,
+});
 
 /**
  * One figure the bundle formatted: a metric while a number backs it, so a host that animates
@@ -74,19 +80,18 @@ function figure(ui, value, text, style) {
 }
 
 /**
- * One figure with its short name: the host has no CPU or memory mark to draw before it.
+ * One figure with its mark: the plugin's own CPU or memory icon ahead of it.
  *
  * @param {UiLibrary} ui
  * @param {string} name
- * @param {string} label
  * @param {number | undefined} value
  * @param {string} text
  * @param {UiTextProps} figureStyle
  * @returns {UiNode}
  */
-function metric(ui, name, label, value, text, figureStyle) {
+function metric(ui, name, value, text, figureStyle) {
   return ui.row({ ...METRIC, key: name }, [
-    ui.text(label, MARK, { key: "mark" }),
+    ui.icon(name, MARK, { key: "mark" }),
     figure(ui, value, text, figureStyle),
   ]);
 }
@@ -137,7 +142,7 @@ function readout(client, props) {
  * @returns {UiNode}
  */
 function cpuFigure(ui, shown) {
-  return metric(ui, "cpu", "CPU", shown.cpu, shown.cpuText, FIGURE);
+  return metric(ui, "cpu", shown.cpu, shown.cpuText, FIGURE);
 }
 
 /**
@@ -149,7 +154,7 @@ function cpuFigure(ui, shown) {
  */
 function ramFigure(ui, shown) {
   return ui.row({ ...METRIC, key: "ram" }, [
-    ui.text("RAM", MARK, { key: "mark" }),
+    ui.icon("ram", MARK, { key: "mark" }),
     figure(ui, shown.memory, shown.memoryText, FIGURE_MUTED),
   ]);
 }
