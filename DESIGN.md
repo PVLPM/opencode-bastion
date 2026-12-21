@@ -9,6 +9,27 @@ its `*.tsx` components and `lane-geometry.ts` were the implementation of record.
 If this file and the code disagree, the code is current and this file must be
 updated in the same change.
 
+## Contract 1.22 gaps
+
+The host API is contract 1.22 (`types/opencode/opencode.d.ts`). Some things the
+0.2.2 Solid GUI did through the DOM have no native equivalent, so `gui/` does
+them another way. This table is the record: one row per gap, what 0.2.2 did, the
+contract line that closes the door, and the substitute. Everything not listed
+here is a port of the same behavior, not a re-design.
+
+| Gap                           | 0.2.2 behaviour                                                                                                                                                        | Contract 1.22 evidence                                                                                                                                                      | Substitute in `gui/`                                                                                                                                                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Focus and blur on panel nodes | `onFocusIn`/`onFocusOut` opened the lane tip and the Resource Monitor popover, with `:focus-visible` CSS (`agent-lanes.tsx:161-162`, `header.tsx:151-152` at `v0.2.2`) | Only the text field exposes focus (`Editor.Focus`/`Blur`/`Focused`/`FocusChanged`, `opencode.d.ts:851-858`); a node takes `focusable` (`:1189`) and the host draws its ring | Lane blocks are `focusable`, and the lanes ancestor's `keys`/`onKey` move inspection (`lanes.js:841`, `:1417-1427`); the readout is a focusable button box (`monitor.js:130-135`)                                  |
+| Dialog role                   | The Resource Monitor popover was `role="dialog" aria-label="Resource Monitor"` (`header.tsx:184`)                                                                      | `Role` has no `"dialog"` (`opencode.d.ts:157`)                                                                                                                              | The host owns the popover surface, its placement and its focus (`Popover.Open`/`Close`, `popover.js:3-4`); the content is a labelled region (`monitor/view.js:491-493`)                                            |
+| `aria-valuenow`/`min`/`max`   | The lanes resize handle was a separator carrying the range and the current height (`agent-lanes.tsx:423-425`)                                                          | `Role` has no `"separator"` (`:157`), and `UiLayoutProps` carries no value props (`:905-976`)                                                                               | A focusable `role: "group"` box whose label states the height and its range (`lanes.js:1249-1258`), moved by the lanes ancestor's keys (`lanes.js:1425-1427`)                                                      |
+| `aria-details`                | A lane block pointed at its open tooltip with it (`agent-lanes.tsx:179`)                                                                                               | `UiLayoutProps` offers only `label` and `help` (`:957-961`)                                                                                                                 | The block's label carries agent, text and status (`lanes.js:230-231`), and the tip opens from the window's inspection state rather than being linked by id                                                         |
+| Layout and text measurement   | `offsetLeft`/`offsetWidth`/`getBoundingClientRect` sized connectors, clipped labels and placed the tip (`agent-lanes.tsx:66`, `:368`; `lane-tip.tsx:34-38`)            | The panel knows only its own `width`/`height` (`PanelProps`, `:9634-9636`), and even a virtual list takes an `estimatedRowHeight` (`:6938`)                                 | Fixed collapsed-card metrics for beams (`connections.js:2-3`, `:30-31`), a 48-column estimate for tip text (`tip.js:37-38`), and a per-character estimate for the monitor's scale column (`monitor/view.js:77-82`) |
+| Scroll position setter        | The lanes scroller was pinned by assigning `scrollLeft` (`agent-lanes.tsx:356`, `:375`)                                                                                | A node reports `onScroll` (`:1204`) but offers no setter; only the virtual list takes `scrollToIndex` (`:6963`)                                                             | The plot keeps its own scroll mirror from `onScroll` (`lanes.js:292-293`, `:1190-1200`), pins labels and axis by offsets, and follows now by arithmetic instead of scrolling                                       |
+| Clip masks                    | An SVG `<mask>` wiped the handoff draw-in, and CSS `clip-path` hid the rolling money reel (`agent-lanes.tsx:594-629`; `styles.css:620-642`)                            | A node clips only its own box: `clip?: boolean \| number` (`:1175-1176`)                                                                                                    | The lane label is a child of a clipping box (`lanes.js:806`); there is no animated mask, so draw-in uses the contract's enter/exit tokens                                                                          |
+| Closed card details           | The details stayed mounted while closed, marked `inert` and `aria-hidden` (`agent-card.tsx:259-260`)                                                                   | No `inert` or `aria-hidden` prop exists (`UiLayoutProps`, `:905-976`)                                                                                                       | Details are built only while open, with a zero-height mount so the exit can fade (`card.js:417-421`, `:514`)                                                                                                       |
+| Popover open state            | The readout and the group rows carried `aria-expanded` (`header.tsx:166`, `:228`)                                                                                      | A frame has no pressed/expanded; `selected` is the state a box reports (`:1149`), and `expanded` exists only on a button's disclosure props (`:3447`)                       | The readout and the group rows are `role: "button"` boxes with `selected: open` (`monitor.js:128-133`; `monitor/view.js:394-403`)                                                                                  |
+| CPU and RAM header marks      | `MetricIcon` drew two inline SVG marks (`metric-icon.tsx:17`)                                                                                                          | Not a contract gap: `IconName` accepts plugin icons (`:548`), so the missing `gui/icons/cpu.svg` and `gui/icons/ram.svg` are design assets, not an API limit                | The figures are named in short caps, `CPU` and `RAM`, before their numbers (`monitor.js:7-8`, `:86-90`)                                                                                                            |
+
 ## Principles
 
 1. **Native by construction.** Colors, fonts and surfaces come from the host's
@@ -25,13 +46,15 @@ updated in the same change.
 
 ## Theme tokens and naming
 
-Every class is prefixed `bn-`, and all panel styles live under `.bn-panel`.
-Component styles are injected with the host `Style` primitive; they must not
-style host elements outside the panel.
+The native view has no stylesheet and no `bn-` classes: it draws with the host's
+`ui` nodes and passes the host's semantic tokens to them. The `bn-` names and CSS
+variables in this file are the 0.2.2 Solid GUI's (`legacy-0.2.x`, tag `v0.2.2`),
+kept as the design record they were.
 
-Each color is a `--v2-*` token, then the older token, then a literal fallback for
-a host that omits the token. The literal fallbacks stay legible; the panel
-overrides a few in the light and dark schemes where the host token is not enough.
+In that stylesheet each color was a `--v2-*` token, then the older token, then a
+literal fallback for a host that omitted the token. The literal fallbacks stayed
+legible; the panel overrode a few in the light and dark schemes where the host
+token was not enough. The table below is that mapping.
 
 | Panel variable                               | Native token                                     | Fallback                          |
 | -------------------------------------------- | ------------------------------------------------ | --------------------------------- |
@@ -524,8 +547,9 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   never pushes the dialog off the screen. The selection is one `›` in the mark
   column, for a group and for a row, so a group keeps showing `▾` or `▸` whether
   selected or not; both glyphs take one cell, so the columns never shift.
-- Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
-  fallbacks, and no rule reaches outside the widget.
+- The 0.2.2 stylesheet named these `bn-rm-*` classes under `.bn-rm`; the native
+  view draws the same structure with `ui` nodes and passes the same host tokens
+  directly, so no rule can reach outside the widget.
 
 ## Motion
 
@@ -584,15 +608,17 @@ Layout is unchanged. Reduced motion is not a different layout.
   `Open <agent>, <title>, <status>` (the title is omitted when absent); the routed
   card sets `aria-current`. The button is disabled when the session is missing, so
   the card is not a dead tab stop that does nothing.
-- The disclosure button carries `aria-expanded` and `aria-controls`; the closed
-  content is `inert` and `aria-hidden`, so hidden details are not read or
-  focusable.
+- The disclosure button carries `aria-expanded` and `aria-controls`; in 0.2.2
+  the closed content was `inert` and `aria-hidden` so hidden details were not
+  read or focusable, and the native view has neither prop, so it builds the
+  details only while they are open (see Contract 1.22 gaps).
 - The header's "N need you" control is a button that cycles focus through waiting
   cards and has a descriptive `aria-label`.
 - Agent Lanes is a labelled region with a tab stop; blocks are focusable
-  `role="img"` elements labelled `<agent>: <task>, <status>` and reference the
-  open tooltip with `aria-details`. The resize handle is a `separator` with
-  `aria-valuemin`/`max`/`now`.
+  `role="img"` elements labelled `<agent>: <task>, <status>`. In 0.2.2 they also
+  referenced the open tooltip with `aria-details`, and the resize handle was a
+  `separator` with `aria-valuemin`/`max`/`now`; contract 1.22 has neither, so the
+  handle is a labelled group (see Contract 1.22 gaps).
 - Color is never the only signal: status marks use shape (radar, dot, check,
   ring) and always carry an accessible name; waiting and failed share the dot but
   differ by tone and label. The line count has an `aria-label` that includes the
@@ -603,8 +629,10 @@ Layout is unchanged. Reduced motion is not a different layout.
 
 ## Narrow width and overflow
 
-The card is a container (`container: bn-card / inline-size`); row 1 keeps its
-duration and status mark, and row 3 gives way in this order:
+The drops below are behaviour and stay; the mechanism was 0.2.2's container
+queries (`container: bn-card / inline-size`, tag `v0.2.2`), and the native view
+makes them from the width it is handed. Row 1 keeps its duration and status
+mark, and row 3 gives way in this order:
 
 1. At ≤330px: hide the cost (it remains in the details).
 2. At ≤300px: hide the `+added −removed` counts from row 2 (they remain in the
@@ -619,7 +647,7 @@ given way, the model name ellipsizes. The agent badge is capped at 62% (48% belo
 300px) and the title ellipsizes; the task is capped at 50%. The panel's vertical
 rhythm never depends on text length: every row is a fixed height.
 
-The header is its own container (`container: bn-head / inline-size`). At ≤330px
+The header drops by its own width too. At ≤330px
 its running count leaves first, because the cards already carry the status mark
 and the pill repeats the count; the agent count, the family token total and the
 family cost stay on one fixed-height line.
@@ -638,8 +666,8 @@ labels and axis, which is why the panel is usable at 320px.
   own model rates, else models.dev list prices, applying the request's own
   context tier. The session total is the reported cumulative cost plus estimates
   for its loaded zero-cost requests. `~` marks a value with estimates; the 2.6
-  GUI has no price source and draws only a cost the host reported, so it marks
-  nothing. The cost
+  GUI prices from the server's `prices.table` (models.dev list prices) as well,
+  so it marks its estimates the same way. The cost
   tooltip says the value covers loaded messages and may be incomplete: title,
   generate and reverted usage has no message, so token totals are not a
   completeness proof. If a zero-cost request cannot be priced, cost is absent
