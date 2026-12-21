@@ -25,6 +25,7 @@ interface FrameLoop {
   readonly value: (key: string, target: number) => number;
   readonly cancel: (key: string) => void;
   readonly clear: () => void;
+  readonly setLanesVisible: (visible: boolean) => void;
   readonly sync: () => void;
   readonly dispose: () => void;
 }
@@ -288,6 +289,39 @@ describe("the one shared frame loop", () => {
     expect(host.loop.progress("label")).toBe(1);
     expect(host.loop.active()).toBe(false);
     expect(host.waits).toHaveLength(0);
+  });
+  it("freezes canvas work while collapsed but lets the height transition finish", async () => {
+    const host = harness();
+    host.loop.addBeam(OUT);
+    host.loop.move("fit", "out", motion.FIT_MS, 0, 10);
+    host.loop.move("height", "out", motion.HEIGHT_MS, 176, 96);
+    await host.runNext();
+
+    host.loop.setLanesVisible(false);
+    expect(
+      host.loop.addBeam({ id: "out:ses_child:other", sessionID: "ses_child", direction: "out" }),
+    ).toBe(false);
+    expect(host.loop.start("block", "standard", motion.BLOCK_MS)).toBe(false);
+    expect(host.loop.move("fit", "out", motion.FIT_MS, 0, 20)).toBe(false);
+    await host.resolveNext(0.1);
+    expect(host.loop.beams()[0]?.elapsed).toBe(0);
+    expect(host.loop.progress("fit")).toBe(0);
+    expect(host.loop.value("height", 96)).toBeCloseTo(
+      176 - 80 * motion.transitionEase(100 / 240, "out"),
+    );
+
+    await host.resolveNext(0.14);
+    expect(host.loop.value("height", 96)).toBe(96);
+    expect(host.loop.active()).toBe(false);
+    expect(host.waits).toHaveLength(0);
+
+    host.loop.setLanesVisible(true);
+    expect(host.loop.active()).toBe(true);
+    expect(host.runs).toHaveLength(1);
+    await host.runNext();
+    await host.resolveNext(0.08);
+    expect(host.loop.beams()[0]?.elapsed).toBe(80);
+    expect(host.loop.progress("fit")).toBe(motion.transitionEase(0.5, "out"));
   });
 });
 

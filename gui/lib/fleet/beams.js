@@ -122,6 +122,7 @@ function timing(elapsed, duration, delay, curve) {
  *   value: (key: string, target: number) => number,
  *   cancel: (key: string) => void,
  *   clear: () => void,
+ *   setLanesVisible: (visible: boolean) => void,
  *   sync: () => void,
  *   dispose: () => void,
  * }>}
@@ -133,10 +134,15 @@ function createFrameLoop(deps) {
   const transitions = new Map();
   let running = false;
   let disposed = false;
+  let laneVisible = true;
 
   /** @returns {boolean} */
   function active() {
-    return beams.length > 0 || transitions.size > 0;
+    if (laneVisible && beams.length > 0) return true;
+    for (const key of transitions.keys()) {
+      if (laneVisible || key === "height") return true;
+    }
+    return false;
   }
 
   /** @returns {void} */
@@ -151,14 +157,17 @@ function createFrameLoop(deps) {
    */
   function advance(milliseconds) {
     if (!Number.isFinite(milliseconds) || milliseconds <= 0) return;
-    for (let index = beams.length - 1; index >= 0; index -= 1) {
-      const beam = beams[index];
-      if (beam === undefined) continue;
-      const elapsed = beam.elapsed + milliseconds;
-      if (elapsed > BEAM_MS) beams.splice(index, 1);
-      else beams[index] = { ...beam, elapsed };
+    if (laneVisible) {
+      for (let index = beams.length - 1; index >= 0; index -= 1) {
+        const beam = beams[index];
+        if (beam === undefined) continue;
+        const elapsed = beam.elapsed + milliseconds;
+        if (elapsed > BEAM_MS) beams.splice(index, 1);
+        else beams[index] = { ...beam, elapsed };
+      }
     }
     for (const [key, transition] of transitions) {
+      if (!laneVisible && key !== "height") continue;
       const elapsed = transition.elapsed + milliseconds;
       if (elapsed >= transition.delay + transition.duration) transitions.delete(key);
       else transitions.set(key, { ...transition, elapsed });
@@ -205,7 +214,7 @@ function createFrameLoop(deps) {
      * @returns {boolean}
      */
     addBeam(beam) {
-      if (disposed || !deps.visible() || deps.reduced()) return false;
+      if (disposed || !deps.visible() || deps.reduced() || !laneVisible) return false;
       if (beams.some((held) => held.id === beam.id)) return false;
       beams.push({ ...beam, elapsed: 0 });
       deps.fire();
@@ -232,7 +241,7 @@ function createFrameLoop(deps) {
      * @returns {boolean}
      */
     start(key, curve, duration, delay = 0) {
-      if (disposed || !deps.visible() || deps.reduced()) return false;
+      if (disposed || !deps.visible() || deps.reduced() || !laneVisible) return false;
       transitions.set(key, { curve, duration, delay, elapsed: 0, from: undefined, to: undefined });
       arm();
       return true;
@@ -246,7 +255,9 @@ function createFrameLoop(deps) {
      * @returns {boolean}
      */
     move(key, curve, duration, from, to) {
-      if (disposed || !deps.visible() || deps.reduced()) return false;
+      if (disposed || !deps.visible() || deps.reduced() || (key !== "height" && !laneVisible)) {
+        return false;
+      }
       transitions.set(key, { curve, duration, delay: 0, elapsed: 0, from, to });
       arm();
       return true;
@@ -288,6 +299,11 @@ function createFrameLoop(deps) {
       transitions.delete(key);
     },
     clear,
+    /** @param {boolean} visible @returns {void} */
+    setLanesVisible(visible) {
+      laneVisible = visible;
+      sync();
+    },
     sync,
     /** @returns {void} */
     dispose() {
