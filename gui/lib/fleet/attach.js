@@ -65,8 +65,9 @@ function statusOf(session, outcome, idleAt) {
     info: { outcome, time: { idle: idleAt } },
   };
   if (session.status === "error") {
-    // Without a clock sample the current record error still postdates every cached outcome.
-    const at = session.updated ?? session.created ?? Number.MAX_SAFE_INTEGER;
+    // A current record error postdates every cached outcome: without an update time there is no
+    // clock sample at all, so it sorts after any outcome rather than behind the session's birth.
+    const at = session.updated ?? Number.MAX_SAFE_INTEGER;
     /** @type {{ type: string, message: string, status?: number }} */
     const error = { type: "Error", message: "" };
     if (session.lastErrorStatus !== undefined) error.status = session.lastErrorStatus;

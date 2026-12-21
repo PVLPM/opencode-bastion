@@ -188,6 +188,12 @@ describe("the pill's record-level status", () => {
   it("keeps an untimestamped current error over a cached outcome", () => {
     expect(attach.statusOf({ status: "error", busy: false }, "succeeded", 100)).toBe("failed");
   });
+
+  it("keeps a current error that has only a created time over a later outcome", () => {
+    expect(attach.statusOf({ status: "error", busy: false, created: 100 }, "succeeded", 200)).toBe(
+      "failed",
+    );
+  });
 });
 
 describe("the pill contribution", () => {
