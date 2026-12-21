@@ -26,6 +26,15 @@ interface ParsedSample {
     readonly cpuPct?: number;
   }>;
   readonly system: Readonly<{ usedMemory: number; totalMemory: number; cpuPct?: number }>;
+  readonly rows?: ReadonlyArray<{
+    readonly key: string;
+    readonly group: string;
+    readonly label: string;
+    readonly depth: number;
+    readonly memory?: number;
+    readonly cpuPct?: number;
+    readonly remote?: boolean;
+  }>;
 }
 
 interface MonitorTransport {
@@ -58,6 +67,7 @@ interface MonitorModule {
   readonly createMonitorClient: (options: {
     client: string;
     transport: MonitorTransport;
+    config?: (() => Promise<BastionJson | undefined>) | undefined;
     schedule?: (run: () => void, ms: number) => () => void;
     log: (message: string, cause: unknown) => void;
     onChange: () => void;
@@ -209,7 +219,14 @@ function logRecorder(): LogLines {
   };
 }
 
-function wireSample(time: number, cpuPct = 4): BastionJson {
+/** A sample the server would send: concrete fields, so a test can add one to it. */
+type WireSample = Readonly<{
+  time: number;
+  groups: ReadonlyArray<Readonly<Record<string, string | number>>>;
+  system: Readonly<{ usedMemory: number; totalMemory: number }>;
+}>;
+
+function wireSample(time: number, cpuPct = 4): WireSample {
   return {
     time,
     groups: [
@@ -231,7 +248,12 @@ interface Mounted {
   readonly changes: () => number;
 }
 
-function mount(options: { readonly reply?: BastionJson } = {}): Mounted {
+function mount(
+  options: {
+    readonly reply?: BastionJson;
+    readonly config?: (() => Promise<BastionJson | undefined>) | undefined;
+  } = {},
+): Mounted {
   const transport = fakeTransport(options.reply);
   const clock = fakeClock();
   const logs = logRecorder();
@@ -239,6 +261,7 @@ function mount(options: { readonly reply?: BastionJson } = {}): Mounted {
   const client = monitor.createMonitorClient({
     client: "gui-1",
     transport: transport.transport,
+    config: options.config,
     schedule: clock.schedule,
     log: logs.log,
     onChange: () => {
@@ -262,6 +285,75 @@ describe("createMonitorClient", () => {
     expect(mounted.client.sample()?.time).toBe(2);
     expect(mounted.client.connected()).toBe(true);
     expect(mounted.changes()).toBeGreaterThan(0);
+  });
+
+  it("sends only the parsed attribution subset and strips URL credentials", async () => {
+    const documents: BastionJson = [
+      {
+        info: {
+          mcp: {
+            servers: {
+              remote: {
+                type: "remote",
+                url: "https://user:secret@example.com:8443/mcp?token=secret",
+              },
+              local: { type: "remote", url: "https://localhost:3000/mcp?token=secret" },
+            },
+          },
+          plugins: ["@scope/plugin@1.2.3", "https://example.com/plugins/other.git"],
+        },
+      },
+      {
+        info: {
+          mcp: {
+            servers: {
+              remote: { type: "remote", url: "https://later.example.com/mcp?token=secret" },
+            },
+          },
+        },
+      },
+    ];
+    const mounted = mount({ config: async () => documents });
+    mounted.client.start();
+    await settle();
+
+    expect(mounted.transport.subscribes).toEqual([
+      {
+        client: "gui-1",
+        config: {
+          mcp: [
+            { name: "local", url: "https://localhost:3000" },
+            { name: "remote", url: "https://later.example.com" },
+          ],
+          endpoints: [{ name: "local", port: 3000 }],
+          plugins: ["@scope/plugin", "other"],
+        },
+      },
+    ]);
+  });
+
+  it("keeps rows on the latest sample but only totals in history", async () => {
+    const mounted = mount({ reply: { history: [] } });
+    mounted.client.start();
+    await settle();
+    mounted.transport.deliver({
+      ...wireSample(3),
+      rows: [
+        {
+          key: "process-1",
+          group: "opencode",
+          label: "Server",
+          depth: 0,
+          memory: 512,
+          cpuPct: 4,
+        },
+      ],
+    });
+    await settle();
+
+    expect(mounted.client.sample()?.rows).toHaveLength(1);
+    expect(mounted.client.history()).toHaveLength(1);
+    expect(mounted.client.history()[0]?.rows).toBeUndefined();
   });
 
   it("acks every sample and keeps exactly one lease armed", async () => {

@@ -17,9 +17,37 @@ type BastionJson =
 
 type Settings = Readonly<{ agentFleet: boolean; resourceMonitor: boolean }>;
 
+type Handler = (...args: never[]) => void;
+/** A host event as a test delivers it: a flat record of primitives. */
+type HostEvent = Readonly<Record<string, string | number | boolean | undefined>>;
+/** One canvas draw command, as much as these tests read back. */
+interface CanvasCommand {
+  readonly kind: string;
+  readonly from?: readonly number[];
+  readonly to?: readonly number[];
+  readonly d?: string;
+  readonly color?: string;
+  readonly stroke?: string;
+  readonly width?: number;
+  readonly strokeWidth?: number;
+  readonly join?: string;
+  readonly cap?: string;
+}
+/** Anything a recorded node's props hold: primitives, handlers and the contract's small values. */
+type PropValue =
+  | string
+  | number
+  | boolean
+  | undefined
+  | Handler
+  | HostEvent
+  | ReadonlyArray<number>
+  | ReadonlyArray<string>
+  | ReadonlyArray<CanvasCommand>;
+
 interface Node {
   readonly kind: string;
-  readonly props: Readonly<Record<string, string | number | boolean | undefined>>;
+  readonly props: Readonly<Record<string, PropValue>>;
   readonly children: ReadonlyArray<Node>;
   readonly content: string | undefined;
 }
@@ -73,6 +101,7 @@ interface ServerEvent {
 interface ServerService {
   readonly Connected: StubSignal<boolean>;
   readonly RpcAsync: (rpcId: string, method: string, input?: BastionJson) => Promise<RpcAnswer>;
+  readonly RequestAsync: (method: string, path: string) => Promise<RpcAnswer>;
   readonly OnEvent: (
     prefix: string,
   ) => Readonly<{ Connect: (callback: (event: ServerEvent) => void) => Connection }>;
@@ -117,13 +146,57 @@ interface SessionsService {
   readonly RoutedChanged: StubSignal<HostSession | undefined>;
 }
 
-type Service = ServerService | ConsoleService | SessionsService;
+interface SystemService {
+  readonly RandomId: () => string;
+}
+
+interface PopoverOpenSpec {
+  readonly id: string;
+  readonly anchorKey?: string;
+  readonly triggerKey?: string;
+  readonly side?: string;
+  readonly align?: string;
+  readonly gap?: number;
+}
+
+interface PopoverService {
+  readonly Open: (spec: PopoverOpenSpec) => void;
+  readonly Close: () => void;
+  readonly IsOpen: (id: string) => boolean;
+}
+
+interface StoreValue<T> {
+  readonly Get: () => T;
+  readonly Set: (value: T) => void;
+  readonly Version: () => number;
+  readonly Changed: StubSignal<T>;
+}
+
+interface StoreService {
+  readonly Value: (name: string, initial: readonly string[]) => StoreValue<readonly string[]>;
+}
+
+interface PopoverSpec {
+  readonly id: string;
+  readonly title?: string;
+  readonly width?: number;
+  readonly render: (view: View, props: { readonly data?: BastionJson }) => Node | null;
+}
+
+type Service =
+  | ServerService
+  | ConsoleService
+  | SessionsService
+  | SystemService
+  | PopoverService
+  | StoreService;
 
 interface StubContext {
   readonly CreateSignal: () => ScriptSignal;
   readonly GetService: (name: string) => Service;
   readonly Disposing: { readonly Connect: (callback: () => void) => { Connected: boolean } };
   readonly AddSlot: (spec: SlotSpec) => { readonly Withdraw: () => void };
+  readonly AddPopover: (spec: PopoverSpec) => { readonly Withdraw: () => void };
 }
 
 interface SlotDeps {
@@ -158,9 +231,32 @@ const ONLY_FLEET: Settings = { agentFleet: true, resourceMonitor: false };
 
 /** Records every node a render built, its children included, so a test reads the drawn tree. */
 interface RecordedUi {
-  readonly row: (props: Node["props"], children?: ReadonlyArray<Node>) => Node;
-  readonly box: (props: Node["props"], children?: ReadonlyArray<Node>) => Node;
-  readonly text: (content: string, props?: Node["props"]) => Node;
+  readonly row: (
+    first: Node["props"],
+    second?: Node["props"] | ReadonlyArray<Node>,
+    third?: ReadonlyArray<Node>,
+  ) => Node;
+  readonly col: (
+    first: Node["props"],
+    second?: Node["props"] | ReadonlyArray<Node>,
+    third?: ReadonlyArray<Node>,
+  ) => Node;
+  readonly box: (
+    first: Node["props"],
+    second?: Node["props"] | ReadonlyArray<Node>,
+    third?: ReadonlyArray<Node>,
+  ) => Node;
+  readonly frame: (
+    first: Node["props"],
+    second?: Node["props"] | ReadonlyArray<Node>,
+    third?: ReadonlyArray<Node>,
+  ) => Node;
+  readonly text: (content: string, style?: Node["props"], props?: Node["props"]) => Node;
+  readonly icon: (name: string, style?: Node["props"], props?: Node["props"]) => Node;
+  readonly iconButton: (props: Node["props"]) => Node;
+  readonly metric: (props: Node["props"]) => Node;
+  readonly canvas: (props: Node["props"], children?: ReadonlyArray<Node>) => Node;
+  readonly progressBar: (props: Node["props"]) => Node;
 }
 
 /** `Array.isArray` narrows neither side cleanly on a readonly array, so the stub says which it is. */
@@ -185,10 +281,35 @@ function recordingUi(): RecordedUi {
       return { kind, props: { ...first, ...second }, children: third ?? [], content: undefined };
     };
   }
+  function leaf(kind: string) {
+    return (props: Node["props"], children: ReadonlyArray<Node> = []): Node => ({
+      kind,
+      props,
+      children,
+      content: undefined,
+    });
+  }
   return {
     row: container("row"),
+    col: container("col"),
     box: container("box"),
-    text: (content, props = {}) => ({ kind: "text", props, children: [], content }),
+    frame: container("frame"),
+    text: (content, style = {}, props = {}) => ({
+      kind: "text",
+      props: { ...style, ...props },
+      children: [],
+      content,
+    }),
+    icon: (name, style = {}, props = {}) => ({
+      kind: "icon",
+      props: { ...style, ...props, name },
+      children: [],
+      content: undefined,
+    }),
+    iconButton: leaf("iconButton"),
+    metric: leaf("metric"),
+    canvas: leaf("canvas"),
+    progressBar: leaf("progressBar"),
   };
 }
 
@@ -198,7 +319,7 @@ interface TaskEntry {
 }
 
 interface FakeTasks {
-  readonly pending: () => number;
+  readonly pending: (seconds?: number) => number;
   /** Runs the wakes armed for exactly `seconds`, leaving the rest of the schedule alone. */
   readonly run: (seconds: number) => void;
   readonly remove: () => void;
@@ -221,7 +342,14 @@ function fakeTasks(): FakeTasks {
     },
   };
   return {
-    pending: () => live.size,
+    pending: (seconds) => {
+      if (seconds === undefined) return live.size;
+      let count = 0;
+      live.forEach((entry) => {
+        if (entry.seconds === seconds) count += 1;
+      });
+      return count;
+    },
     run(seconds) {
       const due: TaskEntry[] = [];
       live.forEach((entry, id) => {
@@ -245,8 +373,13 @@ function flush(): Promise<void> {
   });
 }
 
-function wireSample(time: number, cpuPct: number, memory = 512 * 1024 * 1024): BastionJson {
-  return {
+function wireSample(
+  time: number,
+  cpuPct: number,
+  memory = 512 * 1024 * 1024,
+  rows?: readonly BastionJson[],
+): BastionJson {
+  const base = {
     time,
     groups: [
       { id: "opencode", memory, processes: 2, cpuPct },
@@ -257,11 +390,41 @@ function wireSample(time: number, cpuPct: number, memory = 512 * 1024 * 1024): B
     ],
     system: { usedMemory: 1, totalMemory: 2 },
   };
+  return rows === undefined ? base : { ...base, rows };
 }
 
+/** Two OpenCode rows (one with a detail line) and one configured remote MCP row. */
+const WIRE_ROWS: readonly BastionJson[] = [
+  {
+    key: "process-1",
+    group: "opencode",
+    label: "Server · pid 101",
+    depth: 0,
+    memory: 256 * 1024 * 1024,
+    cpuPct: 12,
+  },
+  {
+    key: "process-2",
+    group: "opencode",
+    label: "Server + JS plugins (shared runtime)",
+    depth: 1,
+    memory: 64 * 1024 * 1024,
+    cpuPct: 3,
+    detail: "opencode-bastion",
+  },
+  { key: "process-3", group: "mcp", label: "remote-mcp", depth: 0, remote: true },
+];
+
+/** What a drawn tree reads: text content, and the text a metric shows. */
 function texts(node: Node | null): ReadonlyArray<string> {
   if (node === null) return [];
-  const found: string[] = node.content === undefined ? [] : [node.content];
+  const shown =
+    node.content !== undefined
+      ? [node.content]
+      : Object.prototype.toString.call(node.props.text) === "[object String]"
+        ? [String(node.props.text)]
+        : [];
+  const found: string[] = [...shown];
   for (const child of node.children) found.push(...texts(child));
   return found;
 }
@@ -273,11 +436,42 @@ function ofKind(node: Node | null, kind: string): ReadonlyArray<Node> {
   return found;
 }
 
+/** Every node of a drawn tree, in creation order. */
+function walk(node: Node | null): ReadonlyArray<Node> {
+  if (node === null) return [];
+  const found: Node[] = [node];
+  for (const child of node.children) found.push(...walk(child));
+  return found;
+}
+
+/** The one node carrying `key`, whatever its kind. */
+function atKey(node: Node | null, key: string): Node | undefined {
+  return walk(node).find((entry) => entry.props.key === key);
+}
+
+/** Runs the handler a recorded node carries under `name`, as the host would. */
+function fire(node: Node | null | undefined, name: string, event: HostEvent): void {
+  const handler = node?.props[name];
+  if (Object.prototype.toString.call(handler) !== "[object Function]") {
+    throw new Error(`the node has no ${name} handler`);
+  }
+  (handler as (delivered: HostEvent) => void)(event);
+}
+
+/** One field of an unparsed JSON object, or undefined for anything that is not an object. */
+function fieldOf(value: BastionJson | undefined, key: string): BastionJson | undefined {
+  if (Object.prototype.toString.call(value) !== "[object Object]") return undefined;
+  const record = value as { readonly [key: string]: BastionJson };
+  return record[key];
+}
+
 interface Harness {
   readonly settings: SettingsView;
   readonly tasks: FakeTasks;
   readonly subscribes: () => number;
   readonly unsubscribes: () => number;
+  readonly configReads: () => number;
+  readonly clientIds: () => ReadonlyArray<string>;
   readonly logs: () => ReadonlyArray<string>;
   readonly emit: (sample: BastionJson) => void;
   /** The host's connection signal, as a server switch or a restart would fire it. */
@@ -285,6 +479,12 @@ interface Harness {
   /** Routes another session, or none, as the window does: `RoutedChanged` fires with the same. */
   readonly routeTo: (session: HostSession | null) => void;
   readonly render: (props: SlotProps) => Node | null;
+  /** The popover's body, as the host would draw it while it is open. */
+  readonly renderPopover: () => Node | null;
+  readonly popoverOpens: () => ReadonlyArray<PopoverOpenSpec>;
+  readonly popoverCloses: () => number;
+  readonly isPopoverOpen: () => boolean;
+  readonly storedGroups: () => readonly string[];
   readonly failSubscribe: () => void;
   readonly dispose: () => void;
 }
@@ -294,6 +494,8 @@ interface HarnessOptions {
   readonly history?: readonly BastionJson[];
   /** False models the frames before the server has answered the settings read. */
   readonly settingsAnswered?: boolean;
+  /** The groups the window's store already holds. */
+  readonly groups?: readonly string[];
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -310,19 +512,64 @@ function harness(options: HarnessOptions = {}): Harness {
   let failing = false;
   let subscribes = 0;
   let unsubscribes = 0;
+  let configReads = 0;
+  const clientIds: string[] = [];
   const connection = stubSignal<boolean>();
   const routedChanged = stubSignal<HostSession | undefined>();
   let routed: HostSession | null = { id: "ses_root" };
 
+  let popoverOpen = false;
+  let popoverCloses = 0;
+  const popoverOpens: PopoverOpenSpec[] = [];
+  const popoverSpecs: PopoverSpec[] = [];
+  const popover: PopoverService = {
+    Open: (opened) => {
+      popoverOpen = true;
+      popoverOpens.push(opened);
+    },
+    Close: () => {
+      if (!popoverOpen) return;
+      popoverOpen = false;
+      popoverCloses += 1;
+    },
+    IsOpen: (id) => id === "resource-monitor" && popoverOpen,
+  };
+  let storedGroups: readonly string[] | undefined = options.groups;
+  const groupChanges = stubSignal<readonly string[]>();
+  const store: StoreService = {
+    Value: (_name, initial) => ({
+      Get: () => storedGroups ?? initial,
+      Set: (next) => {
+        storedGroups = next;
+        groupChanges.fire(next);
+      },
+      Version: () => 0,
+      Changed: groupChanges,
+    }),
+  };
+
   const server = {
     Connected: connection,
-    RpcAsync: async (_rpcId: string, method: string) => {
+    RpcAsync: async (_rpcId: string, method: string, input?: BastionJson) => {
       // Every call the window makes is counted, refused or not: the question these tests ask is
       // whether the subscribes went out, not which of them the server answered.
-      if (method === "resources.subscribe") subscribes += 1;
+      if (method === "resources.subscribe") {
+        subscribes += 1;
+        const client = fieldOf(input, "client");
+        if (Object.prototype.toString.call(client) === "[object String]") {
+          clientIds.push(client as string);
+        }
+      }
       if (method === "resources.unsubscribe") unsubscribes += 1;
       if (failing && method === "resources.subscribe") return { ok: false, status: 500 };
       return { ok: true, status: 200, json: answers.get(method) ?? {} };
+    },
+    RequestAsync: async (method: string, path: string) => {
+      if (method === "GET" && path === "/api/config") {
+        configReads += 1;
+        return { ok: true, status: 200, json: [] };
+      }
+      return { ok: false, status: 404 };
     },
     OnEvent: (prefix: string) => ({
       Connect: (callback: (event: ServerEvent) => void) => {
@@ -342,7 +589,7 @@ function harness(options: HarnessOptions = {}): Harness {
     Routed: () => routed,
     RoutedChanged: routedChanged,
   };
-  const ctx: StubContext & { AddSlot: (spec: SlotSpec) => { Withdraw: () => void } } = {
+  const ctx: StubContext = {
     CreateSignal: () => {
       let version = 0;
       return {
@@ -361,6 +608,9 @@ function harness(options: HarnessOptions = {}): Harness {
         };
       }
       if (name === "Sessions") return sessions;
+      if (name === "System") return { RandomId: () => "random-client-id" };
+      if (name === "Popover") return popover;
+      if (name === "Store") return store;
       return server;
     },
     Disposing: {
@@ -371,6 +621,10 @@ function harness(options: HarnessOptions = {}): Harness {
     },
     AddSlot: (spec) => {
       slots.push(spec);
+      return { Withdraw: () => undefined };
+    },
+    AddPopover: (spec) => {
+      popoverSpecs.push(spec);
       return { Withdraw: () => undefined };
     },
   };
@@ -401,6 +655,8 @@ function harness(options: HarnessOptions = {}): Harness {
   monitor.register(ctx, { ui: recordingUi(), settings, changed } as SlotDeps);
   const spec = slots[0];
   if (spec === undefined) throw new Error("the slot was not registered");
+  const popoverSpec = popoverSpecs[0];
+  if (popoverSpec === undefined) throw new Error("the popover was not registered");
   // The stub always builds: these tests read what a draw produces, not when the host skips one.
   const view: View = { Memo: (_key, _version, build) => build() };
   return {
@@ -408,6 +664,8 @@ function harness(options: HarnessOptions = {}): Harness {
     tasks,
     subscribes: () => subscribes,
     unsubscribes: () => unsubscribes,
+    configReads: () => configReads,
+    clientIds: () => clientIds,
     logs: () => logs,
     emit: (sample) => {
       for (const entry of listeners) entry.callback({ type: entry.prefix, data: sample });
@@ -420,6 +678,11 @@ function harness(options: HarnessOptions = {}): Harness {
       routedChanged.fire(session ?? undefined);
     },
     render: (props) => spec.render(view, props),
+    renderPopover: () => popoverSpec.render(view, {}),
+    popoverOpens: () => popoverOpens,
+    popoverCloses: () => popoverCloses,
+    isPopoverOpen: () => popoverOpen,
+    storedGroups: () => storedGroups ?? [],
     failSubscribe: () => {
       failing = true;
     },
@@ -454,7 +717,19 @@ describe("the session header slot", () => {
     expect(page.render({ active: true })).toBeNull();
   });
 
-  it("draws the CPU and the memory used, with the minute's trend beside them", async () => {
+  it("uses the host's random id and reads config once for the subscription", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+
+    expect(page.subscribes()).toBe(1);
+    expect(page.configReads()).toBe(1);
+    expect(page.clientIds()).toEqual(["random-client-id"]);
+  });
+
+  it("draws the CPU and the memory used with their marks, and no trend in the header", async () => {
     const page = harness({ history: [wireSample(1, 8)] });
     mounted = page.tasks;
     page.render({ active: true });
@@ -464,28 +739,17 @@ describe("the session header slot", () => {
     const drawn = page.render({ active: true });
 
     expect(texts(drawn)).toEqual(["CPU", "30%", "RAM", "512 MB"]);
-    // Two samples scaled to the window's own peak of 30% at the readout's 14 points.
-    expect(ofKind(drawn, "box").map((bar) => bar.props.h)).toEqual([4, 14]);
-    // Two samples are two seconds: the minute is named only once a minute of samples backs it.
-    expect(drawn?.props.label).toBe("Resource Monitor: CPU 30%, RAM 512 MB, peak 30%");
-  });
-
-  it("names the minute once the window holds a minute of samples", async () => {
-    // The full window, as the server hands it back on a subscribe: 60 ticks at the one-second cadence.
-    const full = Array.from({ length: 60 }, (_unused, index) => wireSample(index + 1, 30));
-    const page = harness({ history: full });
-    mounted = page.tasks;
-    page.render({ active: true });
-    page.tasks.run(0);
-    await flush();
-    // The newest tick: the window keeps its 60 samples and drops the oldest.
-    page.emit(wireSample(61, 30));
-    const drawn = page.render({ active: true });
-
-    expect(ofKind(drawn, "box")).toHaveLength(60);
-    expect(drawn?.props.label).toBe(
-      "Resource Monitor: CPU 30%, RAM 512 MB, peak 30% over the last 60 seconds",
-    );
+    // P101: the marks are the host's, and it has no CPU or memory one, so the names stand in; the
+    // trend lives in the popover's plots, not beside the figures.
+    expect(ofKind(drawn, "canvas")).toHaveLength(0);
+    // P115: each number carries the raw value it was formatted from beside its text.
+    expect(ofKind(drawn, "metric").map((node) => [node.props.value, node.props.text])).toEqual([
+      [30, "30%"],
+      [512 * 1024 * 1024, "512 MB"],
+    ]);
+    // P103: the button's name repeats exactly the figures the line shows.
+    expect(drawn?.props.label).toBe("Resource Monitor: CPU 30%, RAM 512 MB");
+    expect(drawn?.props.role).toBe("button");
   });
 
   it("drops the memory figure in the compact form, keeping the CPU one", async () => {
@@ -498,7 +762,193 @@ describe("the session header slot", () => {
     const drawn = page.render({ active: true, compact: true });
 
     expect(texts(drawn)).toEqual(["CPU", "30%"]);
-    expect(drawn?.props.label).toBe("Resource Monitor: CPU 30%, peak 30%");
+    expect(drawn?.props.label).toBe("Resource Monitor: CPU 30%");
+  });
+
+  /** A page with two samples on screen, the second carrying rows, and its readout drawn. */
+  async function sampledPage(options: HarnessOptions = {}): Promise<Harness> {
+    const page = harness({ history: [wireSample(1, 8)], ...options });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+    page.emit(wireSample(2, 30, 512 * 1024 * 1024, WIRE_ROWS));
+    return page;
+  }
+
+  it("opens the popover on pointer enter and closes it 250 ms after leaving", async () => {
+    const page = await sampledPage();
+    const readout = atKey(page.render({ active: true }), "resource-monitor-readout");
+    expect(readout?.props.role).toBe("button");
+    expect(page.isPopoverOpen()).toBe(false);
+
+    fire(readout, "onHover", { entered: true });
+    expect(page.isPopoverOpen()).toBe(true);
+    // The readout reports its state, as aria-expanded did: the host has no `pressed` on a frame.
+    expect(atKey(page.render({ active: true }), "resource-monitor-readout")?.props.selected).toBe(
+      true,
+    );
+    expect(page.popoverOpens()[0]).toMatchObject({
+      id: "resource-monitor",
+      anchorKey: "resource-monitor-readout",
+      triggerKey: "resource-monitor-readout",
+      side: "bottom",
+      align: "end",
+      gap: 4,
+    });
+
+    fire(readout, "onHover", { entered: false });
+    expect(page.tasks.pending(0.25)).toBe(1);
+    // Re-entering cancels the grace: the popover stays.
+    fire(readout, "onHover", { entered: true });
+    expect(page.tasks.pending(0.25)).toBe(0);
+    expect(page.isPopoverOpen()).toBe(true);
+
+    fire(readout, "onHover", { entered: false });
+    page.tasks.run(0.25);
+    expect(page.isPopoverOpen()).toBe(false);
+    expect(page.popoverCloses()).toBe(1);
+  });
+
+  it("replaces the leave grace instead of adding a second timer", async () => {
+    const page = await sampledPage();
+    const readout = atKey(page.render({ active: true }), "resource-monitor-readout");
+
+    fire(readout, "onHover", { entered: true });
+    fire(readout, "onHover", { entered: false });
+    fire(readout, "onHover", { entered: false });
+
+    expect(page.tasks.pending(0.25)).toBe(1);
+    page.tasks.run(0.25);
+    expect(page.popoverCloses()).toBe(1);
+  });
+
+  it("opens on a press, and Escape closes it without a grace", async () => {
+    const page = await sampledPage();
+    const readout = atKey(page.render({ active: true }), "resource-monitor-readout");
+
+    fire(readout, "onPress", { kind: "press" });
+    expect(page.isPopoverOpen()).toBe(true);
+
+    fire(page.renderPopover(), "onKey", { keyName: "Escape" });
+    expect(page.isPopoverOpen()).toBe(false);
+    expect(page.tasks.pending(0.25)).toBe(0);
+  });
+
+  it("draws two 34 pt canvas plots over the shared 60 s axis, each labelled with its peak", async () => {
+    const page = await sampledPage();
+    const body = page.renderPopover();
+
+    expect(texts(body)).toEqual(
+      expect.arrayContaining(["Resource Monitor", "CPU", "RAM", "60s", "now", "Groups"]),
+    );
+    expect(atKey(body, "rm-region")?.props).toMatchObject({
+      role: "region",
+      label: "Resource Monitor details",
+    });
+    const charts = ofKind(body, "canvas");
+    expect(charts).toHaveLength(2);
+    for (const chart of charts) {
+      expect(chart.props).toMatchObject({ role: "img", h: 34, viewBox: [200, 34] });
+      expect(String(chart.props.label)).toMatch(/over the last 60 seconds, peak /u);
+    }
+    interface CanvasCommand {
+      readonly kind: string;
+      readonly from?: readonly number[];
+      readonly to?: readonly number[];
+      readonly stroke?: string;
+    }
+    const ops = charts[0]?.props.shapes as ReadonlyArray<CanvasCommand>;
+    // Two horizontal rules and three interior vertical ones, then the line.
+    expect(ops.filter((op) => op.kind === "line")).toHaveLength(5);
+    expect(
+      ops
+        .filter((op) => op.kind === "line" && op.from?.[0] === op.to?.[0])
+        .map((op) => op.from?.[0]),
+    ).toEqual([50, 100, 150]);
+    expect(ops.filter((op) => op.kind === "path")).toHaveLength(1);
+    expect(ops.find((op) => op.kind === "path")?.stroke).toBe("accent");
+    // 0.2.2 drew text only around the plots: no progress bar belongs in this view.
+    expect(ofKind(body, "progressBar")).toHaveLength(0);
+  });
+
+  it("breaks the line into one run per stretch of known samples", async () => {
+    // The middle sample has no CPU figure: a hole in the window, never a line through it.
+    const page = harness({
+      history: [
+        wireSample(1, 8),
+        {
+          time: 2,
+          groups: [
+            { id: "opencode", memory: 0, processes: 0 },
+            { id: "harness", memory: 0, processes: 0 },
+            { id: "mcp", memory: 0, processes: 0 },
+            { id: "shared", memory: 0, processes: 0 },
+            { id: "unattributed", memory: 0, processes: 0 },
+          ],
+          system: { usedMemory: 1, totalMemory: 2 },
+        },
+        wireSample(3, 8),
+      ],
+    });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+    page.emit(wireSample(4, 8));
+
+    const chart = ofKind(page.renderPopover(), "canvas")[0];
+    const ops = chart?.props.shapes as ReadonlyArray<{ readonly kind: string }>;
+    expect(ops.filter((op) => op.kind === "path")).toHaveLength(2);
+  });
+
+  it("keeps groups collapsed, opens one on its row, and opens every non-empty one at once", async () => {
+    const page = await sampledPage({ groups: ["mcp"] });
+    const body = page.renderPopover();
+
+    // The OpenCode group starts closed even though it has rows; the stored MCP one is open.
+    expect(texts(body)).not.toContain("Server · pid 101");
+    expect(texts(body)).toContain("remote-mcp");
+
+    fire(atKey(body, "group-opencode"), "onPress", { kind: "press" });
+    expect(page.storedGroups()).toEqual(["mcp", "opencode"]);
+    const opened = page.renderPopover();
+    expect(texts(opened)).toEqual(
+      expect.arrayContaining(["Server", " · pid 101", "opencode-bastion"]),
+    );
+
+    fire(atKey(opened, "expand-all"), "onPress", { kind: "press" });
+    // Both non-empty groups were open, so the button collapses every one of them.
+    expect(page.storedGroups()).toEqual([]);
+    fire(atKey(page.renderPopover(), "expand-all"), "onPress", { kind: "press" });
+    expect([...page.storedGroups()].sort()).toEqual(["mcp", "opencode"]);
+  });
+
+  it("keeps an empty group listed, disabled and childless", async () => {
+    const page = await sampledPage({ groups: ["harness"] });
+    const body = page.renderPopover();
+    const empty = atKey(body, "group-harness");
+
+    expect(empty?.props.disabled).toBe(true);
+    expect(texts(empty ?? null)).toEqual(expect.arrayContaining(["Agent harnesses", "—"]));
+  });
+
+  it("draws no popover body before the first sample and closes the popover on dispose", async () => {
+    const page = harness();
+    mounted = page.tasks;
+    expect(page.renderPopover()).toBeNull();
+
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+    page.emit(wireSample(2, 30));
+    fire(atKey(page.render({ active: true }), "resource-monitor-readout"), "onHover", {
+      entered: true,
+    });
+    expect(page.isPopoverOpen()).toBe(true);
+
+    page.dispose();
+    expect(page.isPopoverOpen()).toBe(false);
   });
 
   it("shows dashes once the stream goes stale instead of the last numbers", async () => {
@@ -722,17 +1172,44 @@ describe("the session header slot", () => {
     const tasks = fakeTasks();
     mounted = tasks;
     const specs: SlotSpec[] = [];
+    const popovers: PopoverSpec[] = [];
+    let open = false;
     const ctx: StubContext = {
       CreateSignal: () => ({ Fire: () => undefined, Version: () => 0 }),
       GetService: (name: string) => {
         if (name === "Console") return { Warn: () => undefined };
+        if (name === "System") return { RandomId: () => "random-client-id" };
         if (name === "Sessions") {
           return { Routed: () => null, RoutedChanged: stubSignal<HostSession | undefined>() };
+        }
+        if (name === "Popover") {
+          return {
+            Open: () => {
+              open = true;
+            },
+            Close: () => {
+              open = false;
+            },
+            IsOpen: () => open,
+          };
+        }
+        if (name === "Store") {
+          return {
+            Value: (_name: string, initial: readonly string[]) => ({
+              Get: () => initial,
+              Set: () => undefined,
+              Version: () => 0,
+              Changed: stubSignal<readonly string[]>(),
+            }),
+          };
         }
         return {
           Connected: stubSignal<boolean>(),
           RpcAsync: async () => {
             throw new Error("an inert slot must not call the server");
+          },
+          RequestAsync: async () => {
+            throw new Error("an inert slot must not read config");
           },
           OnEvent: () => ({
             Connect: () => ({ Connected: true, Disconnect: () => undefined }),
@@ -742,6 +1219,10 @@ describe("the session header slot", () => {
       Disposing: { Connect: () => ({ Connected: true }) },
       AddSlot: (spec) => {
         specs.push(spec);
+        return { Withdraw: () => undefined };
+      },
+      AddPopover: (spec) => {
+        popovers.push(spec);
         return { Withdraw: () => undefined };
       },
     };
@@ -772,6 +1253,7 @@ describe("the session header slot", () => {
       // The slot exists for the host, so the readout appears once the rest of the hand-over does;
       // until then it draws nothing at all.
       expect(specs).toHaveLength(1);
+      expect(specs[0]?.id).toBe("resource-monitor");
       expect(specs[0]?.at).toBe("session.header");
       expect(specs[0]?.render(view, { active: true })).toBeNull();
       expect(tasks.pending()).toBe(0);

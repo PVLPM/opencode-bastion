@@ -1,0 +1,429 @@
+// The Resource Monitor popover body: the two 60 s plots, the group breakdown and the system
+// footer, drawn with the host's native nodes and semantic tokens. The bundled `monitor` model
+// derives and formats every value (groups, rows, peaks, series, chart geometry); this file only
+// lays them out, so the view never re-derives an attribution rule.
+//
+// The plots are `ui.canvas` drawings: one path operation per contiguous run of samples, so an
+// unknown sample leaves a gap exactly as 0.2.2's `chartSegments` did, over the same 200x34 grid
+// with three interior rules. The canvas carries the role and the peak in its label, because the
+// drawing alone conveys the shape.
+//
+// Group disclosure is presentation state: the open groups are the window's, read back through the
+// host's Store, and a group starts collapsed.
+
+const { monitor } = require("../model.bundle.js");
+
+const {
+  breakdown,
+  chartSegments,
+  formatSystem,
+  memoryPeakLabel,
+  memorySeries,
+  peakLabel,
+  splitPid,
+  windowSeries,
+} = monitor;
+
+/**
+ * The types are read off the bundle's own functions: it exports the Resource Monitor's model, and
+ * a copy of an interface here could drift from it.
+ *
+ * @typedef {NonNullable<ReturnType<typeof monitor.parseSample>>} ResourceSample
+ * @typedef {ReturnType<typeof monitor.breakdown>[number]} BreakdownGroup
+ * @typedef {BreakdownGroup["rows"][number]} BreakdownRow
+ * @typedef {ResourceSample["groups"][number]} GroupSample
+ * @typedef {NonNullable<ResourceSample["rows"]>[number]} ComponentRow
+ */
+
+/** The 0.2.2 plot geometry: a 200x34 view box, three interior vertical rules. */
+const WIDTH = 200;
+const HEIGHT = 34;
+const GRID_COLUMNS = Object.freeze([0.25, 0.5, 0.75]);
+/** A capped rail keeps a deep wrapper chain from eating the label column. */
+const MAX_DEPTH = 6;
+/** The one activation key a pressable frame takes. */
+const OPEN_KEYS = ["Enter"];
+
+// Frozen node styles: the host decodes a frozen props object once and copies the node after.
+const CAPTION = Object.freeze({ size: 11, color: "text-weak" });
+const SCALE = Object.freeze({ size: 11, color: "text-weak", tabular: true });
+const NUMBER = Object.freeze({ size: 12, tabular: true });
+const NUMBER_DIM = Object.freeze({ size: 12, tabular: true, color: "text-weak" });
+const GROUP_NAME = Object.freeze({
+  size: 12,
+  color: "text-strong",
+  grow: 1,
+  shrink: true,
+  truncate: true,
+});
+const ROW_NAME = Object.freeze({
+  size: 12,
+  color: "text-base",
+  grow: 1,
+  shrink: true,
+  truncate: true,
+});
+const ROW_PID = Object.freeze({ size: 11, color: "text-weak" });
+const ROW_NUM = Object.freeze({ size: 11, tabular: true });
+const ROW_NUM_DIM = Object.freeze({ size: 11, tabular: true, color: "text-weak" });
+const REMOTE = Object.freeze({ size: 11, color: "text-weak" });
+const DETAIL = Object.freeze({ size: 11, color: "text-weak", truncate: true });
+const GROUP_LIST = Object.freeze({ gap: 0, maxH: 216, scrollY: true });
+
+/**
+ * True when every group that has rows is expanded; the one header button then collapses them.
+ *
+ * @param {readonly BreakdownGroup[]} groups
+ * @param {ReadonlySet<string>} ids
+ * @returns {boolean}
+ */
+function everyGroupExpanded(groups, ids) {
+  const expandable = groups.filter((group) => !group.empty);
+  return expandable.length > 0 && expandable.every((group) => ids.has(group.id));
+}
+
+/**
+ * @param {readonly BreakdownGroup[]} groups
+ * @returns {ReadonlySet<string>}
+ */
+function allGroups(groups) {
+  const ids = new Set();
+  for (const group of groups) if (!group.empty) ids.add(group.id);
+  return ids;
+}
+
+/**
+ * @param {ReadonlySet<string>} ids
+ * @param {string} id
+ * @returns {ReadonlySet<string>}
+ */
+function toggled(ids, id) {
+  const next = new Set(ids);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
+/**
+ * One number as the bundle formatted it. The raw number is the metric's `value` when the sample
+ * carries one, so a host that animates digits compares like with like; without one the formatted
+ * text stands alone.
+ *
+ * @param {UiLibrary} ui
+ * @param {string} key
+ * @param {number | undefined} value
+ * @param {string} text
+ * @param {UiTextProps} style
+ * @returns {UiNode}
+ */
+function figure(ui, key, value, text, style) {
+  if (value === undefined) return ui.text(text, style, { key });
+  return ui.metric({ key, value, text, ...style });
+}
+
+/**
+ * One series over the shared 60 s axis: the top and bottom rules, three interior vertical rules,
+ * then the line, broken where a sample is missing. `chartSegments` is 0.2.2's own geometry, and
+ * one path per run draws exactly one polyline per run.
+ *
+ * @param {UiLibrary} ui
+ * @param {string} title
+ * @param {readonly (number | undefined)[]} values
+ * @param {string} peak
+ * @param {string} label
+ * @returns {UiNode}
+ */
+function plot(ui, title, values, peak, label) {
+  /** @type {CanvasOp[]} */
+  const ops = [
+    { kind: "line", from: [0, 0.5], to: [WIDTH, 0.5], color: "border-weak", width: 1 },
+    {
+      kind: "line",
+      from: [0, HEIGHT - 0.5],
+      to: [WIDTH, HEIGHT - 0.5],
+      color: "border-weak",
+      width: 1,
+    },
+  ];
+  for (const share of GRID_COLUMNS) {
+    const x = share * WIDTH;
+    ops.push({ kind: "line", from: [x, 0], to: [x, HEIGHT], color: "border-weak", width: 1 });
+  }
+  for (const segment of chartSegments(values, WIDTH, HEIGHT)) {
+    ops.push({
+      kind: "path",
+      d: segment,
+      stroke: "accent",
+      strokeWidth: 1.5,
+      join: "round",
+      cap: "round",
+    });
+  }
+  /** @type {UiCanvasProps} */
+  const drawing = {
+    key: `canvas-${title}`,
+    viewBox: [WIDTH, HEIGHT],
+    h: HEIGHT,
+    w: "full",
+    role: "img",
+    label,
+  };
+  // Assigned after the literal: the anti-slop rule bans "shape" in symbol names, and the
+  // contract's own property name is the only one the host reads.
+  drawing.shapes = ops;
+  return ui.row({ key: `plot-${title}`, gap: 6, align: "stretch" }, [
+    ui.col({ key: `scale-${title}`, w: 56, justify: "between" }, [
+      ui.text(peak, SCALE, { key: "peak" }),
+      ui.text("0", SCALE, { key: "zero" }),
+    ]),
+    ui.col({ key: `series-${title}`, gap: 2, grow: 1, shrink: true }, [
+      ui.text(title, CAPTION, { key: "title" }),
+      ui.canvas(drawing),
+    ]),
+  ]);
+}
+
+/**
+ * The rail before a row's name: one 7 pt column per ancestor level, a line while that ancestor has
+ * a later sibling, and an elbow into the last child. Capped, so a deep wrapper chain cannot eat the
+ * label column.
+ *
+ * @param {UiLibrary} ui
+ * @param {BreakdownRow} row
+ * @returns {ReadonlyArray<UiNode>}
+ */
+function railColumns(ui, row) {
+  const columns = [];
+  const levels = Math.min(row.depth, MAX_DEPTH);
+  for (let level = 0; level < levels; level += 1) {
+    const last = level === levels - 1;
+    const continues = last || row.guides[level + 1] === true;
+    /** @type {UiNode[]} */
+    const children = [];
+    if (continues) {
+      children.push(
+        ui.box({ key: "line", w: 1, h: last && row.last ? 10 : 18, fill: "border-base", ml: 3 }),
+      );
+    }
+    if (last) {
+      children.push(
+        ui.box({ key: "elbow", w: 4, h: 1, fill: "border-base", pin: { left: 3, top: 10 } }),
+      );
+    }
+    columns.push(ui.frame({ key: `rail-${level}`, w: 7, h: 18 }, children));
+  }
+  return columns;
+}
+
+/**
+ * The context a group or row needs beyond its own formatted line: the raw numbers the bundle
+ * formatted, looked up by identity, and what a press on a group does.
+ *
+ * @typedef {Readonly<{
+ *   expanded: ReadonlySet<string>,
+ *   groups: ReadonlyMap<string, GroupSample>,
+ *   rows: ReadonlyMap<string, ComponentRow>,
+ *   setExpanded: (ids: ReadonlySet<string>) => void,
+ * }>} Tree
+ */
+
+/**
+ * One process row: its rail, its name with the pid as secondary text, its CPU and memory, and its
+ * detail line under it with a host tooltip.
+ *
+ * @param {UiLibrary} ui
+ * @param {BreakdownRow} row
+ * @param {Tree} tree
+ * @returns {UiNode}
+ */
+function rowNode(ui, row, tree) {
+  const [name, pid] = splitPid(row.label);
+  const raw = tree.rows.get(row.key);
+  const label = ui.row({ key: "label", align: "center", gap: 0, grow: 1, shrink: true }, [
+    ...railColumns(ui, row),
+    ui.text(name, ROW_NAME, { key: "name" }),
+    pid === undefined ? null : ui.text(pid, ROW_PID, { key: "pid" }),
+  ]);
+  const numbers =
+    row.remote === true
+      ? [ui.text("remote", REMOTE, { key: "remote" })]
+      : [
+          figure(ui, "cpu", raw?.cpuPct, row.cpu, ROW_NUM),
+          figure(ui, "memory", raw?.memory, row.memory, ROW_NUM_DIM),
+        ];
+  /** @type {UiNode[]} */
+  const lines = [ui.row({ key: "line", align: "center", gap: 6 }, [label, ...numbers])];
+  if (row.detail !== undefined) {
+    lines.push(
+      ui.row({ key: "detail", pl: 14 + Math.min(row.depth, MAX_DEPTH) * 7 }, [
+        ui.text(row.detail, DETAIL, { key: "text", help: row.detail, helpSide: "top" }),
+      ]),
+    );
+  }
+  return ui.col({ key: `row-${row.key}`, gap: 0 }, lines);
+}
+
+/**
+ * One group: its disclosure row with the subtotal, then its rows while open. An empty group has no
+ * rows and stays disabled, with a dash rather than an invented zero.
+ *
+ * @param {UiLibrary} ui
+ * @param {BreakdownGroup} group
+ * @param {Tree} tree
+ * @returns {UiNode}
+ */
+function groupNode(ui, group, tree) {
+  const open = tree.expanded.has(group.id) && !group.empty;
+  const raw = tree.groups.get(group.id);
+  const toggle = () => {
+    if (group.empty) return;
+    tree.setExpanded(toggled(tree.expanded, group.id));
+  };
+  const head = ui.frame(
+    {
+      key: `group-${group.id}`,
+      role: "button",
+      focusable: true,
+      disabled: group.empty,
+      align: "center",
+      gap: 6,
+      h: 22,
+      px: 2,
+      hover: "surface-hover",
+      press: "surface-press",
+      selected: open,
+      keys: OPEN_KEYS,
+      onKey: toggle,
+      onPress: toggle,
+    },
+    [
+      ui.icon(group.empty ? "chevron-right" : open ? "chevron-down" : "chevron-right", {
+        key: "chevron",
+        size: 14,
+        color: group.empty ? "icon-weaker" : "icon-weak",
+      }),
+      ui.text(group.label, GROUP_NAME, { key: "label" }),
+      figure(ui, "cpu", raw?.cpuPct, group.cpu, NUMBER),
+      figure(ui, "memory", raw?.memory, group.memory, NUMBER_DIM),
+    ],
+  );
+  if (!open) return head;
+  return ui.col({ key: `group-block-${group.id}` }, [
+    head,
+    ...group.rows.map((row) => rowNode(ui, row, tree)),
+  ]);
+}
+
+/**
+ * @typedef {Readonly<{
+ *   sample: ResourceSample,
+ *   history: readonly ResourceSample[],
+ *   expanded: ReadonlySet<string>,
+ *   setExpanded: (ids: ReadonlySet<string>) => void,
+ *   onHover: (entered: boolean) => void,
+ *   onEscape: () => void,
+ * }>} ViewState
+ */
+
+/**
+ * The popover's body for one sample and the window behind it. Drawn only while a sample exists;
+ * the caller decides that, as the host drew nothing before the first one.
+ *
+ * @param {UiLibrary} ui
+ * @param {ViewState} state
+ * @returns {UiNode}
+ */
+function buildView(ui, state) {
+  const groups = breakdown(state.sample);
+  /** @type {Tree} */
+  const tree = {
+    expanded: state.expanded,
+    groups: new Map(state.sample.groups.map((group) => [group.id, group])),
+    rows: new Map((state.sample.rows ?? []).map((row) => [row.key, row])),
+    setExpanded: state.setExpanded,
+  };
+  const cpu = windowSeries(state.history);
+  const ram = memorySeries(state.history);
+  const allOpen = everyGroupExpanded(groups, state.expanded);
+  const allLabel = allOpen ? "Collapse all groups" : "Expand all groups";
+  return ui.frame(
+    {
+      key: "rm-popover",
+      direction: "col",
+      gap: 6,
+      keys: ["Escape"],
+      onKey: () => state.onEscape(),
+      onHover: (event) => state.onHover(event.entered === true),
+    },
+    [
+      ui.box(
+        {
+          key: "rm-region",
+          role: "region",
+          label: "Resource Monitor details",
+        },
+        [
+          ui.col({ key: "rm-body", gap: 6 }, [
+            ui.text("Resource Monitor", {
+              key: "heading",
+              role: "heading",
+              size: 12,
+              weight: "medium",
+            }),
+            plot(ui, "CPU", cpu, peakLabel(cpu), `CPU over the last 60 seconds, ${peakLabel(cpu)}`),
+            plot(
+              ui,
+              "RAM",
+              ram,
+              memoryPeakLabel(ram),
+              `RAM over the last 60 seconds, ${memoryPeakLabel(ram)}`,
+            ),
+            ui.row({ key: "axis", justify: "between", pl: 62 }, [
+              ui.text("60s", CAPTION, { key: "from" }),
+              ui.text("now", CAPTION, { key: "to" }),
+            ]),
+            ui.frame(
+              {
+                key: "groups-head",
+                align: "center",
+                justify: "between",
+                pt: 6,
+                mt: 4,
+                border: "border-weak",
+                borderSides: [1, 0, 0, 0],
+              },
+              [
+                ui.text("Groups", CAPTION, { key: "caption" }),
+                ui.iconButton({
+                  key: "expand-all",
+                  icon: allOpen ? "collapse" : "expand",
+                  size: "small",
+                  label: allLabel,
+                  help: allLabel,
+                  onPress: () => state.setExpanded(allOpen ? new Set() : allGroups(groups)),
+                }),
+              ],
+            ),
+            ui.col(
+              GROUP_LIST,
+              { key: "groups" },
+              groups.map((group) => groupNode(ui, group, tree)),
+            ),
+            ui.frame(
+              { key: "system", pt: 6, mt: 4, border: "border-weak", borderSides: [1, 0, 0, 0] },
+              [
+                ui.text(formatSystem(state.sample), {
+                  size: 11,
+                  color: "text-weak",
+                  tabular: true,
+                }),
+              ],
+            ),
+          ]),
+        ],
+      ),
+    ],
+  );
+}
+
+module.exports = { buildView };

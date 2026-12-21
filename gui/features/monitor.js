@@ -1,7 +1,8 @@
-// Resource Monitor's readout at the end of a session's header: the CPU and private memory this
-// OpenCode's environment is using, and the last minute of CPU as a bar trend. It draws nothing until
-// a sample arrives, and it samples only while the module is on, the server has answered with its
-// settings, and the session's timeline is on screen.
+// Resource Monitor's readout at the end of a session's header and the popover it opens: the CPU
+// and private memory this OpenCode's environment is using, the last minute of both as plots, and
+// the group breakdown behind them. It draws nothing until a sample arrives, and it samples only
+// while the module is on, the server has answered with its settings, and the session's timeline is
+// on screen.
 //
 // Styles are the contract's nodes and semantic tokens only; sizes are plain numbers. The host's icon
 // set has no CPU or memory mark, so the two figures are named in short caps instead of drawn.
@@ -10,17 +11,13 @@
 // arrive as `deps`, exactly as the settings page takes them. This file therefore requires no host
 // module: a resolver here would be a second way in, and the wiring's `ui` would be dead.
 
-const { createMonitorClient, HISTORY_LIMIT, wanted } = require("../lib/monitor/client");
-const {
-  barHeights,
-  formatCpu,
-  formatMemory,
-  peakLabel,
-  totalCpu,
-  totalMemory,
-  windowSeries,
-} = require("../lib/monitor/format");
+const { createMonitorClient, wanted } = require("../lib/monitor/client");
+const { createPopoverController } = require("../lib/monitor/popover");
+const { buildView } = require("../lib/monitor/view");
 const { createRpc } = require("../lib/rpc");
+const { monitor } = require("../lib/model.bundle.js");
+
+const { formatCpu, formatMemory, totalCpu, totalMemory } = monitor;
 
 /**
  * @typedef {import("../lib/settings.js").SettingsView} SettingsView
@@ -29,94 +26,111 @@ const { createRpc } = require("../lib/rpc");
  * @typedef {Readonly<{ sessionId?: string, active?: boolean, compact?: boolean }>} HeaderProps
  */
 
-const SLOT_ID = "monitor";
+const SLOT_ID = "resource-monitor";
+const POPOVER_ID = "resource-monitor";
+const READOUT_KEY = "resource-monitor-readout";
+/** The store entry the open groups live in: this device's presentation state, like the lanes zoom. */
+const GROUPS_KEY = "resource-monitor.groups";
+/** The popover's width, as 0.2.2 drew it. */
+const POPOVER_WIDTH = 344;
 const MEMO_KEY = "monitor";
+/** The one activation key the readout takes. */
+const OPEN_KEYS = ["Enter"];
 
-/** The frozen chart's series, drawn here at the header's own metric height. */
-const TREND_HEIGHT = 14;
-/** One point per sample: a minute of samples fits in 60 points beside the figures. */
-const TREND_BAR = 1;
-
-// The frozen readout's measurements: 8 between the figures, 4 between a figure and its name.
+// The readout's measurements: 8 between the figures, 4 between a figure and its name, and the
+// 7 points that separate the memory figure from the CPU one (DESIGN.md:443-447).
+const READOUT = Object.freeze({ gap: 8, align: "center", px: 5, py: 6 });
 const METRIC = Object.freeze({ gap: 4, align: "center" });
-const TREND = Object.freeze({ gap: 0, align: "end", h: TREND_HEIGHT });
-const BAR = Object.freeze({ w: TREND_BAR });
-const NAME = Object.freeze({ size: 11, color: "text-muted" });
-const FIGURE = Object.freeze({ size: 13, color: "text-base", tabular: true });
+const MARK = Object.freeze({ size: 11, color: "text-muted" });
+const MARK_MUTED = Object.freeze({ size: 11, color: "text-weak" });
+const FIGURE = Object.freeze({ size: 12, color: "text-base", tabular: true });
+const FIGURE_MUTED = Object.freeze({ size: 12, color: "text-weak", tabular: true });
 
 /**
- * The one subscription this slot owns, named so the server can tell two windows apart. Stable for
- * the window's life: a resubscribe renews the same lease instead of adding a second client.
+ * One figure the bundle formatted: a metric while a number backs it, so a host that animates
+ * digits compares like with like, else the text alone.
  *
- * @returns {string}
+ * @param {UiLibrary} ui
+ * @param {number | undefined} value
+ * @param {string} text
+ * @param {UiTextProps} style
+ * @returns {UiNode}
  */
-function clientId() {
-  return `bastion-monitor-${Math.random().toString(36).slice(2, 10)}`;
+function figure(ui, value, text, style) {
+  return value === undefined
+    ? ui.text(text, style, { key: "value" })
+    : ui.metric({ key: "value", value, text, ...style });
 }
 
 /**
+ * One figure with its short name: the host has no CPU or memory mark to draw before it.
+ *
  * @param {UiLibrary} ui
  * @param {string} name
- * @param {string} figure
+ * @param {string} label
+ * @param {number | undefined} value
+ * @param {string} text
+ * @param {UiTextProps} figureStyle
  * @returns {UiNode}
  */
-function metric(ui, name, figure) {
-  return ui.row(METRIC, { key: name }, [ui.text(name, NAME), ui.text(figure, FIGURE)]);
+function metric(ui, name, label, value, text, figureStyle) {
+  return ui.row({ ...METRIC, key: name }, [
+    ui.text(label, MARK, { key: "mark" }),
+    figure(ui, value, text, figureStyle),
+  ]);
 }
 
 /**
- * The last minute of CPU, one point-wide bar per sample, bottom-aligned. A sample with no reading
- * keeps its point so every bar stays one second wide, and draws nothing at all.
- *
- * @param {UiLibrary} ui
- * @param {readonly (number | undefined)[]} series
- * @returns {UiNode}
- */
-function trend(ui, series) {
-  const heights = barHeights(series, TREND_HEIGHT);
-  const bars = [];
-  for (let index = 0; index < heights.length; index += 1) {
-    const height = heights[index];
-    const key = `s${index}`;
-    if (height === undefined || height === 0) {
-      bars.push(ui.box(BAR, { key, h: 0 }));
-      continue;
-    }
-    bars.push(ui.box(BAR, { key, h: height, fill: "accent" }));
-  }
-  return ui.row(TREND, { key: "trend" }, bars);
-}
-
-/**
- * What the header shows: the two figures at a glance and the trend beside them. A stale stream shows
- * dashes rather than numbers that stopped being true, and no sample at all draws nothing.
+ * What the header shows: the two figures at a glance. A stale stream shows dashes rather than
+ * numbers that stopped being true, and no sample at all draws nothing.
  *
  * @param {UiLibrary} ui
  * @param {import("../lib/monitor/client.js").MonitorClient} client
  * @param {HeaderProps} props
+ * @param {Readonly<{ enter: () => void, leave: () => void, open: () => boolean }>} at
  * @returns {UiNode | null}
  */
-function header(ui, client, props) {
+function header(ui, client, props, at) {
   const sample = client.sample();
   if (sample === undefined) return null;
   const fresh = client.connected();
-  const cpu = fresh ? formatCpu(totalCpu(sample)) : "—";
-  const memory = fresh ? formatMemory(totalMemory(sample)) : "—";
-  const history = client.history();
-  const series = windowSeries(history);
-  const peak = peakLabel(series);
-  // The trend is drawn over a minute only once a minute of samples backs it: three samples are three
-  // seconds, and naming the chart's full axis over them would name a span nothing measured.
-  const span = history.length >= HISTORY_LIMIT ? " over the last 60 seconds" : "";
-  const label = props.compact
-    ? `Resource Monitor: CPU ${cpu}, ${peak}${span}`
-    : `Resource Monitor: CPU ${cpu}, RAM ${memory}, ${peak}${span}`;
+  const cpu = fresh ? totalCpu(sample) : undefined;
+  const memory = fresh ? totalMemory(sample) : undefined;
+  const cpuText = formatCpu(cpu);
+  const memoryText = memory === undefined ? "—" : formatMemory(memory);
+  const head = `Resource Monitor: CPU ${cpuText}`;
+  const label = props.compact === true ? head : `${head}, RAM ${memoryText}`;
 
-  const children = [metric(ui, "CPU", cpu)];
+  const children = [metric(ui, "cpu", "CPU", cpu, cpuText, FIGURE)];
   // The title needs the room first: memory leaves before the CPU figure does.
-  if (props.compact !== true) children.push(metric(ui, "RAM", memory));
-  children.push(trend(ui, series));
-  return ui.row({ key: "readout", gap: 8, align: "center", role: "group", label }, children);
+  if (props.compact !== true) {
+    children.push(
+      ui.row({ ...METRIC, key: "ram", ml: 7 }, [
+        ui.text("RAM", MARK_MUTED, { key: "mark" }),
+        figure(ui, memory, memoryText, FIGURE_MUTED),
+      ]),
+    );
+  }
+  return ui.frame(
+    {
+      ...READOUT,
+      key: READOUT_KEY,
+      role: "button",
+      label,
+      focusable: true,
+      hover: "surface-hover",
+      press: "surface-press",
+      selected: at.open(),
+      keys: OPEN_KEYS,
+      onKey: at.enter,
+      onPress: at.enter,
+      onHover: (event) => {
+        if (event.entered === true) at.enter();
+        else at.leave();
+      },
+    },
+    children,
+  );
 }
 
 /**
@@ -135,20 +149,92 @@ function register(ctx, deps) {
       : { settings: deps.settings, changed: deps.changed };
   const Console = ctx.GetService("Console");
   const Server = ctx.GetService("Server");
+  const System = ctx.GetService("System");
   const Sessions = ctx.GetService("Sessions");
+  const Popover = ctx.GetService("Popover");
   const rpc = createRpc(Server);
   // Fired on every sample, lease change and stop: the readout rebuilds and nothing else does.
   const samples = ctx.CreateSignal();
+  // Fired when a group is opened or closed; the popover body rebuilds and nothing else does.
+  const expansion = ctx.CreateSignal();
   const client = createMonitorClient({
-    client: clientId(),
+    client: System.RandomId(),
     transport: {
       subscribe: rpc.subscribeResources,
       ack: rpc.ackResources,
       unsubscribe: rpc.unsubscribeResources,
       onSample: rpc.onResourcesSample,
     },
+    config: async () => {
+      const answer = await Server.RequestAsync("GET", "/api/config");
+      if (!answer.ok) throw new Error(`opencode-bastion config answered ${answer.status}`);
+      return answer.json;
+    },
     log: (message, cause) => Console.Warn(`[bastion] ${message}`, cause),
     onChange: () => samples.Fire(),
+  });
+
+  /** This device's expanded groups: presentation state, kept across mounts like the lanes zoom. */
+  const Store = ctx.GetService("Store");
+  /** @type {StoreValue<readonly string[]>} */
+  const storedGroups = Store.Value(GROUPS_KEY, []);
+  /** @type {ReadonlySet<string>} */
+  let expanded = new Set(storedGroups.Get());
+  /**
+   * @param {ReadonlySet<string>} ids
+   * @returns {void}
+   */
+  function setExpanded(ids) {
+    expanded = ids;
+    storedGroups.Set([...ids]);
+    expansion.Fire();
+  }
+  storedGroups.Changed.Connect((ids) => {
+    expanded = new Set(ids);
+    expansion.Fire();
+  });
+
+  const popover = createPopoverController({
+    isOpen: () => Popover.IsOpen(POPOVER_ID),
+    open: () =>
+      Popover.Open({
+        id: POPOVER_ID,
+        anchorKey: READOUT_KEY,
+        triggerKey: READOUT_KEY,
+        side: "bottom",
+        align: "end",
+        gap: 4,
+      }),
+    close: () => Popover.Close(),
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => task.cancel(handle),
+    onChange: () => samples.Fire(),
+  });
+
+  // The popover is the host's: this registers what it shows. It draws only while a sample exists,
+  // so an empty history has no children and a stale stream keeps its last true rows.
+  ctx.AddPopover({
+    id: POPOVER_ID,
+    title: "Resource Monitor",
+    width: POPOVER_WIDTH,
+    render: (view) => {
+      if (ui === undefined) return null;
+      return view.Memo("monitor-popover", `${samples.Version()}:${expansion.Version()}`, () => {
+        const sample = client.sample();
+        if (sample === undefined) return null;
+        return buildView(ui, {
+          sample,
+          history: client.history(),
+          expanded,
+          setExpanded,
+          onHover: (entered) => {
+            if (entered) popover.enterPopover();
+            else popover.leavePopover();
+          },
+          onEscape: () => popover.close(),
+        });
+      });
+    },
   });
 
   /** The one wake that starts or stops the client: a render callback stays synchronous. */
@@ -201,8 +287,13 @@ function register(ctx, deps) {
 
   function apply() {
     wake = null;
-    if (wantedNow()) client.start();
-    else client.stop();
+    if (wantedNow()) {
+      client.start();
+      return;
+    }
+    // A popover left open over a stopped readout would keep an empty panel on screen.
+    popover.close();
+    client.stop();
   }
 
   function sync() {
@@ -240,12 +331,14 @@ function register(ctx, deps) {
     if (connected) client.reconnect();
   });
 
-  // A withdrawn half keeps neither a wake nor a lease: the server stops sampling for this client.
-  // The flag comes first, so a change that lands on the same turn finds the half closed.
+  // A withdrawn half keeps neither a wake nor a lease: the server stops sampling for this client,
+  // and the popover surface goes with it. The flag comes first, so a change that lands on the same
+  // turn finds the half closed.
   ctx.Disposing.Connect(() => {
     disposed = true;
     if (wake !== null) task.cancel(wake);
     wake = null;
+    popover.dispose();
     client.stop();
   });
 
@@ -267,7 +360,11 @@ function register(ctx, deps) {
       // One key per session: a second mounted header is a second subtree, and the contract asks for
       // a key unique within the render it belongs to.
       return view.Memo(`${MEMO_KEY}:${props.sessionId ?? ""}`, version, () =>
-        header(ui, client, props),
+        header(ui, client, props, {
+          enter: () => popover.enter(),
+          leave: () => popover.leave(),
+          open: () => Popover.IsOpen(POPOVER_ID),
+        }),
       );
     },
   });

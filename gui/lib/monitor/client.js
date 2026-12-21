@@ -5,17 +5,16 @@
 // a new connection, and unsubscribe on stop. A dropped event path cannot be observed directly, which
 // is why silence is treated as a reason to start over rather than as "nothing is happening".
 //
-// The frozen client sends the host's config documents with each subscribe, for the collector's
-// attribution. This half has no host service that reads them (the window half's services are the
-// ones in api.md, and none carries the config documents), so it sends none: the server parses an
-// absent config as no attribution, which is exactly what it has to work with here. A `config`
-// provider with nothing to pass it would be a tested path no code reaches.
+// The frozen client reads the host's config documents once per subscribe. The injected provider
+// keeps that host read out of this module; the bundled parser keeps only the attribution subset,
+// and URL origins alone cross the RPC. Sample parsing and the rolling history are the bundle's too.
 //
 // No host API is touched here. The `Server` service arrives as `transport`, the one-shot wake as
 // `schedule` (the plugin's `task.delay`, injected in tests), and every change is reported through
 // `onChange` so the feature can fire its redraw signal.
 
-const { parseSample, parseSubscribeResult } = require("./parse");
+const { monitor } = require("../model.bundle.js");
+const { appendSample, HISTORY_LIMIT, parseConfig, parseSample, parseSubscribeResult } = monitor;
 
 /** D6: one sample per second. */
 const SAMPLE_INTERVAL_MS = 1_000;
@@ -26,15 +25,14 @@ const SAMPLE_INTERVAL_MS = 1_000;
  */
 const LEASE_MS = 3 * SAMPLE_INTERVAL_MS;
 
-/** D6: one minute of samples at the one-second cadence. */
-const HISTORY_LIMIT = 60;
-
 /**
  * The slice of `lib/rpc.js` this module calls. Every method returns a promise; `onSample` returns
  * the host's connection so the subscription can be dropped.
  *
  * @typedef {import("../settings.js").BastionJson} BastionJson
- * @typedef {import("./format.js").ResourceSample} ResourceSample
+ * @typedef {NonNullable<ReturnType<typeof parseSample>>} ResourceSample
+ * @typedef {import("../model.bundle.js").monitor.McpTarget} McpTarget
+ * @typedef {import("../model.bundle.js").monitor.ParsedConfig} ParsedConfig
  *
  * @typedef {Readonly<{
  *   subscribe: (client: string, config?: BastionJson) => Promise<BastionJson | undefined>,
@@ -48,6 +46,7 @@ const HISTORY_LIMIT = 60;
  * @typedef {Readonly<{
  *   client: string,
  *   transport: MonitorTransport,
+ *   config?: (() => Promise<BastionJson | undefined>) | undefined,
  *   schedule?: (run: () => void, ms: number) => () => void,
  *   log: (message: string, cause: unknown) => void,
  *   onChange: () => void,
@@ -68,17 +67,6 @@ const HISTORY_LIMIT = 60;
  *   connected: () => boolean,
  * }>} MonitorClient
  */
-
-/** The history keeps the window length the frozen GUI does; the newest sample pushes the oldest out. */
-/**
- * @param {readonly ResourceSample[]} history
- * @param {ResourceSample} sample
- * @returns {readonly ResourceSample[]}
- */
-function appendSample(history, sample) {
-  const next = [...history, sample];
-  return next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next;
-}
 
 /**
  * The window half's own scheduler: one pending wake, cancelled by the returned function. `task` is a
@@ -103,6 +91,59 @@ function afterDelay(run, ms) {
  */
 function wanted(state) {
   return state.committed && state.enabled && state.active !== false;
+}
+
+const ORIGIN =
+  /^([a-z][a-z0-9+.-]*:\/\/)(?:[^@/?#]*@)?(\[[^\]]+\]|[^/:?#]+)(?::(\d{1,5}))?(?=[/?#]|$)/iu;
+
+/**
+ * A configured URL can carry credentials in its path or query; only its origin crosses the RPC.
+ * The hand-written view has no `URL` global in its contract types, so this reads the origin's
+ * scheme, host and port directly and drops userinfo, path, query and fragment.
+ *
+ * @param {McpTarget} target
+ * @returns {McpTarget}
+ */
+function originOf(target) {
+  if (target.url === undefined) return target;
+  const match = ORIGIN.exec(target.url);
+  const scheme = match?.[1];
+  const host = match?.[2];
+  if (scheme === undefined || host === undefined) {
+    return { ...target, url: target.url.split(/[?#]/u)[0] ?? target.url };
+  }
+  const port = match?.[3];
+  const normalized = scheme.toLowerCase();
+  const defaultPort =
+    (normalized === "https://" && port === "443") || (normalized === "http://" && port === "80");
+  const origin = `${normalized}${host.toLowerCase()}${port === undefined || defaultPort ? "" : `:${port}`}`;
+  return { ...target, url: origin };
+}
+
+/**
+ * The attribution subset as plain JSON. The bundle's interfaces carry no index signature, so a
+ * JSON value is built field by field rather than asserted; `parseAttributionConfig` reads exactly
+ * these fields back on the server.
+ *
+ * @param {ParsedConfig} config
+ * @returns {BastionJson}
+ */
+function publicConfig(config) {
+  return {
+    mcp: config.mcp.map((target) => {
+      const origin = originOf(target);
+      /** @type {{ [key: string]: BastionJson }} */
+      const row = { name: origin.name };
+      if (origin.url !== undefined) row.url = origin.url;
+      if (origin.command !== undefined) row.command = origin.command.map((part) => part);
+      return row;
+    }),
+    endpoints: config.endpoints.map((endpoint) => ({
+      name: endpoint.name,
+      port: endpoint.port,
+    })),
+    plugins: config.plugins.map((plugin) => plugin),
+  };
 }
 
 /**
@@ -150,7 +191,12 @@ function createMonitorClient(options) {
     // the lease, not leave the header on dashes forever.
     arm();
     try {
-      const answer = parseSubscribeResult(await options.transport.subscribe(options.client));
+      const documents = options.config === undefined ? undefined : await options.config();
+      if (!running || attempt !== attempts) return;
+      const config = documents === undefined ? undefined : publicConfig(parseConfig(documents));
+      const answer = parseSubscribeResult(
+        await options.transport.subscribe(options.client, config),
+      );
       if (!running || attempt !== attempts || answer === undefined) return;
       history = answer.history;
       if (answer.sample !== undefined) sample = answer.sample;
