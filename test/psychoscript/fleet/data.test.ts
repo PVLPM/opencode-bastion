@@ -1184,14 +1184,20 @@ describe("the holder registry", () => {
   });
 
   it("prunes the tokens the host's window count says cannot all be live", async () => {
-    const { host, data, settle } = setup({ ...familyOf(), hostWindows: 2 });
+    const { host, data, settle } = setup({ ...familyOf(), hostWindows: 3 });
     host.answer(HEAD, page([], undefined));
     host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
     data.start();
     await settle();
 
-    // A window that died without disposing left its token behind.
+    // Two windows died without disposing and left their tokens behind: with room for two, the
+    // newest foreign token is kept and the oldest is the one dropped.
     host.store("fleet.holders.v1").Set({ [ROOT]: ["dead", "token-1", "dead2"] });
+    host.closeWindow(2);
+
+    expect(host.store("fleet.holders.v1").Get()).toEqual({ [ROOT]: ["token-1", "dead2"] });
+
+    // Down to one live window the prune is exact: this window's token and nothing else.
     host.closeWindow(1);
 
     expect(host.store("fleet.holders.v1").Get()).toEqual({ [ROOT]: ["token-1"] });

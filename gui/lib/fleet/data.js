@@ -504,7 +504,9 @@ function createFleetData(ctx, spawn) {
 
   /**
    * Drops the tokens the host's own count of open windows says cannot all be live, keeping this
-   * window's and then the earliest others, because append order is the only order the set has. When
+   * window's and then the newest others: append order is the only order the set has, and the token
+   * that joined last is the likeliest to still be live. A stale token costs a re-page, never a
+   * wrong view, and dropping the oldest first is what makes the stale one the one dropped. When
    * the count is 1 the prune is exact: no other window exists (R7-5).
    *
    * @param {string[]} tokens
@@ -513,14 +515,10 @@ function createFleetData(ctx, spawn) {
   function prune(tokens) {
     const live = Math.max(1, App.HostWindowCount());
     if (tokens.length <= live) return tokens;
-    const kept = [];
-    if (tokens.includes(token)) kept.push(token);
-    for (const held of tokens) {
-      if (kept.length >= live) break;
-      if (held === token) continue;
-      kept.push(held);
-    }
-    return kept;
+    const kept = tokens.includes(token) ? [token] : [];
+    const others = tokens.filter((held) => held !== token);
+    const room = live - kept.length;
+    return [...kept, ...(room > 0 ? others.slice(-room) : [])];
   }
 
   /**
