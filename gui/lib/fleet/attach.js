@@ -266,8 +266,10 @@ function attachMenuItem(ctx, options) {
     icon: "sessions-stack",
     keybind: options.keybind,
     when: () => !Layout.Narrow(),
-    run: (sessionId) => {
-      Layout.OpenPanel(options.panelId, sessionId === undefined ? undefined : { sessionId });
+    // The routed session's fleet, as 0.2.2's openFleet: the menu row names a session, but the
+    // panel it opens follows the route, so a row for another session never shows the wrong fleet.
+    run: () => {
+      Layout.OpenPanel(options.panelId);
     },
   });
 }

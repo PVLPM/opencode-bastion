@@ -280,6 +280,8 @@ interface MenuItemSpec {
   readonly icon?: string;
   readonly keybind?: string;
   readonly when: () => boolean;
+  /** The row's action, as gui/ registers it; the stub records it but never runs it. */
+  readonly run?: (sessionId?: string) => void;
 }
 
 type ContributionKind =

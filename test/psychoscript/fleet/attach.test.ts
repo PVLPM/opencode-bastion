@@ -25,11 +25,18 @@ interface AttachOptions {
 
 interface AttachModule {
   readonly attachPill: (ctx: StubHost["ctx"], options: AttachOptions) => void;
+  readonly attachMenuItem: (ctx: StubHost["ctx"], options: MenuOptions) => void;
   readonly statusOf: (
     session: SessionRecord,
     outcome: "succeeded" | "failed" | "interrupted" | undefined,
     idleAt?: number | undefined,
   ) => string;
+}
+
+interface MenuOptions {
+  readonly id: string;
+  readonly panelId: string;
+  readonly keybind: string;
 }
 
 // SAFETY: gui/lib/fleet/attach.js is plain CommonJS, so a runtime require is the only loader; the
@@ -375,5 +382,29 @@ describe("the pill contribution", () => {
     run(ROOT);
 
     expect(host.openedPanels()).toEqual([{ panelId: "fleet", sessionId: ROOT }]);
+  });
+});
+
+describe("the menu contribution", () => {
+  it("opens the panel for the routed session, not the menu row's session", () => {
+    const host = createStubHost({
+      settings: { agentFleet: true, resourceMonitor: true },
+      sessions: [
+        session({ id: ROOT, status: "idle" }),
+        session({ id: CHILD_A, parentId: ROOT, status: "busy", busy: true }),
+      ],
+      routed: ROOT,
+    });
+    attach.attachMenuItem(host.ctx, {
+      id: "open-fleet",
+      panelId: "fleet",
+      keybind: "mod+shift+a",
+    });
+
+    const item = host.menuItem();
+    expect(item?.id).toBe("open-fleet");
+    // The row names the child, but 0.2.2's openFleet reveals the routed session's panel.
+    item?.run?.(CHILD_A);
+    expect(host.openedPanels()).toEqual([{ panelId: "fleet", sessionId: undefined }]);
   });
 });
