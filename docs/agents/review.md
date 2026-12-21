@@ -28,7 +28,9 @@ one and why.
       The plugin's own settings storage is the only write.
 - [ ] One session family: the routed root and direct subagents. No global view.
 - [ ] Agent Fleet reads the host store as its only state source: no second
-      cache, event subscription, polling loop or watcher.
+      cache, event subscription, polling loop or watcher. The GUI's documented
+      exception (`AGENTS.md`) is the session-event projection and the paged
+      message history contract 1.22 does not sync.
 - [ ] Modules never import each other; per-part files keep TUI and server code
       apart; `model/` stays pure; the Psychoscript view in `gui/` reads the model
       only through `gui/lib/model.bundle.js`.
@@ -63,8 +65,8 @@ one and why.
       requests, each priced at its own route after native history pagination; `~`
       and the loaded-message caveat tooltip; no double counting; an unpriced
       member makes the family total absent rather than understated. The 2.6 GUI
-      is the exception: it has no price source, draws reported cost only, and
-      marks nothing (`gui/README.md`).
+      prices the same way from the server's `prices.table` (models.dev list
+      prices, `gui/lib/fleet/prices.js`), so `~` marks its estimates too.
       Loaded-message estimates are caveated: title, generate and reverted usage
       has no message, token totals are never treated as a completeness
       certificate, and an unversioned alias uses its current listed tariff. A

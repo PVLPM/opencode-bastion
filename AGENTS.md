@@ -17,7 +17,9 @@ win.
 - Two modules: Agent Fleet and Resource Monitor. A server part holds the module
   settings and Resource Monitor's collector; there is no other backend, no own
   event subscription, no parallel cache of sessions, messages or statuses, and
-  no file watchers.
+  no file watchers. The GUI's one scoped exception is under Architecture rules:
+  contract 1.22 syncs no messages, so a window subscribes to session events and
+  keeps paged history.
 - One session family at a time: the routed session's root and its direct
   subagents. Viewing a child keeps the whole fleet; there is no global dashboard.
 - Agent Fleet reads the host's synced store as its source of truth and does no
@@ -71,7 +73,16 @@ code navigation. Each worktree keeps its own local index:
 
 - The host store `ServerRef.data` is Agent Fleet's single source of truth. Do
   not add a parallel cache of sessions, messages or statuses. Resource Monitor
-  reads only its collector's snapshots.
+  reads only its collector's snapshots. One GUI exception, forced by contract
+  1.22, whose `SessionsService` offers only Get/List/Routed/Open and no message
+  store (opencode.d.ts:12252-12273): `gui/lib/fleet/live.js` subscribes once with
+  `Server.OnEvent` to project the session events the host sends, and
+  `gui/lib/fleet/data.js` pages each transcript with `Server.RequestAsync`,
+  keeping the pages in `Store.Memory("fleet.history.v1.<server>|<session>")`.
+  That entry copies nothing the store syncs, because no messages are synced. It
+  has no TTL, timer, polling loop or size cap: a walk ends at the gate, the route
+  or the session's start, and the entry ends when the last window showing the
+  family leaves.
 - Source layout: entries `src/{server.ts,tui.ts,rpc.ts}`, `src/shared/`
   (module contract and settings only), and
   `src/modules/<module>/{model,data,tui,collect,server}`. `model/` is pure.

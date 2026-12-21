@@ -52,7 +52,7 @@ Run `pnpm verify` before a commit. During work, targeted runs are fine:
 | `src/tui.ts`                                          | TUI entry: toggle commands and enabled modules' TUI contributions                |
 | `src/rpc.ts`                                          | RPC contracts: `settings.get`, `settings.set`, `settings.changed`                |
 | `src/shared/`                                         | Module contract and host, settings store and client, TUI toggle commands         |
-| `src/modules/agent-fleet/data/fleet-source.ts`        | Narrow host adapter; reads the synced store and derives the views                |
+| `src/modules/agent-fleet/data/fleet-source.ts`        | Narrow host adapter; reads the host store and derives the views                  |
 | `src/modules/agent-fleet/model/`                      | Pure derivation over SDK types; no Solid, no DOM                                 |
 | `src/modules/agent-fleet/bundle.ts`                   | The model bundle entry the Psychoscript view loads                               |
 | `gui/`                                                | The Desktop half: Psychoscript folder (`plugin.toml`, CommonJS features and lib) |
