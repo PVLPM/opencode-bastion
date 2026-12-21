@@ -373,6 +373,83 @@ describe("createMonitorClient", () => {
   // A reconnect and a lapsed lease both start a subscribe while an older one is still in flight. The
   // older answer describes the server this client has already left, so it may not be drawn as this
   // one's.
+  it("drops a subscribe answer that a newer attempt has replaced", async () => {
+    const mounted = mount();
+    mounted.transport.holdSubscribes();
+    mounted.client.start();
+    mounted.client.reconnect();
+    expect(mounted.transport.subscribes).toHaveLength(2);
+
+    // The replaced attempt answers last, with the figures of the server that is gone.
+    mounted.transport.resolveSubscribe(0, {
+      history: [wireSample(1, 6)],
+      sample: wireSample(2, 8),
+    });
+    await settle();
+
+    expect(mounted.client.sample()).toBeUndefined();
+    expect(mounted.client.history()).toEqual([]);
+    expect(mounted.client.connected()).toBe(false);
+
+    // The attempt the client is waiting on now is the one whose answer it adopts.
+    mounted.transport.resolveSubscribe(0, {
+      history: [wireSample(3, 6)],
+      sample: wireSample(4, 8),
+    });
+    await settle();
+
+    expect(mounted.client.history().map((sample) => sample.time)).toEqual([3]);
+    expect(mounted.client.sample()?.time).toBe(4);
+    expect(mounted.client.connected()).toBe(true);
+  });
+
+  it("calls the stream stale the moment it reconnects, before the new answer lands", async () => {
+    const mounted = mount({ reply: { history: [], sample: wireSample(1, 8) } });
+    mounted.client.start();
+    await settle();
+
+    mounted.transport.failSubscribe();
+    mounted.client.reconnect();
+    // Not awaited: the frame between the reconnect and the answer is the one that must not keep
+    // drawing the server that is gone.
+    expect(mounted.client.connected()).toBe(false);
+    // A checked value that arrived earlier is kept; it is drawn as stale, not as current.
+    expect(mounted.client.sample()?.time).toBe(1);
+
+    await settle();
+    expect(mounted.client.connected()).toBe(false);
+    expect(mounted.logs.lines()).toEqual(["resources.subscribe failed"]);
+  });
+
+  it("recovers a failed subscribe on the next lease instead of leaving the header empty", async () => {
+    const mounted = mount({ reply: { history: [] } });
+    mounted.transport.failSubscribe();
+    mounted.client.start();
+    await settle();
+    expect(mounted.logs.lines()).toEqual(["resources.subscribe failed"]);
+    expect(mounted.client.connected()).toBe(false);
+    expect(mounted.clock.pending()).toBe(1);
+
+    mounted.clock.fire();
+    await settle();
+    expect(mounted.transport.subscribes).toHaveLength(2);
+  });
+
+  it("keeps the 60-sample window, dropping the oldest tick", async () => {
+    const mounted = mount({ reply: { history: [] } });
+    mounted.client.start();
+    await settle();
+    for (let time = 1; time <= monitor.HISTORY_LIMIT + 1; time += 1) {
+      mounted.transport.deliver(wireSample(time));
+    }
+    await settle();
+
+    const times = mounted.client.history().map((sample) => sample.time);
+    expect(times).toHaveLength(monitor.HISTORY_LIMIT);
+    expect(times[0]).toBe(2);
+    expect(times[times.length - 1]).toBe(monitor.HISTORY_LIMIT + 1);
+  });
+
   it("unsubscribes on stop, disconnects the samples and leaves no timer", async () => {
     const mounted = mount({ reply: { history: [] } });
     mounted.client.start();
@@ -426,5 +503,3 @@ describe("wanted", () => {
     expect(monitor.wanted(state)).toBe(expected);
   });
 });
-
-describe("the constants the protocol is built on", () => {});

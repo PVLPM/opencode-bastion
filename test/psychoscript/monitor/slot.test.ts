@@ -846,6 +846,56 @@ describe("the session header slot", () => {
     expect(page.tasks.pending()).toBe(0);
     expect(page.subscribes()).toBe(1);
   });
+
+  it("keeps sampling while any mounted header's timeline is on screen", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ sessionId: "ses_a", active: true });
+    page.tasks.run(0);
+    await flush();
+    expect(page.subscribes()).toBe(1);
+
+    // A second session's header, drawn with its timeline away. Its frame is the last one written and
+    // it must not stop sampling for the header that is on screen.
+    page.render({ sessionId: "ses_b", active: false });
+    page.tasks.run(0);
+    expect(page.unsubscribes()).toBe(0);
+
+    // The other order proves the same thing from the other side.
+    page.render({ sessionId: "ses_b", active: true });
+    page.render({ sessionId: "ses_a", active: false });
+    page.tasks.run(0);
+    expect(page.unsubscribes()).toBe(0);
+
+    // With every mounted header away, the server stops sampling for this window.
+    page.render({ sessionId: "ses_b", active: false });
+    page.tasks.run(0);
+    expect(page.unsubscribes()).toBe(1);
+  });
+
+  // Home draws no header, so the entry the mounted one wrote is stale and no frame will say so.
+  it("stops sampling when the window routes no session", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ sessionId: "ses_a", active: true });
+    page.tasks.run(0);
+    await flush();
+    expect(page.subscribes()).toBe(1);
+
+    // Another session's route keeps every entry: several tabs' headers can be mounted at once, and
+    // one of them is still on screen.
+    page.routeTo({ id: "ses_b" });
+    page.tasks.run(0);
+    expect(page.unsubscribes()).toBe(0);
+
+    page.routeTo(null);
+    page.tasks.run(0);
+    await flush();
+
+    expect(page.unsubscribes()).toBe(1);
+    expect(page.tasks.pending()).toBe(0);
+  });
+
   it("keeps the subscription closed until the server has answered with its settings", async () => {
     const page = harness({ settingsAnswered: false });
     mounted = page.tasks;
