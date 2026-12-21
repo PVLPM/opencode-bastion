@@ -929,6 +929,7 @@ describe("the native lanes region", () => {
     expect(keyed(tip, "tip-value-3")?.content).toMatch(/^\d{2}:\d{2}:\d{2}$/u);
     expect(keyed(tip, "tip-label-4")?.content).toBe("Duration");
     expect(keyed(tip, "tip-value-4")?.content).toBe("8s");
+    expect(keyed(tip, "tip-value-scroll-0")?.props["focusable"]).toBe(false);
 
     const root = required(keyed(node, "lane-block:root-a"), "lane-block:root-a");
     on<{ entered?: boolean }>(root, "onHover")({ entered: true });
@@ -936,6 +937,32 @@ describe("the native lanes region", () => {
     const rootTip = required(keyed(node, "tip"), "tip");
     expect(keyed(rootTip, "tip-label-0")?.content).toBe("Prompt");
     expect(keyed(rootTip, "tip-value-0")?.content).toBe("Coordinate the work");
+  });
+
+  it("makes only the overflowing task text focusable for scrolling", () => {
+    const host = setup();
+    const lanes = makeLanes();
+    const long: LanesView = {
+      ...lanes,
+      lanes: lanes.lanes.map((lane) =>
+        lane.sessionID === "ses_child"
+          ? {
+              ...lane,
+              blocks: lane.blocks.map((block) => ({
+                ...block,
+                text: Array(10).fill("line").join("\n"),
+              })),
+            }
+          : lane,
+      ),
+    };
+    let node = host.mount({ lanes: long });
+    const block = required(keyed(node, "lane-block:child-a"), "lane-block:child-a");
+    on<{ entered?: boolean }>(block, "onHover")({ entered: true });
+    node = host.mount({ lanes: long });
+    const scroll = required(keyed(node, "tip-value-scroll-0"), "tip-value-scroll-0");
+
+    expect(scroll.props).toMatchObject({ maxH: 144, scrollY: true, focusable: true });
   });
 
   it("keeps keyboard inspection ownership and dismisses Escape through the lanes ancestor", () => {

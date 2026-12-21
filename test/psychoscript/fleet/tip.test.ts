@@ -31,10 +31,16 @@ interface TipNodeAt {
 interface TipModule {
   readonly TIP_WIDTH: number;
   readonly GRACE_SECONDS: number;
-  readonly tipHeightForRows: (rows: number) => number;
+  readonly tipHeightForRows: (rows: readonly TipRow[]) => number;
+  readonly tipScrolls: (rows: readonly TipRow[]) => boolean;
   readonly tipPlacement: (
     block: Readonly<{ left: number; top: number; width: number; height: number }>,
-    region: Readonly<{ width: number; height: number }>,
+    region: Readonly<{
+      width: number;
+      height: number;
+      labelRight?: number;
+      axisBottom?: number;
+    }>,
     tipHeight: number,
     scrollX: number,
   ) => Placement;
@@ -109,6 +115,15 @@ function placementAt(left: number, top: number): Placement {
   return tip.tipPlacement({ left, top, width: 50, height: 20 }, REGION, 62, 0);
 }
 
+function keyed(node: Node, key: string): Node | undefined {
+  if (node.props["key"] === key) return node;
+  for (const child of node.children) {
+    const found = keyed(child, key);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 describe("the tip's content", () => {
   const start = new Date(2026, 0, 2, 3, 4, 5).getTime();
   const block: BlockBox = {
@@ -159,29 +174,46 @@ describe("the tip's content", () => {
 });
 
 describe("the tip's placement", () => {
-  it("sits above the block when there is room, offset by the plot's scroll", () => {
+  it("sits above the block with an 8pt edge and 6pt gap, offset by the plot's scroll", () => {
     const placed = tip.tipPlacement(
       { left: 100, top: 100, width: 50, height: 20 },
       { width: 800, height: 300 },
       62,
       30,
     );
-    expect(placed).toEqual({ left: 70, top: 38, above: true, w: 340, h: 62 });
+    expect(placed).toEqual({ left: 8, top: 32, above: true, w: 340, h: 62 });
   });
 
   it("sits below the block when above has no room", () => {
     const placed = tip.tipPlacement({ left: 100, top: 20, width: 50, height: 20 }, REGION, 62, 0);
     expect(placed.above).toBe(false);
-    expect(placed.top).toBe(40);
+    expect(placed.top).toBe(46);
   });
 
   it("clamps inside the region at both horizontal edges", () => {
     expect(
-      tip.tipPlacement({ left: 1_000, top: 100, width: 50, height: 20 }, REGION, 62, 0).left,
-    ).toBe(60);
+      tip.tipPlacement({ left: 300, top: 100, width: 50, height: 20 }, REGION, 62, 0).left,
+    ).toBe(52);
     expect(
-      tip.tipPlacement({ left: 10, top: 100, width: 50, height: 20 }, REGION, 62, 100).left,
-    ).toBe(0);
+      tip.tipPlacement({ left: 100, top: 100, width: 50, height: 20 }, REGION, 62, 100).left,
+    ).toBe(8);
+  });
+
+  it("clamps to the label column and axis as well as the scroller", () => {
+    const placed = tip.tipPlacement(
+      { left: 80, top: 60, width: 50, height: 20 },
+      { width: 400, height: 300, labelRight: 92, axisBottom: 58 },
+      62,
+      0,
+    );
+    expect(placed).toMatchObject({ left: 8, top: 86, w: 340, h: 62 });
+    const clipped = tip.tipPlacement(
+      { left: 20, top: 20, width: 50, height: 20 },
+      { width: 400, height: 300, labelRight: 92, axisBottom: 58 },
+      62,
+      0,
+    );
+    expect(clipped).toMatchObject({ w: 0, h: 0 });
   });
 
   it("clamps inside the region at the bottom edge", () => {
@@ -192,13 +224,36 @@ describe("the tip's placement", () => {
       0,
     );
     expect(placed.above).toBe(false);
-    expect(placed.top).toBe(58);
+    expect(placed.top).toBe(50);
   });
 
-  it("heights its rows as padding plus one line each", () => {
-    expect(tip.tipHeightForRows(0)).toBe(8);
-    expect(tip.tipHeightForRows(3)).toBe(62);
+  it("heights structured rows with their content padding and separation", () => {
+    expect(tip.tipHeightForRows([])).toBe(18);
+    expect(
+      tip.tipHeightForRows([
+        { label: "Task", value: "fix it" },
+        { label: "Status", value: "Done" },
+        { label: "Started", value: "03:04:05" },
+      ]),
+    ).toBe(87);
     expect(tip.TIP_WIDTH).toBe(340);
+  });
+
+  it("marks only overflowing task content as scrollable", () => {
+    expect(tip.tipScrolls([{ label: "Task", value: "fix it" }])).toBe(false);
+    expect(tip.tipScrolls([{ label: "Task", value: Array(10).fill("line").join("\n") }])).toBe(
+      true,
+    );
+  });
+
+  it("caps long task content at 144pt when computing placement height", () => {
+    expect(
+      tip.tipHeightForRows([
+        { label: "Task", value: Array(10).fill("line").join("\n") },
+        { label: "Status", value: "Done" },
+        { label: "Started", value: "03:04:05" },
+      ]),
+    ).toBe(214);
   });
 });
 
@@ -284,10 +339,15 @@ describe("the tip node", () => {
     });
     expect(node.props["role"]).toBe("region");
     expect(node.props["label"]).toBe("Execution details");
-    expect(node.props["pin"]).toEqual({ left: 10, top: 38 });
+    expect(node.props["pin"]).toEqual({ left: 8, top: 32 });
     expect(node.props["w"]).toBe(340);
-    expect(node.props["focusable"]).toBe(false);
+    expect(node.props["focusable"]).toBeUndefined();
     expect(node.props["keys"]).toBeUndefined();
     expect(texts(node)).toEqual(["Task", "fix it"]);
+    expect(keyed(node, "tip-value-scroll-0")?.props).toMatchObject({
+      maxH: 144,
+      scrollY: true,
+      focusable: false,
+    });
   });
 });

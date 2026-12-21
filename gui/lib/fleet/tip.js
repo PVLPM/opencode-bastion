@@ -12,7 +12,7 @@
 /**
  * @typedef {Readonly<{ label: string, value: string }>} TipRow
  * @typedef {Readonly<{ left: number, top: number, width: number, height: number }>} BlockGeom
- * @typedef {Readonly<{ width: number, height: number }>} RegionGeom
+ * @typedef {Readonly<{ width: number, height: number, labelRight?: number, axisBottom?: number }>} RegionGeom
  * @typedef {Readonly<{ left: number, top: number, above: boolean, w: number, h: number }>} Placement
  * @typedef {Readonly<{
  *   after: (seconds: number, run: () => void) => TaskHandle,
@@ -30,6 +30,12 @@
 const TIP_WIDTH = 340;
 /** The leave grace, in the host scheduler's seconds: 250 ms. */
 const GRACE_SECONDS = 0.25;
+const EDGE = 8;
+const GAP = 6;
+const LINE_HEIGHT = 17;
+const TEXT_MAX_HEIGHT = 144;
+// shortcut: contract 1.22 has no content measurement; replace this 48-column estimate when measurement exists.
+const TIP_VALUE_COLUMNS = 48;
 
 /**
  * @param {number} value
@@ -42,13 +48,40 @@ function clamp(value, min, max) {
 }
 
 /**
- * The tip's height for a content of `rows` lines: its padding plus one line per row.
+ * @param {string} text
+ * @returns {number}
+ */
+function textLines(text) {
+  let lines = 0;
+  for (const line of text.split("\n")) {
+    lines += Math.max(1, Math.ceil(line.length / TIP_VALUE_COLUMNS));
+  }
+  return lines;
+}
+
+/**
+ * @param {readonly TipRow[]} rows
+ * @returns {boolean}
+ */
+function tipScrolls(rows) {
+  const task = rows[0];
+  return task !== undefined && textLines(task.value) * LINE_HEIGHT > TEXT_MAX_HEIGHT;
+}
+
+/**
+ * The tip's height from its structured rows. Only the task row is capped and scrolls; the other
+ * rows keep their natural height. The first row carries the reference's 12pt separation.
  *
- * @param {number} rows
+ * @param {readonly TipRow[]} rows
  * @returns {number}
  */
 function tipHeightForRows(rows) {
-  return 8 + 18 * Math.max(0, rows);
+  let height = 18 + Math.max(0, rows.length - 1) * 3;
+  for (const [index, row] of rows.entries()) {
+    const contentHeight = textLines(row.value) * LINE_HEIGHT;
+    height += index === 0 ? Math.min(TEXT_MAX_HEIGHT, contentHeight) : contentHeight;
+  }
+  return rows.length === 0 ? height : height + 12;
 }
 
 /**
@@ -64,12 +97,26 @@ function tipHeightForRows(rows) {
  * @returns {Placement}
  */
 function tipPlacement(block, region, tipHeight, scrollX) {
-  const left = clamp(block.left - scrollX, 0, Math.max(0, region.width - TIP_WIDTH));
-  const aboveTop = block.top - tipHeight;
-  const above = aboveTop >= 0;
-  const wanted = above ? aboveTop : block.top + block.height;
-  const top = clamp(wanted, 0, Math.max(0, region.height - tipHeight));
-  return { left, top, above, w: TIP_WIDTH, h: tipHeight };
+  const blockLeft = block.left - scrollX;
+  const visibleLeft = Math.max(blockLeft, region.labelRight ?? 0);
+  const visibleRight = Math.min(blockLeft + block.width, region.width);
+  const visibleTop = Math.max(block.top, region.axisBottom ?? 0);
+  const visibleBottom = Math.min(block.top + block.height, region.height);
+  const paneLeft = EDGE;
+  const paneRight = Math.max(EDGE, region.width - EDGE);
+  const w = Math.max(0, Math.min(TIP_WIDTH, paneRight - paneLeft));
+  const h = Math.max(0, Math.min(tipHeight, region.height - 2 * EDGE));
+  if (w === 0 || h === 0 || visibleRight <= visibleLeft || visibleBottom <= visibleTop) {
+    return { left: paneLeft, top: EDGE, above: false, w: 0, h: 0 };
+  }
+
+  const center = (visibleLeft + visibleRight) / 2;
+  const left = clamp(center - w / 2, paneLeft, Math.max(paneLeft, paneRight - w));
+  const aboveTop = visibleTop - GAP - h;
+  const below = visibleBottom + GAP;
+  const above = aboveTop >= EDGE || visibleTop > region.height - visibleBottom;
+  const top = clamp(above ? aboveTop : below, EDGE, Math.max(EDGE, region.height - EDGE - h));
+  return { left, top, above, w, h };
 }
 
 /**
@@ -196,13 +243,12 @@ function createTipController(deps) {
 
 const TIP_BOX = Object.freeze({
   w: TIP_WIDTH,
-  pad: 8,
-  gap: 4,
+  pad: 0,
+  gap: 0,
   radius: 8,
   border: "border-weak",
   fill: "surface-1",
   shadow: "raised",
-  scrollY: true,
 });
 const TIP_LABEL = Object.freeze({ size: 11, color: "text-weak", lineHeight: 17, noWrap: true });
 const TIP_VALUE = Object.freeze({
@@ -216,8 +262,8 @@ const TIP_VALUE = Object.freeze({
 
 /**
  * The pinned tip node itself: a named region a sibling of the plot draws, out of flow at its
- * placement, scrolling its long text, takeable by the keyboard only while it scrolls, and
- * Escape its way out. T5b mounts it; the node is spelled here so its shape has one home.
+ * placement. Only overflowing task text scrolls and takes keyboard focus; the lanes ancestor owns
+ * Escape. T5b mounts it; the node is spelled here so its shape has one home.
  *
  * @param {UiLibrary} ui
  * @param {Placement} placement
@@ -226,6 +272,31 @@ const TIP_VALUE = Object.freeze({
  * @returns {UiNode}
  */
 function tipNode(ui, placement, lines, at) {
+  const rows = lines.map((row, index) => {
+    /** @type {UiFrameProps} */
+    const props = { key: `tip-row-${index}`, gap: 14, align: "start" };
+    if (index === 0) {
+      props.pb = 7;
+      props.mb = 4;
+      props.border = "border-weak";
+      props.borderSides = [0, 0, 1, 0];
+    }
+    const value =
+      index === 0
+        ? ui.box(
+            {
+              key: `tip-value-scroll-${index}`,
+              maxH: TEXT_MAX_HEIGHT,
+              scrollY: true,
+              focusable: at.scrolls,
+              grow: 1,
+              shrink: true,
+            },
+            [ui.text(row.value, TIP_VALUE, { key: `tip-value-${index}` })],
+          )
+        : ui.text(row.value, TIP_VALUE, { key: `tip-value-${index}` });
+    return ui.row(props, [ui.text(row.label, TIP_LABEL, { key: `tip-label-${index}` }), value]);
+  });
   return ui.frame(
     TIP_BOX,
     {
@@ -233,18 +304,13 @@ function tipNode(ui, placement, lines, at) {
       role: "region",
       label: "Execution details",
       pin: { left: placement.left, top: placement.top },
+      w: placement.w,
       h: placement.h,
-      focusable: at.scrolls,
       onHover: (event) => {
         at.onHover(event.entered === true);
       },
     },
-    lines.map((row, index) =>
-      ui.row({ key: `tip-row-${index}`, gap: 14, align: "start" }, [
-        ui.text(row.label, TIP_LABEL, { key: `tip-label-${index}` }),
-        ui.text(row.value, TIP_VALUE, { key: `tip-value-${index}` }),
-      ]),
-    ),
+    [ui.frame({ key: "tip-content", direction: "col", gap: 3, px: 12, py: 9 }, rows)],
   );
 }
 
@@ -255,4 +321,5 @@ module.exports = {
   tipHeightForRows,
   tipNode,
   tipPlacement,
+  tipScrolls,
 };

@@ -35,7 +35,7 @@ const {
   positionOn,
 } = require("./beams.js");
 const { connectorLayer, connectorOps } = require("./connectors.js");
-const { tipHeightForRows, tipNode, tipPlacement } = require("./tip.js");
+const { tipHeightForRows, tipNode, tipPlacement, tipScrolls } = require("./tip.js");
 
 /** @typedef {import("../model.bundle.js").BlockBox} BlockBox */
 /** @typedef {import("../model.bundle.js").LaneBox} LaneBox */
@@ -547,15 +547,18 @@ function createLanesRegion(deps) {
       width: found.w,
       height: LANE_BLOCK_HEIGHT,
     };
-    return tipPlacement(
+    const placement = tipPlacement(
       block,
       {
         width: Math.max(1, panelWidth - LANE_PANEL_INSET),
         height: handle + LANE_BAR_HEIGHT + displayHeight(),
+        labelRight: LANE_LABEL_WIDTH,
+        axisBottom: handle + LANE_BAR_HEIGHT + LANE_AXIS_HEIGHT,
       },
-      tipHeightForRows(tipLines(id).length),
+      tipHeightForRows(tipLines(id)),
       scrollX,
     );
+    return placement.w > 0 && placement.h > 0 ? placement : undefined;
   }
 
   /**
@@ -586,7 +589,13 @@ function createLanesRegion(deps) {
   function replaceTip() {
     if (inspected === undefined) return;
     const placement = placementFor(inspected);
-    if (placement !== undefined) deps.tip.place(placement);
+    if (placement === undefined) {
+      inspected = undefined;
+      deps.tip.close();
+      deps.invalidate();
+      return;
+    }
+    deps.tip.place(placement);
   }
 
   /**
@@ -1390,11 +1399,14 @@ function createLanesRegion(deps) {
     sections.push(bar);
     if (plot !== undefined) sections.push(plot);
     if (tipState.open && inspected !== undefined) {
-      const placement = placementFor(inspected) ?? tipState.placement;
-      if (placement !== undefined) {
+      const placement = placementFor(inspected);
+      if (placement === undefined) {
+        inspected = undefined;
+        deps.tip.close();
+      } else {
         sections.push(
           tipNode(ui, placement, tipLines(inspected), {
-            scrolls: true,
+            scrolls: tipScrolls(tipLines(inspected)),
             onHover: (entered) => {
               if (entered) deps.tip.enterTip();
               else deps.tip.leave();
