@@ -276,12 +276,13 @@ function familyPanel(ui, fleet, lanesNode, at) {
         }),
     );
     const layout = wireLayout(rows, fleet.active.length);
+    const expanded = rows.some((member) => at.detailsRevealed(member.sessionID));
     const list = [];
     if (nodes[0] !== undefined) list.push(rootRow(ui, nodes[0], fleet.active.length > 0));
     const children = nodes.slice(1).map((node, index) => {
       const row = layout.rows[index];
       if (row === undefined) throw new Error("card wire row is missing");
-      return childRow(ui, node, layout, row, at.motion, at.view.reducedMotion);
+      return childRow(ui, node, layout, row, at.motion, at.view.reducedMotion, expanded);
     });
     if (children.length > 0) {
       const activeCount = fleet.active.length;

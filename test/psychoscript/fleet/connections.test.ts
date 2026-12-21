@@ -29,6 +29,7 @@ interface Motion {
 
 interface ConnectionsModule {
   readonly BRANCH_INDENT: number;
+  readonly CARD_HEIGHT: number;
   readonly wireLayout: (
     members: ReadonlyArray<Readonly<{ sessionID: string }>>,
     activeCount: number,
@@ -46,12 +47,15 @@ interface ConnectionsModule {
     row: WireRow,
     motion: Motion,
     reduced: boolean,
+    expanded?: boolean,
   ) => Node;
   readonly groupRow: (ui: UiSurface, node: Node) => Node;
 }
 
 // SAFETY: the native card-wire module is CommonJS; these tests exercise its real geometry and nodes.
 const connections = require("../../../gui/lib/fleet/connections.js") as ConnectionsModule;
+// SAFETY: the card module is CommonJS; the wire height must be its own collapsed metric.
+const card = require("../../../gui/lib/fleet/card.js") as { readonly COLLAPSED_HEIGHT: number };
 
 const MEMBERS = [{ sessionID: "root" }, { sessionID: "a" }, { sessionID: "b" }] as const;
 
@@ -81,12 +85,17 @@ describe("card-wire geometry", () => {
   it("derives root, child and Finished-group offsets from the fixed card metrics", () => {
     const layout = connections.wireLayout(MEMBERS, 1);
 
-    expect(layout.nodeY).toBe(73);
+    expect(layout.nodeY).toBe(75);
     expect(layout.lastActive).toBe(0);
     expect(layout.rows).toEqual([
-      { sessionID: "a", top: 79, centerY: 115.5, inactive: false, index: 0 },
-      { sessionID: "b", top: 182, centerY: 218.5, inactive: true, index: 1 },
+      { sessionID: "a", top: 81, centerY: 118.5, inactive: false, index: 0 },
+      { sessionID: "b", top: 186, centerY: 223.5, inactive: true, index: 1 },
     ]);
+  });
+
+  it("derives the wire card height from the card's own collapsed metrics", () => {
+    expect(connections.CARD_HEIGHT).toBe(card.COLLAPSED_HEIGHT);
+    expect(card.COLLAPSED_HEIGHT).toBe(73);
   });
 
   it("matches out and in paths by session with exact root and card endpoints", () => {
@@ -95,11 +104,11 @@ describe("card-wire geometry", () => {
     const back = connections.wirePoints(layout, "a", "in");
     const other = connections.wirePoints(layout, "b", "out");
 
-    expect(out[0]).toEqual([10.5, 73]);
-    expect(out.at(-1)).toEqual([21, 115.5]);
-    expect(back[0]).toEqual([21, 115.5]);
-    expect(back.at(-1)).toEqual([10.5, 73]);
-    expect(other.at(-1)).toEqual([21, 218.5]);
+    expect(out[0]).toEqual([10.5, 75]);
+    expect(out.at(-1)).toEqual([21, 118.5]);
+    expect(back[0]).toEqual([21, 118.5]);
+    expect(back.at(-1)).toEqual([10.5, 75]);
+    expect(other.at(-1)).toEqual([21, 223.5]);
   });
 });
 
@@ -227,8 +236,8 @@ describe("native card wires", () => {
 
 describe("card-wire beams", () => {
   it.each([
-    { direction: "out", start: [8, -8.5], end: [18.5, 34] },
-    { direction: "in", start: [18.5, 34], end: [8, -8.5] },
+    { direction: "out", start: [8, -8.5], end: [18.5, 35] },
+    { direction: "in", start: [18.5, 35], end: [8, -8.5] },
   ] as const)(
     "travels $direction from the matching root and card endpoints",
     ({ direction, start, end }) => {
@@ -279,5 +288,27 @@ describe("card-wire beams", () => {
     );
     expect(keyed(reduced, "card-beam:out:a")).toBeUndefined();
     expect(keyed(reduced, "card-beam-glow:out:a")).toBeUndefined();
+  });
+
+  it("suppresses beam dots while any card's details are open", () => {
+    const ui = recordingUi();
+    const layout = connections.wireLayout(MEMBERS, 1);
+    const row = required(layout.rows[0], "row a");
+    const beam: Beam = { id: "out:a", sessionID: "a", direction: "out" };
+    const clock = motion(beam, () => 0.5);
+    const node = connections.childRow(
+      ui.ui,
+      ui.ui.box({ key: "card" }),
+      layout,
+      row,
+      clock,
+      false,
+      true,
+    );
+
+    expect(keyed(node, "card-beam:out:a")).toBeUndefined();
+    expect(keyed(node, "card-beam-glow:out:a")).toBeUndefined();
+    // The rail itself still draws: only the unmeasurable travelling dot pauses.
+    expect(keyed(node, "wire-elbow-a")).toBeDefined();
   });
 });

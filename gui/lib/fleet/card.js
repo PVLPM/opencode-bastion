@@ -118,6 +118,14 @@ const CARD_CURRENT = Object.freeze({ ...CARD, border: "border-focus" });
 const ROW_HEAD = Object.freeze({ gap: 6, align: "center", h: 20 });
 const ROW_WORK = Object.freeze({ gap: 4, align: "center", h: 18 });
 const ROW_META = Object.freeze({ gap: 8, align: "center", h: 20 });
+/** One frame border side. */
+const FRAME_BORDER = 1;
+/**
+ * A collapsed card's height: its vertical padding, its three fixed rows, the two gaps between them
+ * and both frame borders. The card-wire geometry reads this instead of a second literal.
+ */
+const COLLAPSED_HEIGHT =
+  CARD.pt + CARD.pb + ROW_HEAD.h + ROW_WORK.h + ROW_META.h + CARD.gap * 2 + FRAME_BORDER * 2;
 const TITLE = Object.freeze({ size: 12, color: "text-strong", noWrap: true, truncate: true });
 const DURATION = Object.freeze({ size: 11, color: "text-weaker", tabular: true });
 const TASK = Object.freeze({ size: 11, color: "text-weak", noWrap: true, truncate: true });
@@ -549,4 +557,4 @@ function buildCard(ui, agent, at) {
   return ui.frame(agent.current ? CARD_CURRENT : CARD, props, sections);
 }
 
-module.exports = { buildCard, dropsAt, workOf };
+module.exports = { COLLAPSED_HEIGHT, buildCard, dropsAt, workOf };

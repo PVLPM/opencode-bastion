@@ -3,6 +3,7 @@
 // because contract 1.22 has no layout measurement API.
 
 const { positionOn } = require("./connectors.js");
+const { COLLAPSED_HEIGHT: CARD_HEIGHT } = require("./card.js");
 
 /**
  * @typedef {Readonly<{ sessionID: string }>} WireMember
@@ -20,7 +21,6 @@ const SPINE_X = 10.5;
 const CORNER = 8;
 const NODE_RADIUS = 3;
 const BRANCH_INDENT = 22;
-const CARD_HEIGHT = 71;
 const CARD_GAP = 6;
 const GROUP_HEIGHT = 20;
 const LIST_TOP = 2;
@@ -221,9 +221,11 @@ function groupRow(ui, node) {
  * @param {WireRow} row
  * @param {BeamClock} motion
  * @param {boolean} reduced
+ * @param {boolean} [expanded] whether any card's details are open: beam dots then pause, because
+ *   the rail cannot measure expanded rows and would land them on the wrong card
  * @returns {UiNode}
  */
-function childRow(ui, card, layout, row, motion, reduced) {
+function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
   const id = row.sessionID;
   const top = ui.frame({ key: `wire-spine-top-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 }, [
     spineLine(ui, `wire-spine-top-line-${id}`, row.index > layout.lastActive, {
@@ -268,7 +270,7 @@ function childRow(ui, card, layout, row, motion, reduced) {
   );
   /** @type {UiNode[]} */
   const children = [top, elbow, bottom];
-  if (!reduced) {
+  if (!reduced && !expanded) {
     for (const beam of motion.beams()) {
       if (beam.sessionID !== id) continue;
       const opacity = motion.beamOpacity(beam.id) ?? 0;
