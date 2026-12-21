@@ -369,6 +369,13 @@ interface Setup {
   readonly state: StoreValue<Readonly<{ open: boolean; height: number }>>;
   readonly zoom: StoreValue<number>;
   readonly motion: Motion;
+  readonly moves: Array<{
+    readonly key: string;
+    readonly curve: string;
+    readonly duration: number;
+    readonly from: number;
+    readonly to: number;
+  }>;
   readonly tip: Tip;
   readonly announce: ReturnType<typeof vi.fn>;
   readonly focus: ReturnType<typeof vi.fn>;
@@ -484,7 +491,7 @@ function setup(options: SetupOptions = {}): Setup {
   const promises: Array<Promise<void>> = [];
   let visible = true;
   let reduced = options.reduced ?? false;
-  const motion = motionModule.createFrameLoop({
+  const loop = motionModule.createFrameLoop({
     wait: () =>
       new Promise<number>((resolve) => {
         waits.push(resolve);
@@ -499,6 +506,14 @@ function setup(options: SetupOptions = {}): Setup {
     visible: () => visible,
     reduced: () => reduced,
   });
+  const moves: Setup["moves"] = [];
+  const motion: Motion = {
+    ...loop,
+    move: (key, curve, duration, from, to) => {
+      moves.push({ key, curve, duration, from, to });
+      return loop.move(key, curve, duration, from, to);
+    },
+  };
   const tip = tipModule.createTipController({
     after: () => 1,
     stop: () => {},
@@ -536,6 +551,7 @@ function setup(options: SetupOptions = {}): Setup {
     state,
     zoom,
     motion,
+    moves,
     tip,
     announce,
     focus,
@@ -777,6 +793,26 @@ describe("the native lanes region", () => {
     node = host.mount({ lanes: long, now: 121_000 });
     track = required(keyed(node, "lanes-track"), "lanes-track");
     expect(track.props["pin"]).toMatchObject({ left: -101 });
+  });
+
+  it("uses measured now geometry without animating it in Fit", () => {
+    const host = setup();
+    const lanes = makeLanes();
+    let node = host.mount({ lanes, now: 10_000 });
+    const scale = required(keyed(node, "lanes-scale"), "lanes-scale");
+    on<{ value?: string }>(scale, "onChange")({ value: "fit" });
+    node = host.mount({ lanes, now: 10_000 });
+    host.moves.length = 0;
+
+    node = host.mount({ lanes, now: 11_000, width: 600 });
+
+    expect(host.moves.some((move) => move.key === "now")).toBe(false);
+    const nowX = laneGeometry(lanes, 11_000, 484, "fit", 5)?.nowX;
+    if (nowX === undefined) throw new Error("missing Fit now position");
+    expect(keyed(node, "lanes-now")?.props["pin"]).toMatchObject({ left: nowX });
+    expect(keyed(node, "lanes-post-now")?.props["pin"]).toMatchObject({ left: nowX });
+    expect(keyed(node, "lanes-now-label")?.props["pin"]).toMatchObject({ left: nowX - 64 });
+    expect(keyed(node, "lanes-now-label-bg")?.props["pin"]).toMatchObject({ left: nowX - 64 });
   });
 
   it("does not animate the first mount, wipes only a later block, and skips it under reduced motion", async () => {

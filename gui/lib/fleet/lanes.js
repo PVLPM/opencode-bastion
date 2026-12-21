@@ -467,7 +467,6 @@ function createLanesRegion(deps) {
       }
     }
     for (const tick of geometry.ticks) next.set(`tick:${tick.key}`, tick.x);
-    if (geometry.nowX !== undefined) next.set("now", geometry.nowX);
     if (geometry.scale !== "fit") {
       for (const key of positions.keys()) deps.motion.cancel(key);
       positions = next;
@@ -962,7 +961,7 @@ function createLanesRegion(deps) {
       }
       children.push(...labels);
       if (measured.nowX !== undefined) {
-        const nowX = position("now", measured.nowX);
+        const nowX = measured.nowX;
         children.push(
           ui.box({
             key: "lanes-post-now",
@@ -1101,7 +1100,7 @@ function createLanesRegion(deps) {
         );
       }
       if (measured.nowX !== undefined) {
-        const x = position("now", measured.nowX);
+        const x = measured.nowX;
         ticks.push(
           ui.box({
             key: "lanes-now-label-bg",
@@ -1157,7 +1156,6 @@ function createLanesRegion(deps) {
         measured.nowX,
         scrollX,
         measured.ticks.map((tick) => position(`tick:${tick.key}`, tick.x)),
-        measured.nowX === undefined ? undefined : position("now", measured.nowX),
       ]);
       const axisTicks = memoNode(view, "lanes-axis-ticks", axisVersion, () =>
         buildAxisTicks(measured),
