@@ -1016,6 +1016,41 @@ describe("the paged walk", () => {
     expect(entryOf(host, GRANDCHILD)?.count).toBe(0);
   });
 
+  it("starts no walk of the new family while a superseded one is still in flight", async () => {
+    const other = "ses_other";
+    const otherHead = `/api/session/${other}/message?limit=200&order=desc`;
+    const { host, data, settle, startNext } = setup({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(other, undefined)],
+      seed: (stub) => {
+        stub.answer(ROOT_GET, answer({ id: ROOT }));
+        stub.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT })], undefined));
+        stub.answer(nestedOf(CHILD), page([], undefined));
+        stub.answer(`/api/session/${other}`, answer({ id: other }));
+        stub.answer(nestedOf(other), page([], undefined));
+      },
+    });
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(otherHead, page([], undefined));
+    data.start();
+    data.panel(true);
+    await startNext(); // the root's family read commits and queues its walks
+    host.holdNextRequest(HEAD);
+    const parked = startNext(); // the root's walk is now parked on its head page
+    host.routeTo(other);
+    await settle(); // the new family read; its walk must wait for the one in flight
+
+    // The old walk has not resolved yet, so nothing may walk the new family: a second walk
+    // started here would later be un-marked by the old one's finally and start a third.
+    expect(transcripts(host).filter((path) => path === otherHead)).toEqual([]);
+
+    host.answerRequest();
+    await parked;
+    await settle();
+    // Once it resolves, exactly one walk of the new family runs.
+    expect(transcripts(host).filter((path) => path === otherHead)).toEqual([otherHead]);
+  });
+
   it("takes no copy from the answer to a request issued before the entry's", async () => {
     await withClock(EARLIER, async () => {
       // The session's own `messagesVersion` is a hash, so its numeric order means nothing here.

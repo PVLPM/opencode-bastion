@@ -306,9 +306,13 @@ function createFleetData(ctx, spawn) {
   /** The ids the family list named, the root first: the cards and the lanes. */
   /** @type {string[]} */
   let members = [];
-  /** The id whose walk is in flight, if any. */
-  /** @type {string | null} */
-  let walking = null;
+  /**
+   * The generation of the walk in flight, 0 when none. A walk owns only its own generation, so one
+   * a route change superseded cannot free the next walk's slot or start a second alongside it.
+   */
+  let walking = 0;
+  /** The last walk generation handed out. */
+  let walks = 0;
 
   /**
    * The ids whose transcripts this window pages: the family list's members and every session below
@@ -991,18 +995,21 @@ function createFleetData(ctx, spawn) {
    * @returns {void}
    */
   function step() {
-    if (walking !== null || !gateOpen()) return;
+    if (walking !== 0 || !gateOpen()) return;
     const sessionID = nextSession();
     const root = rootID;
     if (sessionID === undefined || root === null) return;
-    walking = sessionID;
+    const generation = (walks += 1);
+    walking = generation;
     spawn(async () => {
       try {
         await walk(sessionID, root);
       } finally {
-        walking = null;
+        // Only the walk still owning the slot may free it: a superseded one would otherwise
+        // clear the marker of the walk that replaced it.
+        if (walking === generation) walking = 0;
       }
-      step();
+      if (walking === 0) step();
     });
   }
 
@@ -1037,7 +1044,6 @@ function createFleetData(ctx, spawn) {
     paged = [];
     nested = new Map();
     ready = false;
-    walking = null;
     denied.clear();
     again.clear();
     rootID = root;
