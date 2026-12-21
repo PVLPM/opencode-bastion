@@ -142,6 +142,14 @@ describe("one built card", () => {
     });
   }
 
+  it.each([
+    { kind: "root", current: true },
+    { kind: "child", current: false },
+  ])("fills its row with w full for a $kind card", ({ current }) => {
+    const drawn = build(560, { current });
+    expect(drawn.props["w"]).toBe("full");
+  });
+
   it("keeps zero-used context in details while hiding its ring", () => {
     const drawn = build(560, { context: { used: 0, limit: 200_000 } }, false, {
       open: true,
@@ -204,7 +212,7 @@ describe("one built card", () => {
     const ticker = ofKind(drawn, "box").find((node) => node.props["key"] === "ticker");
     expect(ticker?.props["clip"]).toBe(true);
     expect(ticker?.props["h"]).toBe(18);
-    const line = ofKind(drawn, "box").find((node) => node.props["key"] === "Working…");
+    const line = ofKind(drawn, "frame").find((node) => node.props["key"] === "Working…");
     expect(line?.props["enter"]).toBe("slide-up fade spring:0.22");
     expect(line?.props["exit"]).toBe("slide-up fade spring:0.18");
   });

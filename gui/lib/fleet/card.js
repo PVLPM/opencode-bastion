@@ -104,6 +104,7 @@ function capitalize(value) {
 // object once and copies the node after that).
 const CARD = Object.freeze({
   direction: "col",
+  w: "full",
   gap: 1,
   pt: 6,
   pr: 6,
@@ -116,8 +117,10 @@ const CARD = Object.freeze({
 });
 const CARD_CURRENT = Object.freeze({ ...CARD, border: "border-focus" });
 const ROW_HEAD = Object.freeze({ gap: 6, align: "center", h: 20 });
-const ROW_WORK = Object.freeze({ gap: 4, align: "center", h: 18 });
-const ROW_META = Object.freeze({ gap: 8, align: "center", h: 20 });
+const ROW_WORK = Object.freeze({ gap: 5, align: "center", h: 18 });
+const ROW_META = Object.freeze({ gap: 10, align: "center", h: 20 });
+const MODEL_GROUP = Object.freeze({ gap: 4, align: "center" });
+const METRICS_GROUP = Object.freeze({ gap: 8, align: "center" });
 /** One frame border side. */
 const FRAME_BORDER = 1;
 /**
@@ -126,13 +129,19 @@ const FRAME_BORDER = 1;
  */
 const COLLAPSED_HEIGHT =
   CARD.pt + CARD.pb + ROW_HEAD.h + ROW_WORK.h + ROW_META.h + CARD.gap * 2 + FRAME_BORDER * 2;
-const TITLE = Object.freeze({ size: 12, color: "text-strong", noWrap: true, truncate: true });
-const DURATION = Object.freeze({ size: 11, color: "text-weaker", tabular: true });
-const TASK = Object.freeze({ size: 11, color: "text-weak", noWrap: true, truncate: true });
-const SEPARATOR = Object.freeze({ size: 11, color: "text-faint" });
+const TITLE = Object.freeze({
+  size: 13,
+  weight: 530,
+  color: "text-chrome",
+  noWrap: true,
+  truncate: true,
+});
+const DURATION = Object.freeze({ size: 12, color: "text-muted", tabular: true });
+const TASK = Object.freeze({ size: 12, color: "text-muted", noWrap: true, truncate: true });
+const SEPARATOR = Object.freeze({ size: 12, color: "text-muted" });
 const ACTIVITY = Object.freeze({
-  size: 11,
-  color: "text-weak",
+  size: 12,
+  color: "text-muted",
   noWrap: true,
   truncate: true,
   grow: 1,
@@ -140,22 +149,32 @@ const ACTIVITY = Object.freeze({
 const ACTIVITY_WAITING = Object.freeze({ ...ACTIVITY, color: "status-warning" });
 const ACTIVITY_FAILED = Object.freeze({ ...ACTIVITY, color: "status-danger" });
 const TICKER = Object.freeze({ h: 18, clip: true, grow: 1 });
-const TICKER_LINE = Object.freeze({ h: 18 });
-const MODEL = Object.freeze({ size: 11, color: "text-base", noWrap: true, truncate: true });
-const EFFORT = Object.freeze({ size: 11, color: "text-faint", noWrap: true });
-const ADDED = Object.freeze({ size: 11, color: "status-success", tabular: true });
-const REMOVED = Object.freeze({ size: 11, color: "status-danger", tabular: true });
+const TICKER_LINE = Object.freeze({ direction: "row", align: "center", w: "full", h: 18 });
+const MODEL = Object.freeze({ size: 12, color: "text-chrome", noWrap: true, truncate: true });
+const EFFORT = Object.freeze({ size: 12, color: "text-muted", noWrap: true });
+const ADDED = Object.freeze({ size: 12, color: "status-success", tabular: true });
+const REMOVED = Object.freeze({ size: 12, color: "status-danger", tabular: true });
 const FILES = Object.freeze({ gap: 4, align: "center" });
-const MARK = Object.freeze({ w: 16, h: 16, center: true });
+const MARK = Object.freeze({ w: 16, h: 16, center: true, mr: 3 });
 const DOT = Object.freeze({ w: 7, h: 7, radius: 4 });
 const RING_BOOK = Object.freeze({ w: 7, h: 7, radius: 4, border: "icon-weak", borderWidth: 1.5 });
-const DETAILS = Object.freeze({ gap: 4, pt: 6 });
+const DETAILS = Object.freeze({
+  direction: "col",
+  w: "full",
+  gap: 2,
+  pt: 6,
+  mt: 4,
+  mr: 2,
+  mb: 2,
+  border: "border-weak",
+  borderSides: [1, 0, 0, 0],
+});
 const DETAIL_ROW = Object.freeze({ gap: 8, align: "start" });
-const DETAIL_LABEL = Object.freeze({ size: 11, color: "text-weak", w: 72 });
-const DETAIL_VALUE = Object.freeze({ size: 11, color: "text-base", grow: 1 });
+const DETAIL_LABEL = Object.freeze({ size: 12, color: "text-muted", w: 72 });
+const DETAIL_VALUE = Object.freeze({ size: 12, color: "text-chrome", grow: 1, wrap: true });
 const DETAIL_VALUE_WAITING = Object.freeze({ ...DETAIL_VALUE, color: "status-warning" });
 const DETAIL_VALUE_FAILED = Object.freeze({ ...DETAIL_VALUE, color: "status-danger" });
-const DETAIL_RULE = Object.freeze({ h: 1, fill: "border-weak", my: 4 });
+const DETAIL_RULE = Object.freeze({ h: 1, fill: "border-weak", mt: 6, mb: 4 });
 const OPEN_KEYS = ["Enter"];
 const SETTLE = Object.freeze({});
 
@@ -265,7 +284,7 @@ function workRow(ui, agent, at, drops) {
     if (agent.status === "failed") style = ACTIVITY_FAILED;
     children.push(
       ui.box(TICKER, { key: "ticker" }, [
-        ui.box(
+        ui.frame(
           TICKER_LINE,
           {
             key: work.activity,
@@ -279,6 +298,9 @@ function workRow(ui, agent, at, drops) {
   }
   const lines = agent.lines;
   if (lines !== undefined && (lines.added > 0 || lines.removed > 0) && drops.diff) {
+    // 0.2.2 puts the diff at the row's trailing edge; without a ticker to grow there, a spacer
+    // takes that space instead.
+    if (work.activity === undefined) children.push(ui.spacer({ key: "gap" }));
     children.push(filesRow(ui, lines));
   }
   return ui.row(ROW_WORK, { key: "work" }, children);
@@ -298,41 +320,47 @@ function metaRow(ui, agent, at, drops) {
   const children = [];
   const model = agent.model;
   if (model !== undefined) {
+    /** @type {UiNode[]} */
+    const modelChildren = [];
     const mark = providerMark(model.providerID);
-    if (mark !== undefined) children.push(ui.icon(mark, { size: 14 }, { key: "provider-mark" }));
-    children.push(
+    if (mark !== undefined)
+      modelChildren.push(ui.icon(mark, { size: 14, color: "icon-weak" }, { key: "provider-mark" }));
+    modelChildren.push(
       ui.text(model.name, MODEL, { key: "model", maxW: Math.max(24, Math.floor(at.content / 2)) }),
     );
     if (agent.effort !== undefined) {
       const effortProps = drops.effortShrunk
         ? { key: "effort", maxW: 21, truncate: true }
         : { key: "effort" };
-      children.push(ui.text(capitalize(agent.effort), EFFORT, effortProps));
+      modelChildren.push(ui.text(capitalize(agent.effort), EFFORT, effortProps));
     }
+    children.push(ui.row(MODEL_GROUP, { key: "model-group" }, modelChildren));
   }
   children.push(ui.spacer({ key: "gap" }));
+  /** @type {UiNode[]} */
+  const metrics = [];
   if (agent.tokens !== undefined) {
-    children.push(
+    metrics.push(
       ui.metric({
         key: "tokens",
         value: agent.tokens.total,
         text: formatTokenMetric(agent.tokens.total),
         animate: true,
-        size: 11,
-        color: "text-weak",
+        size: 12,
+        color: "text-muted",
         help: TOKENS_TIP,
       }),
     );
   }
   if (agent.cost !== undefined && drops.cost) {
-    children.push(
+    metrics.push(
       ui.metric({
         key: "cost",
         value: agent.cost.usd,
         text: formatMoney(agent.cost),
         animate: true,
-        size: 11,
-        color: "text-base",
+        size: 12,
+        color: "text-muted",
         help: moneyTip(),
       }),
     );
@@ -340,15 +368,15 @@ function metaRow(ui, agent, at, drops) {
   const context = agent.context;
   const percent = context === undefined || context.limit <= 0 ? undefined : contextPercent(context);
   if (context !== undefined && percent !== undefined && percent > 0 && drops.ring) {
-    children.push(
+    metrics.push(
       ui.progressCircle({
         key: "context",
         percentage: percent,
         appearance: "compact",
         size: 14,
         strokeWidth: 2,
-        track: "surface-4",
-        progress: percent >= 85 ? "status-warning" : "icon-base",
+        track: "border-strong",
+        progress: percent >= 85 ? "status-warning" : "icon-weak",
         label: contextLabel(context),
         help: contextTip(context),
       }),
@@ -358,10 +386,11 @@ function metaRow(ui, agent, at, drops) {
   const toggle = () => {
     at.toggleDetails(agent.sessionID);
   };
-  children.push(
+  metrics.push(
     ui.frame(
       {
         key: "details-rotate",
+        ml: -2,
         rotate: at.detailsOpen ? 180 : 0,
         keys: OPEN_KEYS,
         onKey: toggle,
@@ -370,6 +399,7 @@ function metaRow(ui, agent, at, drops) {
         ui.iconButton({
           key: "details",
           icon: "chevron-down",
+          color: "icon-weak",
           pressed: at.detailsOpen,
           expanded: at.detailsOpen,
           size: "small",
@@ -379,6 +409,7 @@ function metaRow(ui, agent, at, drops) {
       ],
     ),
   );
+  children.push(ui.row(METRICS_GROUP, { key: "metrics" }, metrics));
   return ui.row(ROW_META, { key: "meta" }, children);
 }
 
@@ -451,10 +482,11 @@ function detailsBlock(ui, agent, at) {
   if (agent.model !== undefined) {
     const mark = providerMark(agent.model.providerID);
     const providerChildren = [];
-    if (mark !== undefined) providerChildren.push(ui.icon(mark, { size: 14 }, { key: "mark" }));
+    if (mark !== undefined)
+      providerChildren.push(ui.icon(mark, { size: 14, color: "icon-weak" }, { key: "mark" }));
     providerChildren.push(ui.text(agent.model.providerName, DETAIL_VALUE, { key: "name" }));
     group2.push(
-      detailRow(ui, "Provider", ui.row(DETAIL_ROW, { key: "provider" }, providerChildren)),
+      detailRow(ui, "Provider", ui.row(DETAIL_ROW, { key: "provider", gap: 4 }, providerChildren)),
     );
     const modelWords =
       agent.effort === undefined
@@ -502,16 +534,16 @@ function detailsBlock(ui, agent, at) {
   }
 
   /** @type {UiNode[]} */
-  const sections = [ui.col({ key: "group-1", gap: 4 }, group1)];
+  const sections = [ui.col({ key: "group-1", w: "full", gap: 2 }, group1)];
   if (hasModelGroup) {
     sections.push(ui.box(DETAIL_RULE, { key: "rule-2" }));
-    sections.push(ui.col({ key: "group-2", gap: 4 }, group2));
+    sections.push(ui.col({ key: "group-2", w: "full", gap: 2 }, group2));
   }
   if (hasUsageGroup) {
     sections.push(ui.box(DETAIL_RULE, { key: "rule-3" }));
-    sections.push(ui.col({ key: "group-3", gap: 4 }, group3));
+    sections.push(ui.col({ key: "group-3", w: "full", gap: 2 }, group3));
   }
-  return ui.col(DETAILS, { key: "details", layout: true, enter: "fade", exit: "fade" }, sections);
+  return ui.frame(DETAILS, { key: "details", layout: true, enter: "fade", exit: "fade" }, sections);
 }
 
 /**
@@ -544,9 +576,12 @@ function buildCard(ui, agent, at) {
   };
   if (!at.openable) props.disabled = true;
   if (agent.current) props.selected = true;
-  // Only a live card is raised. A finished one takes the frame's own fill, so the property is
-  // absent rather than an explicit `undefined`, which the contract's optional shape does not take.
-  if (live) props.fill = "surface-1";
+  // 0.2.2's CSS: a live card sits on layer 01 in dark and on the base in light; a finished card
+  // recedes to the sunken surface, half of layer 01 over the base in dark and layer 01 in light.
+  // The contract has no color-mix, so the dark half-step is a faint white over whatever base the
+  // host's theme has.
+  if (live) props.fill = at.dark ? "surface-1" : "bg-base";
+  else props.fill = at.dark ? "#ffffff08" : "surface-1";
   if (at.openable) {
     props.hover = "surface-2";
     props.press = "surface-3";
