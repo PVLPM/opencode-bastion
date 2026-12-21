@@ -161,9 +161,10 @@ function contextSummaryOf(context) {
 
 /**
  * @param {Context} context
- * @returns {number}
+ * @returns {number | undefined} undefined when there is no limit to be a share of
  */
 function contextPercent(context) {
+  if (context.limit <= 0) return undefined;
   return Math.round(Math.min(100, (Math.max(0, context.used) / context.limit) * 100));
 }
 
@@ -185,7 +186,9 @@ function contextTip(context) {
  * @returns {string}
  */
 function contextLabel(context) {
-  return `Context ${contextPercent(context)} percent: ${formatTokens(context.used)} of ${formatTokens(context.limit)} tokens`;
+  const percent = contextPercent(context);
+  const share = percent === undefined ? "Context" : `Context ${percent} percent`;
+  return `${share}: ${formatTokens(context.used)} of ${formatTokens(context.limit)} tokens`;
 }
 
 /**
