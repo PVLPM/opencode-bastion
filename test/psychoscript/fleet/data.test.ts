@@ -471,6 +471,41 @@ describe("the family read", () => {
     expect(host.requests().filter((path) => path === FAMILY).length).toBe(4);
   });
 
+  it("reads again after a pass whose spawn threw", async () => {
+    const queue: Array<() => Promise<void>> = [];
+    const host = createStubHost({
+      settings: { agentFleet: true, resourceMonitor: false },
+      sessions: [session(ROOT, undefined)],
+      routed: ROOT,
+      hostWindows: 1,
+      holdStoreChanged: false,
+    });
+    host.answer(ROOT_GET, answer({ id: ROOT, title: "Port the view" }));
+    host.answer(FAMILY, page([], undefined));
+    let fail = true;
+    const data = createFleetData(host.ctx, (run) => {
+      if (fail) {
+        fail = false;
+        throw new Error("spawn failed");
+      }
+      queue.push(run);
+    });
+
+    // A scheduler that throws synchronously never runs the pass, so its own finally cannot
+    // release the read guard.
+    expect(() => data.start()).toThrow("spawn failed");
+    host.change(ROOT);
+    for (;;) {
+      const next = queue.shift();
+      if (next === undefined) break;
+      await next();
+    }
+
+    // The guard was released: the change was read instead of being swallowed as "already reading".
+    expect(host.requests().filter((path) => path === ROOT_GET).length).toBe(1);
+    expect(data.session.get(ROOT)?.title).toBe("Port the view");
+  });
+
   it("applies a family record only when the read that carried it commits", async () => {
     const { host, data, settle } = setup(familyOf());
     data.start();
@@ -657,6 +692,51 @@ describe("the paged walk", () => {
     ]);
   });
 
+  it("adopts a complete entry and fetches only what is newer than its newest", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg1", 10)],
+      oldest: { id: "msg1", time: 10 },
+      newest: { id: "msg1", time: 10 },
+      count: 1,
+      complete: true,
+      revert: null,
+      requested: EARLIER,
+    });
+    // `msg0` is older than what the entry holds: a catch-up stops at `msg1` and never takes it.
+    host.answer(HEAD, page([user("msg2", 30), user("msg1", 10), user("msg0", 5)], "older"));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(transcripts(host)).toEqual([HEAD, `/api/session/${CHILD}/message?limit=200&order=desc`]);
+    const entry = entryOf(host, ROOT);
+    expect(entry?.list).toEqual([user("msg1", 10), user("msg2", 30)]);
+    expect(entry?.complete).toBe(true);
+  });
+
+  it("drops a held entry whose head no longer carries its newest message", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg0", 5), user("msg1", 10)],
+      oldest: { id: "msg0", time: 5 },
+      newest: { id: "msg1", time: 10 },
+      count: 2,
+      complete: true,
+      revert: null,
+      requested: EARLIER,
+    });
+    host.answer(HEAD, page([user("msg2", 30)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(entryOf(host, ROOT)?.list).toEqual([user("msg2", 30)]);
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+  });
+
   it("pages nothing while the panel is closed or the window hidden", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
@@ -788,6 +868,59 @@ describe("the paged walk", () => {
       user("msg2", 30),
     ]);
     expect(entryOf(host, ROOT)?.complete).toBe(true);
+  });
+
+  it("merges against the stored entry, not the copy a late delivery still fills", async () => {
+    // The host reports another window's write when it gets to it, so this window's mirror can still
+    // hold the entry that write replaced.
+    const { host, data, settle } = setup({ ...familyOf(), holdStoreChanged: true });
+    // Another window finished this session's walk: this one adopts a complete entry and catches up.
+    host.store(historyName(ROOT)).Set({
+      list: [user("msg1", 10)],
+      oldest: { id: "msg1", time: 10 },
+      newest: { id: "msg1", time: 10 },
+      count: 1,
+      complete: true,
+      revert: null,
+      requested: EARLIER,
+    });
+    host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "c1"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      page([user("msg0", 5)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.tap((path) => {
+      if (path !== HEAD) return;
+      // Another window's revert emptied the entry while this head page was on the wire, and the
+      // delivery of that write has not reached this window yet.
+      host.store(historyName(ROOT)).Set(EMPTIED);
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // The merge started from the emptied value, so the page it carried is no finished history: the
+    // walk goes on to the session's start instead of writing pre-revert content back as complete.
+    expect(transcripts(host).filter((path) => path.startsWith(`/api/session/${ROOT}/`))).toEqual([
+      HEAD,
+      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+    ]);
+    expect(entryOf(host, ROOT)?.list).toEqual([
+      user("msg0", 5),
+      user("msg1", 10),
+      user("msg2", 30),
+    ]);
+    expect(entryOf(host, ROOT)?.complete).toBe(true);
+
+    // The write the host had not reported yet catches this window's own copy up to what the walk
+    // merged against: the value the merge read is the one that ends here.
+    host.deliverStoreChanged();
+    expect(data.session.message.list(ROOT)).toEqual([
+      user("msg0", 5),
+      user("msg1", 10),
+      user("msg2", 30),
+    ]);
   });
 
   it("keeps the revert mark a page was requested under, so the next head read drops it", async () => {
@@ -1046,6 +1179,41 @@ describe("the holder registry", () => {
     host.closeWindow(1);
 
     expect(host.store("fleet.holders.v1").Get()).toEqual({ [ROOT]: ["token-1"] });
+  });
+
+  it("releases the family's entries when the last window leaves, naming its members", async () => {
+    const watcher = "ses_watcher";
+    const { host, data, settle } = setup({
+      ...familyOf(),
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(watcher, undefined)],
+      routed: ROOT,
+    });
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session?parentID=${watcher}&limit=200`, page([], undefined));
+    host.answer(`/api/session/${watcher}`, answer({ id: watcher }));
+    data.start();
+    data.panel(true);
+    await settle();
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+
+    // Another window shows the family, so this one only takes its token out.
+    host.store("fleet.holders.v1").Set({ [ROOT]: ["token-1", "other"] });
+    host.routeTo(watcher);
+    await settle();
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+
+    // Now it is the last one: the root and the child the list names are released.
+    host.routeTo(ROOT);
+    await settle();
+    host.store("fleet.holders.v1").Set({ [ROOT]: ["token-1"] });
+    host.routeTo(watcher);
+    await settle();
+
+    // This window now shows the watcher's family, and its own token went with it.
+    expect(host.store("fleet.holders.v1").Get()).toEqual({ [watcher]: ["token-1"] });
+    expect(entryOf(host, ROOT)?.count).toBe(0);
+    expect(entryOf(host, CHILD)?.count).toBe(0);
   });
 
   it("releases the family's entries and its holder when the half disposes", async () => {
