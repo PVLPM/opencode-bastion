@@ -578,13 +578,21 @@ describe("the family read", () => {
     expect(data.session.root("ses_unknown")).toBe("ses_unknown");
   });
 
-  it("bounds the family-root walk on a parent cycle", () => {
+  it("bounds the family-root walk on a parent cycle", async () => {
     const a = "ses_a";
-    const b = "ses_b";
-    const { data } = setup({ sessions: [session(ROOT, undefined), session(a, b), session(b, a)] });
+    const { data, settle } = setup({
+      sessions: [session(a, a)],
+      routed: a,
+      seed: (stub) => {
+        stub.answer(`/api/session/${a}`, answer({ id: a }));
+        stub.answer(`/api/session?parentID=${a}&limit=200`, page([], undefined));
+      },
+    });
+    data.start();
+    await settle();
 
-    // A cycle among loaded sessions is not a chain: the walk stops at one of its own, not forever.
-    expect([a, b]).toContain(data.session.root(a));
+    // A session that is its own parent is not a chain: the route roots the family on it, once.
+    expect(data.family()?.root.id).toBe(a);
   });
 
   it("names one store value per session, never an aggregate", async () => {

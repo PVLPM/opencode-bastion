@@ -28,6 +28,8 @@
 // by a version; only the two paged walks use `Server.RequestAsync`, because a cursor cannot be spelled
 // as one path.
 
+const { rootOf } = require("./root.js");
+
 /** The message route's page-size ceiling, which is what every page asks for (message.ts:25). */
 const PAGE = 200;
 
@@ -362,29 +364,6 @@ function createFleetData(ctx, spawn) {
    */
   function gateOpen() {
     return panelActive && visible && connected && rootID !== null;
-  }
-
-  /**
-   * The family root of a session, by walking `parentId` up through the sessions this window has
-   * loaded. A parent the window has not loaded ends the walk: the furthest ancestor it knows is a
-   * truthful answer, and guessing past it would root the family on nothing. A parent cycle is not
-   * a chain either: the walk stops at the last session before one it already visited.
-   *
-   * @param {Session} session
-   * @returns {Session}
-   */
-  function rootOf(session) {
-    let current = session;
-    const seen = new Set([session.id]);
-    for (;;) {
-      const parentID = current.parentId;
-      if (parentID === undefined) return current;
-      const parent = Sessions.Get(parentID);
-      if (parent === null || parent === undefined) return current;
-      if (seen.has(parent.id)) return current;
-      seen.add(parent.id);
-      current = parent;
-    }
   }
 
   /**
@@ -1033,7 +1012,8 @@ function createFleetData(ctx, spawn) {
    */
   function route(session) {
     const routed = session ?? Sessions.Routed();
-    const root = routed === null || routed === undefined ? null : rootOf(routed).id;
+    const root =
+      routed === null || routed === undefined ? null : rootOf(routed, (id) => Sessions.Get(id)).id;
     // Opening another member of the same family keeps the family: only the current id moves.
     // Leaving and re-joining would release every held transcript and page them all again.
     if (root === rootID) {
@@ -1215,7 +1195,9 @@ function createFleetData(ctx, spawn) {
        */
       root: (sessionID) => {
         const session = Sessions.Get(sessionID);
-        return session === null || session === undefined ? sessionID : rootOf(session).id;
+        return session === null || session === undefined
+          ? sessionID
+          : rootOf(session, (id) => Sessions.Get(id)).id;
       },
       /**
        * @param {string} sessionID

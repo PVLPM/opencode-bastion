@@ -10,6 +10,7 @@
 // read the same store.
 
 const { deriveStatus, pillView } = require("../model.bundle.js");
+const { rootOf } = require("./root.js");
 
 /**
  * @typedef {NonNullable<Parameters<typeof pillView>[0]>} FleetView
@@ -153,15 +154,7 @@ function attachPill(ctx, options) {
    * @returns {FleetView | undefined}
    */
   function pillFleet(routed) {
-    /** @type {Session} */
-    let root = routed;
-    for (;;) {
-      const parentID = root.parentId;
-      if (parentID === undefined) break;
-      const parent = Sessions.Get(parentID);
-      if (parent === null || parent === undefined) break;
-      root = parent;
-    }
+    const root = rootOf(routed, (id) => Sessions.Get(id));
     const children = Sessions.List().filter((session) => session.parentId === root.id);
     if (children.length === 0) return undefined;
 
