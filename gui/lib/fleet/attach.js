@@ -47,8 +47,11 @@ function capitalize(value) {
 
 /**
  * One member's status from its record alone, in 0.2.2's precedence: a wait first, then running,
- * then the terminal outcome (succeeded, failed, interrupted), then an error state. Everything
- * else is unknown.
+ * then an idle session's terminal outcome, then a current error. Everything else is unknown.
+ *
+ * The reference checks message timestamps for current terminal evidence and reads assistant-message
+ * errors; this record has neither, so only an explicit idle state admits an outcome and the current
+ * session error is the fallback.
  *
  * @param {SessionRecord} session
  * @param {"succeeded" | "failed" | "interrupted" | undefined} outcome
@@ -59,9 +62,11 @@ function statusOf(session, outcome) {
     return "waiting";
   }
   if (session.status === "busy" || session.busy === true) return "running";
-  if (outcome === "succeeded") return "done";
-  if (outcome === "failed") return "failed";
-  if (outcome === "interrupted") return "unknown";
+  if (session.status === "idle") {
+    if (outcome === "succeeded") return "done";
+    if (outcome === "failed") return "failed";
+    if (outcome === "interrupted") return "unknown";
+  }
   if (session.status === "error") return "failed";
   return "unknown";
 }
