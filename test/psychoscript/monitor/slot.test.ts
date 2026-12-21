@@ -924,6 +924,19 @@ describe("the session header slot", () => {
     expect([...page.storedGroups()].sort()).toEqual(["mcp", "opencode"]);
   });
 
+  it("starts a row's label at the rail's 14 pt base and its detail 7 pt per level", async () => {
+    const page = await sampledPage({ groups: ["opencode"] });
+    const body = page.renderPopover();
+
+    const labels = walk(body).filter((node) => node.kind === "row" && node.props.key === "label");
+    expect(labels).toHaveLength(2);
+    // 0.2.2 always reserves the rail's 14 px base, even for a depth-0 row (styles.css:344).
+    expect(labels.map((node) => node.props.pl)).toEqual([14, 14]);
+    // process-2 is at depth 1, so its detail line starts at 14 + 7 (header.tsx:48-51).
+    const details = walk(body).filter((node) => node.kind === "row" && node.props.key === "detail");
+    expect(details.map((node) => node.props.pl)).toEqual([21]);
+  });
+
   it("keeps an empty group listed, disabled and childless", async () => {
     const page = await sampledPage({ groups: ["harness"] });
     const body = page.renderPopover();

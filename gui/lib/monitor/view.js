@@ -246,6 +246,9 @@ function rowNode(ui, row, tree) {
       gap: 0,
       grow: 1,
       shrink: true,
+      // 0.2.2 pads the row label by 14 pt before the rail, then 7 pt per level (styles.css:344,
+      // header.tsx:48-51); the detail line below already starts at the same offset.
+      pl: 14,
       // 0.2.2 put the depth in the label's native title; a host tooltip is the native form here.
       help: `${row.label} · depth ${row.depth}`,
     },
