@@ -46,9 +46,9 @@ function capitalize(value) {
 }
 
 /**
- * One member's status from its record alone, in 0.2.2's precedence: a wait first, then a
- * failure, then running — and idle is done only when the recorded outcome says the run succeeded.
- * Everything else, an interrupted end included, is unknown.
+ * One member's status from its record alone, in 0.2.2's precedence: a wait first, then running,
+ * then the terminal outcome (succeeded, failed, interrupted), then an error state. Everything
+ * else is unknown.
  *
  * @param {SessionRecord} session
  * @param {"succeeded" | "failed" | "interrupted" | undefined} outcome
@@ -58,9 +58,11 @@ function statusOf(session, outcome) {
   if (session.status === "waiting-question" || session.status === "waiting-permission") {
     return "waiting";
   }
-  if (session.status === "error") return "failed";
   if (session.status === "busy" || session.busy === true) return "running";
-  if (session.status === "idle" && outcome === "succeeded") return "done";
+  if (outcome === "succeeded") return "done";
+  if (outcome === "failed") return "failed";
+  if (outcome === "interrupted") return "unknown";
+  if (session.status === "error") return "failed";
   return "unknown";
 }
 

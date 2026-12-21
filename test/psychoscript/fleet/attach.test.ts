@@ -128,7 +128,21 @@ describe("the pill's record-level status", () => {
     ["a failed run", { status: "error", busy: false }, undefined, "failed"],
     ["busy by its flag alone", { status: undefined, busy: true }, undefined, "running"],
     ["busy by its detailed state", { status: "busy", busy: false }, undefined, "running"],
+    ["running over a terminal outcome", { status: "busy", busy: true }, "failed", "running"],
+    ["an idle run that failed", { status: "idle", busy: false }, "failed", "failed"],
     ["an idle run that succeeded", { status: "idle", busy: false }, "succeeded", "done"],
+    [
+      "a succeeded outcome over an error state",
+      { status: "error", busy: false },
+      "succeeded",
+      "done",
+    ],
+    [
+      "an interrupted outcome over an error state",
+      { status: "error", busy: false },
+      "interrupted",
+      "unknown",
+    ],
     ["an idle run that was interrupted", { status: "idle", busy: false }, "interrupted", "unknown"],
     ["an idle run with no outcome yet", { status: "idle", busy: false }, undefined, "unknown"],
   ];
