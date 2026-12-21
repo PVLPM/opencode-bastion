@@ -584,6 +584,35 @@ describe("the family read", () => {
     expect(host.unanswered()).toEqual([]);
   });
 
+  it("keeps the family and its held entries when the routed member changes inside it", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+    const asked = host.requests().length;
+    const rootVersion = host.store(historyName(ROOT)).Version();
+    const childVersion = host.store(historyName(CHILD)).Version();
+
+    // Opening a child card routes to the child of the same family: the family is kept whole.
+    host.routeTo(CHILD);
+    await settle();
+    expect(data.family()?.currentID).toBe(CHILD);
+    expect(data.family()?.children.map((child) => child.id)).toEqual([CHILD]);
+
+    // Closing it routes back to the root.
+    host.routeTo(ROOT);
+    await settle();
+    expect(data.family()?.currentID).toBe(ROOT);
+
+    // No entry was released and no transcript was paged again.
+    expect(host.requests().length).toBe(asked);
+    expect(host.store(historyName(ROOT)).Version()).toBe(rootVersion);
+    expect(host.store(historyName(CHILD)).Version()).toBe(childVersion);
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+  });
+
   it("answers a session's own family root, whatever family the route shows", async () => {
     const other = "ses_other";
     const { host, data, settle } = setup({

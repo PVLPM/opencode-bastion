@@ -1022,7 +1022,14 @@ function createFleetData(ctx, spawn) {
   function route(session) {
     const routed = session ?? Sessions.Routed();
     const root = routed === null || routed === undefined ? null : rootOf(routed).id;
-    if (root === rootID && (routed?.id ?? "") === routedID) return;
+    // Opening another member of the same family keeps the family: only the current id moves.
+    // Leaving and re-joining would release every held transcript and page them all again.
+    if (root === rootID) {
+      if ((routed?.id ?? "") === routedID) return;
+      routedID = routed?.id ?? "";
+      changed.Fire();
+      return;
+    }
     leave(rootID);
     meta.clear();
     entries.clear();
