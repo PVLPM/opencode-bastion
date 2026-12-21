@@ -2,6 +2,32 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## 0.3.0
+
+The Desktop half is now a Psychoscript plugin folder, `gui/`, for OpenCode
+Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
+
+### Changed
+
+- **Psychoscript GUI.** The Desktop panel, pill, menu row, command and settings
+  page are plain CommonJS run by the host's Rune interpreter in `gui/`, against
+  host contract 1.22. The manifest declares `server-rpc` as its one capability,
+  for the settings and the models.dev price table it reads from the server. The
+  0.2.2 Solid GUI is kept on `legacy-0.2.x` (tag `v0.2.2`).
+- **Scoped history and session events.** Contract 1.22 syncs no messages, so a
+  window subscribes once to session events and keeps each transcript's paged
+  history in memory for the family on screen, released when its last window
+  closes. This is the GUI's only exception to reading the host store.
+
+### Compatibility
+
+- OpenCode Desktop 2.6.4 and later, and the TUI; `@opencode/plugin` peer range
+  `>=2.6.4`.
+- On an older Desktop, pin the previous release: `opencode-bastion@0.2`.
+- A few 0.2.2 Desktop behaviors have no equivalent in contract 1.22. The
+  `DESIGN.md` table "Contract 1.22 gaps" records each one, what 0.2.2 did and
+  what the GUI does instead.
+
 ## 0.2.2
 
 ### Improved
