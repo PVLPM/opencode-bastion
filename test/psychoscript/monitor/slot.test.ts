@@ -975,6 +975,16 @@ describe("the session header slot", () => {
     );
   });
 
+  it("right-aligns the scale labels inside their column", async () => {
+    const page = await sampledPage();
+    const labels = walk(atKey(page.renderPopover(), "scale-CPU") ?? null)
+      .filter((node) => node.kind === "text")
+      .map((node) => node.props.textAlign);
+
+    // 0.2.2's .bn-rm__scale is text-align: right, so the peak and the zero end on one edge.
+    expect(labels).toEqual(["end", "end"]);
+  });
+
   it("widens the scale column for a longer peak label", async () => {
     const zero = harness({ history: [wireSample(1, 0, 0)] });
     mounted = zero.tasks;
@@ -1054,6 +1064,49 @@ describe("the session header slot", () => {
     // process-2 is at depth 1, so its detail line starts at 14 + 7 (header.tsx:48-51).
     const details = walk(body).filter((node) => node.kind === "row" && node.props.key === "detail");
     expect(details.map((node) => node.props.pl)).toEqual([21]);
+  });
+
+  it("pads a row's numbers 2 pt on the right, like the group head", async () => {
+    const page = await sampledPage({ groups: ["opencode"] });
+    const body = page.renderPopover();
+    const lines = walk(body).filter((node) => node.kind === "row" && node.props.key === "line");
+
+    expect(lines.length).toBeGreaterThan(0);
+    // 0.2.2 pads a row by 2 px on the right (.bn-rm__row) and the group head by 2 on both sides,
+    // so both sets of numbers end on the same edge.
+    expect(lines.every((node) => node.props.pr === 2)).toBe(true);
+    expect(atKey(body, "group-opencode")?.props.px).toBe(2);
+  });
+
+  it("rebuilds a row's detail when its depth moves, even with the same words", async () => {
+    const page = await sampledPage({ groups: ["opencode"] });
+    page.renderPopover();
+    expect(page.memoBuilds("row-detail-process-2")).toBe(1);
+
+    const deeper = [
+      {
+        key: "process-1",
+        group: "opencode",
+        label: "Server · pid 101",
+        depth: 0,
+        memory: 256 * 1024 * 1024,
+        cpuPct: 40,
+      },
+      {
+        key: "process-2",
+        group: "opencode",
+        label: "Server + JS plugins (shared runtime)",
+        depth: 2,
+        memory: 64 * 1024 * 1024,
+        cpuPct: 9,
+        detail: "opencode-bastion",
+      },
+    ];
+    page.emit(wireSample(3, 30, 512 * 1024 * 1024, deeper));
+    page.renderPopover();
+
+    // The detail's indent is a function of its depth, so the depth is part of the memo's version.
+    expect(page.memoBuilds("row-detail-process-2")).toBe(2);
   });
 
   it("keeps the CPU and memory numbers in fixed right-aligned columns", async () => {

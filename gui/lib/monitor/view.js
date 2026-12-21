@@ -46,7 +46,7 @@ const OPEN_KEYS = ["Enter"];
 
 // Frozen node styles: the host decodes a frozen props object once and copies the node after.
 const CAPTION = Object.freeze({ size: 11, color: "text-weak" });
-const SCALE = Object.freeze({ size: 11, color: "text-weak", tabular: true });
+const SCALE = Object.freeze({ size: 11, color: "text-weak", tabular: true, textAlign: "end" });
 const NUMBER = Object.freeze({ size: 12, tabular: true });
 const NUMBER_DIM = Object.freeze({ size: 12, tabular: true, color: "text-weak" });
 const GROUP_NAME = Object.freeze({
@@ -354,11 +354,15 @@ function rowNode(ui, row, tree) {
           ),
         ];
   /** @type {UiNode[]} */
-  const lines = [ui.row({ key: "line", align: "center", gap: COLUMN_GAP }, [label, ...numbers])];
+  // 0.2.2 pads a row's line by 2 pt on the right too (.bn-rm__row), so its numbers end on the
+  // same edge as the group head's, which pads both sides.
+  const lines = [
+    ui.row({ key: "line", align: "center", gap: COLUMN_GAP, pr: 2 }, [label, ...numbers]),
+  ];
   const detail = row.detail;
   if (detail !== undefined) {
     lines.push(
-      memoNode(tree, `row-detail-${row.key}`, detail, () =>
+      memoNode(tree, `row-detail-${row.key}`, `${detail}|${row.depth}`, () =>
         ui.row({ key: "detail", pl: 14 + Math.min(row.depth, MAX_DEPTH) * 7 }, [
           ui.text(detail, DETAIL, { key: "text", help: detail, helpSide: "top" }),
         ]),
