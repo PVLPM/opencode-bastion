@@ -183,7 +183,44 @@ describe("startWindow", () => {
   });
 
   // Every write announces, and so does another window's, so a second announcement after the mount
-  // is the routine path: the mount guard is what keeps one panel, pill and slot.
+  // is the routine path: the mount guard is what keeps one panel, pill and slot. A read that lands
+  // after the host withdrew the window registers nothing either, for the same guard (window.js:106).
+  const REGISTRATIONS = [
+    {
+      name: "settings announced twice after the mount register the features once",
+      run: async () => {
+        const harness = start({ settings: BOTH_ON });
+        await flush();
+        expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
+        expect(harness.shells()).toEqual(SHELLS);
+
+        harness.host.announce(BOTH_ON);
+        harness.host.announce({ agentFleet: false, resourceMonitor: true });
+        return harness;
+      },
+      kinds: ["settingsPage", "command", "menuItem", "popover"],
+      shells: SHELLS,
+    },
+    {
+      name: "a read landing after dispose registers nothing",
+      run: async () => {
+        const harness = start({ settings: BOTH_ON, holdReads: true });
+        harness.host.dispose();
+        harness.host.releaseReads();
+        await flush();
+        return harness;
+      },
+      kinds: ["settingsPage"],
+      shells: [],
+    },
+  ] as const;
+
+  it.each(REGISTRATIONS)("$name", async (row) => {
+    const harness = await row.run();
+    expect(harness.host.kinds()).toEqual(row.kinds);
+    expect(harness.shells()).toEqual(row.shells);
+  });
+
   // A connection that arrives mid-read joins that read, and a read already sent cannot answer for
   // it: if that read fails, the reconnect would never mount.
   it("reads again when the server connects, and mounts on that answer", async () => {
