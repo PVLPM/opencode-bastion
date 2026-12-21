@@ -179,7 +179,7 @@ function header(ui, fleet, width, onWaiting) {
         animate: true,
         size: 12,
         color: "text-chrome",
-        help: moneyTip(fleet.totalCost),
+        help: moneyTip(),
       }),
     );
   }

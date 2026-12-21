@@ -25,7 +25,6 @@ const {
  * @typedef {typeof import("../model.bundle.js")} ModelBundle
  * @typedef {ReturnType<ModelBundle["buildFleetRead"]>} FleetView
  * @typedef {FleetView["root"]} AgentView
- * @typedef {NonNullable<AgentView["cost"]>} Money
  * @typedef {NonNullable<AgentView["lines"]>} LineStats
  * @typedef {import("../model.bundle.js").LaneBox} Lane
  * @typedef {import("../model.bundle.js").BlockBox} LaneBlock
@@ -141,11 +140,9 @@ function openLabel(agent) {
  * The cost's tooltip, for a card and for the header alike: the bundle's one explanation of what a
  * figure that mixes the host's recorded cost with list-price estimates may claim.
  *
- * @param {Money} money
  * @returns {string}
  */
-function moneyTip(money) {
-  void money;
+function moneyTip() {
   return COST_EXPLANATION;
 }
 

@@ -333,7 +333,7 @@ function metaRow(ui, agent, at, drops) {
         animate: true,
         size: 11,
         color: "text-base",
-        help: moneyTip(agent.cost),
+        help: moneyTip(),
       }),
     );
   }
