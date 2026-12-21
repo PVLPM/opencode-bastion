@@ -33,7 +33,9 @@ one and why.
       message history contract 1.22 does not sync.
 - [ ] Modules never import each other; per-part files keep TUI and server code
       apart; `model/` stays pure; the Psychoscript view in `gui/` reads the model
-      only through `gui/lib/model.bundle.js`.
+      only through `gui/lib/model.bundle.js`. The one exception is that bundle's
+      entry, `src/modules/agent-fleet/bundle.ts`, which is the GUI's single model
+      surface and namespaces the Resource Monitor's model under `monitor`.
 - [ ] Host imports per part: server = `@opencode/plugin`, `@opencode/plugin/rpc`,
       Node/Bun built-ins; TUI = `@opencode/plugin/tui`, `@opencode/plugin/rpc`,
       `@opentui/solid`, `solid-js`. New packages are bundled or rejected.

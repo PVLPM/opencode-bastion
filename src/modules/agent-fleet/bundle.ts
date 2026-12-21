@@ -1,3 +1,5 @@
+// The one place the two modules meet: this bundle entry is the GUI's single model surface, so
+// `AGENTS.md`'s no-cross-module-import rule has this exception and no other.
 import * as monitor from "../resource-monitor/model/bundle";
 
 // The single CommonJS surface the Psychoscript view requires (`gui/lib/model.bundle.js`).

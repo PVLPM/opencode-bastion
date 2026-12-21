@@ -88,6 +88,9 @@ code navigation. Each worktree keeps its own local index:
   `src/modules/<module>/{model,data,tui,collect,server}`. `model/` is pure.
   Modules never import each other, and each exposes separate per-part files
   (`tui/index.ts`, `server/index.ts`): the TUI and the server never share a file.
+  The one exception is the GUI bundle entry `src/modules/agent-fleet/bundle.ts`,
+  which is the GUI's single model surface and namespaces the Resource Monitor's
+  model under `monitor`.
   `src/modules/resource-monitor/client.ts` sits at that module's root, outside
   the part folders: the subscription client its TUI part mounts. It imports
   `solid-js`, the module's own model and type-only `src/shared/` contracts,
