@@ -164,8 +164,6 @@ describe("the tip's content", () => {
   });
 });
 
-describe("the tip's placement", () => {});
-
 describe("the tip's grace", () => {
   function controller() {
     const ticks = scheduler();
@@ -227,5 +225,3 @@ describe("the tip's grace", () => {
     expect(ctrl.state().open).toBe(false);
   });
 });
-
-describe("the tip node", () => {});

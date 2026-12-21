@@ -53,5 +53,3 @@ describe("lane connector geometry", () => {
     expect(connectors.curvePoints("M 0 0 L 1 1")).toEqual([]);
   });
 });
-
-describe("lane connector layers", () => {});

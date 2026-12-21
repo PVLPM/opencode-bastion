@@ -94,8 +94,6 @@ describe("card-wire geometry", () => {
   });
 });
 
-describe("native card wires", () => {});
-
 describe("card-wire beams", () => {
   it.each([
     { direction: "out", start: [8, -8.5], end: [18.5, 35] },

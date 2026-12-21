@@ -161,8 +161,6 @@ afterEach(async () => {
 
 const OUT: Beam = { id: "out:ses_child:call-a", sessionID: "ses_child", direction: "out" };
 
-describe("shared frame timing", () => {});
-
 describe("the one shared frame loop", () => {
   it("does not arm while idle, hidden or reduced", () => {
     const idle = harness();
