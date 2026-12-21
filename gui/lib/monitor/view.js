@@ -74,6 +74,12 @@ const CPU_WIDTH = 44;
 const MEMORY_WIDTH = 58;
 /** The gap between the two number columns, and around them. */
 const COLUMN_GAP = 6;
+/**
+ * How much room one character of the scale takes at 11 pt. The contract offers no text
+ * measurement, so the column is derived from the longest label's length; 6.4 over-reserves
+ * rather than clipping a peak like `peak 1.2 GB`.
+ */
+const SCALE_CHAR = 6.4;
 
 /**
  * True when every group that has rows is expanded; the one header button then collapses them.
@@ -145,18 +151,35 @@ function columnFigure(ui, key, value, text, style, width) {
 }
 
 /**
+ * The shared width of the scale column: the longest label wins, as 0.2.2's `max-content` grid
+ * column did. Both plots line up on it, and the 60 s axis is indented by it.
+ *
+ * @param {readonly string[]} labels
+ * @returns {number}
+ */
+function scaleWidth(labels) {
+  let longest = 0;
+  for (const label of labels) longest = Math.max(longest, label.length);
+  return Math.ceil(longest * SCALE_CHAR);
+}
+
+/**
  * One series over the shared 60 s axis: the top and bottom rules, three interior vertical rules,
  * then the line, broken where a sample is missing. `chartSegments` is 0.2.2's own geometry, and
  * one path per run draws exactly one polyline per run.
+ *
+ * The scale is its own column on the 34 pt plot row only, as 0.2.2's `grid-row: 2` had it; the
+ * title sits above the plot, not beside the scale.
  *
  * @param {UiLibrary} ui
  * @param {string} title
  * @param {readonly (number | undefined)[]} values
  * @param {string} peak
  * @param {string} label
+ * @param {number} scale
  * @returns {UiNode}
  */
-function plot(ui, title, values, peak, label) {
+function plot(ui, title, values, peak, label, scale) {
   /** @type {CanvasOp[]} */
   const ops = [
     { kind: "line", from: [0, 0.5], to: [WIDTH, 0.5], color: "border-weak", width: 1 },
@@ -194,13 +217,16 @@ function plot(ui, title, values, peak, label) {
   // Assigned after the literal: the anti-slop rule bans "shape" in symbol names, and the
   // contract's own property name is the only one the host reads.
   drawing.shapes = ops;
-  return ui.row({ key: `plot-${title}`, gap: 6, align: "stretch" }, [
-    ui.col({ key: `scale-${title}`, w: 56, justify: "between" }, [
-      ui.text(peak, SCALE, { key: "peak" }),
-      ui.text("0", SCALE, { key: "zero" }),
-    ]),
-    ui.col({ key: `series-${title}`, gap: 2, grow: 1, shrink: true }, [
+  return ui.col({ key: `plot-${title}`, gap: 2 }, [
+    ui.row({ key: `caption-${title}`, gap: COLUMN_GAP, align: "center" }, [
+      ui.box({ key: "scale-space", w: scale, h: 14 }),
       ui.text(title, CAPTION, { key: "title" }),
+    ]),
+    ui.row({ key: `graph-${title}`, gap: COLUMN_GAP, align: "stretch" }, [
+      ui.col({ key: `scale-${title}`, w: scale, h: HEIGHT, justify: "between" }, [
+        ui.text(peak, SCALE, { key: "peak" }),
+        ui.text("0", SCALE, { key: "zero" }),
+      ]),
       ui.canvas(drawing),
     ]),
   ]);
@@ -406,6 +432,7 @@ function buildView(ui, state) {
   };
   const cpu = windowSeries(state.history);
   const ram = memorySeries(state.history);
+  const scale = scaleWidth([peakLabel(cpu), memoryPeakLabel(ram), "0"]);
   const allOpen = everyGroupExpanded(groups, state.expanded);
   const allLabel = allOpen ? "Collapse all groups" : "Expand all groups";
   return ui.frame(
@@ -432,15 +459,23 @@ function buildView(ui, state) {
               size: 12,
               weight: "medium",
             }),
-            plot(ui, "CPU", cpu, peakLabel(cpu), `CPU over the last 60 seconds, ${peakLabel(cpu)}`),
+            plot(
+              ui,
+              "CPU",
+              cpu,
+              peakLabel(cpu),
+              `CPU over the last 60 seconds, ${peakLabel(cpu)}`,
+              scale,
+            ),
             plot(
               ui,
               "RAM",
               ram,
               memoryPeakLabel(ram),
               `RAM over the last 60 seconds, ${memoryPeakLabel(ram)}`,
+              scale,
             ),
-            ui.row({ key: "axis", justify: "between", pl: 62 }, [
+            ui.row({ key: "axis", justify: "between", pl: scale + COLUMN_GAP }, [
               ui.text("60s", CAPTION, { key: "from" }),
               ui.text("now", CAPTION, { key: "to" }),
             ]),

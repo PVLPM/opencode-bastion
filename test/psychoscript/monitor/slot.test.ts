@@ -917,6 +917,37 @@ describe("the session header slot", () => {
     expect(ofKind(body, "progressBar")).toHaveLength(0);
   });
 
+  it("shares one scale column across the plots and indents the axis by it", async () => {
+    const page = await sampledPage();
+    const body = page.renderPopover();
+    const cpu = atKey(body, "scale-CPU");
+    const ram = atKey(body, "scale-RAM");
+
+    // One column for both plots, as 0.2.2's max-content grid column was, on the 34 pt row only.
+    expect(cpu?.props.w).toBe(ram?.props.w);
+    expect(cpu?.props.h).toBe(34);
+    expect(atKey(body, "axis")?.props.pl).toBe(Number(cpu?.props.w) + 6);
+    expect(atKey(body, "caption-CPU")?.children.some((node) => node.props.key === "title")).toBe(
+      true,
+    );
+  });
+
+  it("widens the scale column for a longer peak label", async () => {
+    const zero = harness({ history: [wireSample(1, 0, 0)] });
+    mounted = zero.tasks;
+    zero.render({ active: true });
+    zero.tasks.run(0);
+    await flush();
+    zero.emit(wireSample(2, 0, 0));
+    const zeroWidth = Number(atKey(zero.renderPopover(), "scale-CPU")?.props.w);
+
+    const page = await sampledPage();
+    const bigWidth = Number(atKey(page.renderPopover(), "scale-CPU")?.props.w);
+
+    // `peak 512 MB` needs more room than `peak 0%`: the column follows the longest label.
+    expect(bigWidth).toBeGreaterThan(zeroWidth);
+  });
+
   it("breaks the line into one run per stretch of known samples", async () => {
     // The middle sample has no CPU figure: a hole in the window, never a line through it.
     const page = harness({
