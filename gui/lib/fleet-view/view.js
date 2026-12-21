@@ -1,44 +1,52 @@
 // What Agent Fleet's panel says, for the Rune half: the words a card, the header and the lane strip
-// show, and the memo versions that decide when they are built again. Pure — it
-// takes the view model `lib/fleet/model.js` returns plus the clock and the width a render was given,
-// and returns strings, so a test reads exactly what a card would show without building a node.
+// show, and the memo versions that decide when they are built again. Pure — it takes the view model
+// the bundled model returns (`gui/lib/model.bundle.js`) plus the clock and the width a render was
+// given, and returns strings, so a test reads exactly what a card would show without building a node.
 //
-// Two rules run through it. A value the host does not have stays absent rather than becoming a zero:
-// no usage prints no tokens, an unknown cost prints nothing, and a member's duration exists only
-// while it is live or once it has an end. And the token numbers say their scope, because a session's
-// usage is the last step's counts, not a running total (the model's `usageScope`).
+// The status words are the bundle's (`status-words`), not this file's: there is no local
+// `statusTip`/`statusLabel` layer here any more, and nothing reads one. A value the host does not
+// have stays absent rather than becoming a zero: no usage prints no tokens, an unknown cost prints
+// nothing, and a member's duration exists only while it is live or once it has an end.
 
 const {
-  formatClock,
+  COST_EXPLANATION,
   formatDuration,
   formatElapsed,
-  formatMoney,
-  formatTokenMetric,
   formatTokens,
-} = require("../fleet/format");
-const { statusLabel } = require("../fleet/model");
+  padClockHour,
+  statusLabel,
+} = require("../model.bundle.js");
 
 /**
- * @typedef {import("../fleet/model.js").AgentStatus} AgentStatus
- * @typedef {import("../fleet/model.js").FleetView} FleetView
- * @typedef {import("../fleet/model.js").Member} Member
- * @typedef {import("../fleet/model.js").Money} Money
- * @typedef {import("../fleet/model.js").TokenStats} TokenStats
- * @typedef {import("../fleet/model.js").ChangedFiles} ChangedFiles
- * @typedef {import("../fleet/model.js").Lane} Lane
- * @typedef {import("../fleet/geometry.js").BlockBox} BlockBox
+ * The bundle names its view models only through what it builds, so the types come off the builders
+ * (`live.js` derives its transcript the same way).
+ *
+ * @typedef {typeof import("../model.bundle.js")} ModelBundle
+ * @typedef {ReturnType<ModelBundle["buildFleetRead"]>} FleetView
+ * @typedef {FleetView["root"]} AgentView
+ * @typedef {NonNullable<AgentView["cost"]>} Money
+ * @typedef {NonNullable<AgentView["lines"]>} LineStats
+ * @typedef {ReturnType<ModelBundle["buildLanesRead"]>} LanesView
+ * @typedef {LanesView["lanes"][number]} Lane
+ * @typedef {Lane["blocks"][number]} LaneBlock
  * @typedef {Readonly<{ used: number, limit: number }>} Context
+ * @typedef {Readonly<{ Date: I18nService["Date"], Number: I18nService["Number"] }>} ClockI18n
  */
 
 /** The panel's words for a family with no routed session. */
 const NO_SESSION = "No session.";
+
+/** The token figures' scope, as the header and the cards both say it. */
+const TOKENS_TIP =
+  "Total tokens this session has consumed, including reasoning and cache reads and writes";
+const FAMILY_TOKENS_TIP = "Known family token total for loaded sessions";
 
 /**
  * The root first, then the live children, then the finished ones: the order the panel draws, and the
  * one its header counts.
  *
  * @param {FleetView | undefined} fleet
- * @returns {Member[]}
+ * @returns {AgentView[]}
  */
 function members(fleet) {
   if (fleet === undefined) return [];
@@ -70,83 +78,87 @@ function waitingCount(count) {
 }
 
 /**
- * The status mark's accessible name and tooltip: the safe category only, never a provider's message.
+ * What a member needing you is called for assistive technology: the actionable words, with the
+ * count of them waiting, as the header button's name says them.
  *
- * @param {Member} member
+ * @param {number} count
  * @returns {string}
  */
-function statusTip(member) {
-  if (member.status === "waiting") {
-    return member.statusDetail === undefined ? "Needs you" : `Needs you: ${member.statusDetail}`;
-  }
-  if (member.status === "failed") {
-    return member.errorKind === undefined ? "Failed" : `Failed: ${member.errorKind}`;
-  }
-  return statusLabel(member.status);
+function waitingLabel(count) {
+  return `Go to the next agent that needs you, ${count} waiting`;
 }
 
 /**
- * Row two's activity. A running agent always has one ("Starting…" before its first turn); a waiting
- * one says why; a failed one shows its safe category, which is the one thing it is doing.
+ * What an agent is doing right now, distinct from its task: the live tool description while it
+ * runs, what blocks it while it waits (its `statusDetail` verbatim), and the safe failure
+ * category once it failed — never a provider's message. Finished work has no current activity.
  *
- * @param {Member} member
+ * @param {AgentView} agent
  * @returns {string | undefined}
  */
-function activityOf(member) {
-  if (member.activityLine !== undefined) return member.activityLine;
-  if (member.status === "failed") return statusTip(member);
-  return undefined;
+function activityOf(agent) {
+  switch (agent.status) {
+    case "running":
+      return agent.activity;
+    case "waiting":
+      return agent.statusDetail ?? agent.activity;
+    case "failed":
+      return agent.errorKind === undefined ? agent.statusDetail : `Failed: ${agent.errorKind}`;
+    case "unknown":
+      return agent.statusDetail;
+    case "done":
+      return undefined;
+  }
 }
 
 /**
  * A live member's duration counts up to `now`; a finished one stops at its last activity, and a
  * finished member with no end has no duration at all.
  *
- * @param {Member} member
+ * @param {AgentView} agent
  * @param {number} now
  * @returns {string | undefined}
  */
-function elapsedOf(member, now) {
-  const live = member.status === "running" || member.status === "waiting";
-  return formatElapsed(member.startedAt, member.endedAt, now, live);
+function elapsedOf(agent, now) {
+  const live = agent.status === "running" || agent.status === "waiting";
+  return formatElapsed(agent.startedAt, agent.endedAt, now, live);
 }
 
 /**
- * The card's accessible name. A missing agent name or title is left out rather than invented, so a
- * bare session reads as one.
+ * The card's accessible name: who it is, what it is called, and its status word. A missing title
+ * is left out rather than invented, so a bare session reads as one.
  *
- * @param {Member} member
+ * @param {AgentView} agent
  * @returns {string}
  */
-function openLabel(member) {
-  const parts = [];
-  if (member.agentName !== undefined) parts.push(member.agentName);
-  if (member.title !== undefined) parts.push(member.title);
-  return `Open ${parts.length === 0 ? "session" : parts.join(", ")}, ${member.statusLabel}`;
+function openLabel(agent) {
+  const subject = agent.title === undefined ? agent.agent : `${agent.agent}, ${agent.title}`;
+  return `Open ${subject}, ${statusLabel(agent.status)}`;
 }
 
 /**
- * @param {number} total
- * @returns {string}
- */
-function tokensTip(total) {
-  return `Last step: ${formatTokenMetric(total)}. Not a session total.`;
-}
-
-/**
- * @param {number} total
- * @returns {string}
- */
-function familyTokensTip(total) {
-  return `Known family total for its last step: ${formatTokenMetric(total)}. Not a session total.`;
-}
-
-/**
+ * The cost's tooltip, for a card and for the header alike: the bundle's one explanation of what a
+ * figure that mixes the host's recorded cost with list-price estimates may claim.
+ *
  * @param {Money} money
  * @returns {string}
  */
 function moneyTip(money) {
-  return `Reported for the session and its subagents: ${formatMoney(money)}`;
+  void money;
+  return COST_EXPLANATION;
+}
+
+/**
+ * The context summary the ring and the details share: the share, then the two numbers it came
+ * from. Nothing when the limit is unknown or zero, or nothing has been used.
+ *
+ * @param {Context} context
+ * @returns {string | undefined}
+ */
+function contextSummaryOf(context) {
+  if (context.limit <= 0 || context.used <= 0) return undefined;
+  const percent = Math.round(Math.min(100, (Math.max(0, context.used) / context.limit) * 100));
+  return `${percent}% · ${formatTokens(context.used)} of ${formatTokens(context.limit)}`;
 }
 
 /**
@@ -158,40 +170,88 @@ function contextPercent(context) {
 }
 
 /**
- * The context ring's name: the share, then the two numbers it came from.
+ * The ring's tooltip: the summary under its name.
  *
  * @param {Context} context
  * @returns {string}
  */
 function contextTip(context) {
-  const used = formatTokens(context.used);
-  return `Context ${contextPercent(context)}%: ${used} of ${formatTokens(context.limit)} tokens, from the last step`;
+  const summary = contextSummaryOf(context);
+  return summary === undefined ? "" : `Context ${summary}`;
 }
 
 /**
- * The line counts and the file count behind them, as the card's row-two counters read.
+ * The ring's accessible name: the share spelled out, then the two numbers in tokens.
  *
- * @param {ChangedFiles} changed
+ * @param {Context} context
  * @returns {string}
  */
-function filesTip(changed) {
-  const files = changed.files.length;
-  const counted = `${files} ${files === 1 ? "file" : "files"} changed`;
-  return `${counted}: ${changed.added} lines added, ${changed.removed} removed`;
+function contextLabel(context) {
+  return `Context ${contextPercent(context)} percent: ${formatTokens(context.used)} of ${formatTokens(context.limit)} tokens`;
 }
 
 /**
- * A lane block's tooltip: who ran it, how it ended, when it started, how long it took and the prompt
- * it answered. This is one of the two places prompt text is allowed (the other is the lane label).
+ * The changed lines and the file count behind them, as the card's counters read in their name —
+ * with the truncation said aloud, because a partial listing is not the whole diff.
+ *
+ * @param {LineStats} lines
+ * @returns {string}
+ */
+function filesLabel(lines) {
+  const files = `${lines.files} ${lines.files === 1 ? "file" : "files"}`;
+  return `${lines.added} lines added, ${lines.removed} removed, ${files}${lines.truncated ? ", partial" : ""}`;
+}
+
+/**
+ * The diff counters' tooltip: what the counts are, and — for a truncated listing — that
+ * overlapping edits can appear in more than one agent.
+ *
+ * @param {boolean} truncated
+ * @returns {string}
+ */
+function diffTip(truncated) {
+  return truncated
+    ? "Session file diff — partial: the directory listing was truncated. Overlapping edits can appear in more than one agent."
+    : "Session file diff — overlapping edits can appear in more than one agent.";
+}
+
+/**
+ * One instant as the interface language writes clocks (U3): the host's `I18n.Date` with the hour
+ * padded the way 0.2.2's own formatter padded it, in that language's digits. A host with no
+ * `I18n` falls back to the fixed 24-hour clock — the one fallback the design names, never a guess
+ * at a locale.
+ *
+ * @param {ClockI18n | undefined} i18n
+ * @param {number} ms
+ * @returns {string}
+ */
+function clockText(i18n, ms) {
+  if (!Number.isFinite(ms)) return "";
+  if (i18n !== undefined && i18n.Date !== undefined && i18n.Number !== undefined) {
+    const hour = new Date(ms).getHours();
+    return padClockHour(
+      i18n.Date(ms, "time"),
+      [i18n.Number(hour % 12 || 12), i18n.Number(hour)],
+      i18n.Number(0),
+    );
+  }
+  const at = new Date(ms);
+  const pad = (/** @type {number} */ value) => String(value).padStart(2, "0");
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+/**
+ * A lane block's tooltip: who ran it, how it ended, when it started, how long it took and the
+ * prompt it answered. This is one of the two places prompt text is allowed (the other is the lane
+ * label); the lanes tip itself is T5b's.
  *
  * @param {Lane} lane
- * @param {BlockBox} block
+ * @param {LaneBlock} block
+ * @param {ClockI18n | undefined} i18n
  * @returns {string}
  */
-function blockTip(lane, block) {
-  const parts = [];
-  if (lane.agent !== undefined) parts.push(lane.agent);
-  parts.push(statusLabel(block.status), formatClock(block.start));
+function blockTip(lane, block, i18n) {
+  const parts = [lane.agent, statusLabel(block.status), clockText(i18n, block.start)];
   parts.push(
     block.end === undefined
       ? "no end recorded"
@@ -211,82 +271,44 @@ function scheme(dark) {
 }
 
 /**
- * Every field of one card, plus the second its duration reads and the scheme its tokens resolve in.
- * A card draws nothing the model does not carry, so serializing the member covers exactly what its
- * subtree reads.
+ * Every field of one card, plus the second a live duration reads, the scheme its tokens resolve in,
+ * and whether its details are open and have ever been opened. A finished card's version stays still
+ * while a sibling's clock advances. Serializing the agent covers exactly what its subtree reads.
  *
- * @param {Member} member
+ * @param {AgentView} agent
  * @param {number} now
  * @param {boolean} dark
  * @param {number} width
+ * @param {boolean} detailsOpen
+ * @param {boolean} detailsRevealed
  * @returns {string}
  */
-function memberVersion(member, now, dark, width) {
-  return `${JSON.stringify(member)}:${Math.floor(now / 1000)}:${scheme(dark)}:${width}`;
-}
-
-/**
- * @param {Money | undefined} money
- * @returns {string}
- */
-function moneyKey(money) {
-  return money === undefined ? "none" : String(money.usd);
-}
-
-/**
- * What the header draws: the counts, the family totals and the width its narrow form depends on.
- *
- * @param {FleetView | undefined} fleet
- * @param {boolean} dark
- * @param {number} width
- * @returns {string}
- */
-function headVersion(fleet, dark, width) {
-  if (fleet === undefined) return `none:${scheme(dark)}:${width}`;
-  const all = members(fleet);
-  let running = 0;
-  let waiting = 0;
-  for (const member of all) {
-    if (member.status === "running") running += 1;
-    if (member.status === "waiting") waiting += 1;
-  }
-  const tokens = fleet.latestStepTokens === undefined ? "none" : fleet.latestStepTokens;
-  return `${all.length}:${running}:${waiting}:${tokens}:${moneyKey(fleet.totalCost)}:${scheme(dark)}:${width}`;
-}
-
-/**
- * What the lane strip draws: the blocks and their labels, the second the now line sits at, and the
- * width the track is measured for.
- *
- * @param {FleetView | undefined} fleet
- * @param {number} now
- * @param {boolean} dark
- * @param {number} width
- * @returns {string}
- */
-function lanesVersion(fleet, now, dark, width) {
-  if (fleet === undefined) return `none:${scheme(dark)}:${width}`;
-  return `${JSON.stringify(fleet.lanes)}:${Math.floor(now / 1000)}:${scheme(dark)}:${width}`;
+function memberVersion(agent, now, dark, width, detailsOpen, detailsRevealed) {
+  const live = agent.status === "running" || agent.status === "waiting";
+  const second = live ? Math.floor(now / 1000) : 0;
+  return `${JSON.stringify(agent)}:${second}:${scheme(dark)}:${width}:${detailsOpen ? 1 : 0}${detailsRevealed ? 1 : 0}`;
 }
 
 module.exports = {
+  FAMILY_TOKENS_TIP,
   NO_SESSION,
+  TOKENS_TIP,
   activityOf,
   blockTip,
+  clockText,
+  contextLabel,
   contextPercent,
+  contextSummaryOf,
   contextTip,
+  diffTip,
   elapsedOf,
   familyCount,
-  familyTokensTip,
-  filesTip,
-  headVersion,
-  lanesVersion,
+  filesLabel,
   memberVersion,
   members,
   moneyTip,
   openLabel,
   runningCount,
-  statusTip,
-  tokensTip,
   waitingCount,
+  waitingLabel,
 };

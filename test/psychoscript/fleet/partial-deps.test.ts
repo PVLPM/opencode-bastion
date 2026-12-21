@@ -141,16 +141,46 @@ function register(deps: FleetDeps): Registered {
   const ctx: StubContext = {
     CreateSignal: () => ({ Fire: () => undefined, Version: () => 0 }),
     GetService: (name: string) => {
+      const connection = { Connected: true, Disconnect: () => undefined };
+      const signal = { Connect: () => connection };
       if (name === "Server") {
-        return { Connected: { Connect: () => ({ Connected: true, Disconnect: () => undefined }) } };
+        return {
+          Connected: signal,
+          OnEvent: () => signal,
+          RpcAsync: async () => ({ ok: false, status: 404 }),
+          RequestAsync: async () => ({ ok: false, status: 404, json: undefined }),
+          Resource: () => ({ status: "loading", json: undefined }),
+          Invalidate: () => undefined,
+        };
       }
-      if (name === "System") return { Now: () => 0 };
-      if (name === "Layout") return { Narrow: () => false, OpenPanel: () => undefined };
+      if (name === "System") return { Now: () => 0, RandomId: () => "token-1" };
+      if (name === "Layout")
+        return { Narrow: () => false, OpenPanel: () => undefined, Focus: () => undefined };
       if (name === "Tabs") return { Open: () => undefined };
-      if (name === "Sessions") return { Routed: () => null, List: () => [] };
-      if (name === "Models") return { Get: () => null };
-      if (name === "Timeline") return { Turns: () => null };
-      if (name === "Diff") return { Summary: () => null, Files: () => null };
+      if (name === "Sessions")
+        return {
+          Routed: () => null,
+          List: () => [],
+          Get: () => null,
+          Changed: signal,
+          RoutedChanged: signal,
+        };
+      if (name === "Models") return { Changed: signal };
+      if (name === "Store")
+        return {
+          Memory: <Value>(_name: string, initial: Value) => ({
+            Get: () => initial,
+            Set: () => undefined,
+            Version: () => 0,
+            Changed: signal,
+          }),
+        };
+      if (name === "App")
+        return {
+          VisibilityChanged: signal,
+          HostWindowClosed: signal,
+          HostWindowCount: () => 1,
+        };
       return { Warn: () => undefined };
     },
     Disposing: { Connect: () => ({ Connected: true, Disconnect: () => undefined }) },

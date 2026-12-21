@@ -1,0 +1,247 @@
+// The lanes tip's own arithmetic and its one timer. The tip is a pinned node of ours — never the
+// host's tooltip, whose card is inert and cannot be travelled into — so its placement is ours too:
+// from the block's own geometry and the plot's scroll offset, kept inside the lanes region, with
+// no measuring at runtime and no drag fraction ever read.
+//
+// The grace is 0.2.2's single timer: entering a block opens the tip, leaving starts 250 ms,
+// re-entering cancels, entering the tip itself cancels, and keyboard focus owns the tip outright
+// — hover neither steals it nor starts its timer while focus holds it. Collapsing the region or
+// losing the family closes it at once, with no timer. T5b drives this from the lane blocks; this
+// slice proves the arithmetic and the timer on synthetic geometry.
+
+/**
+ * @typedef {Readonly<{ left: number, top: number, width: number, height: number }>} BlockGeom
+ * @typedef {Readonly<{ width: number, height: number }>} RegionGeom
+ * @typedef {Readonly<{ left: number, top: number, above: boolean, w: number, h: number }>} Placement
+ * @typedef {Readonly<{
+ *   after: (seconds: number, run: () => void) => TaskHandle,
+ *   stop: (handle: TaskHandle) => void,
+ *   onChange: () => void,
+ * }>} TipDeps
+ * @typedef {Readonly<{
+ *   open: boolean,
+ *   placement: Placement | undefined,
+ *   owner: "hover" | "focus" | undefined,
+ * }>} TipState
+ */
+
+/** The tip's fixed width, as 0.2.2 drew it. */
+const TIP_WIDTH = 340;
+/** The leave grace, in the host scheduler's seconds: 250 ms. */
+const GRACE_SECONDS = 0.25;
+
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * The tip's height for a content of `rows` lines: its padding plus one line per row.
+ *
+ * @param {number} rows
+ * @returns {number}
+ */
+function tipHeightForRows(rows) {
+  return 8 + 18 * Math.max(0, rows);
+}
+
+/**
+ * Where the tip pins for one block. `scrollX` is the plot's own scroll offset — its `onScroll.x`,
+ * kept within its `maxX` by the caller and advanced by its deltas — so the block's left edge is
+ * read where it sits on screen, then kept inside the region. Above the block when there is room,
+ * else below it, and always inside the region at both edges.
+ *
+ * @param {BlockGeom} block
+ * @param {RegionGeom} region
+ * @param {number} tipHeight
+ * @param {number} scrollX
+ * @returns {Placement}
+ */
+function tipPlacement(block, region, tipHeight, scrollX) {
+  const left = clamp(block.left - scrollX, 0, Math.max(0, region.width - TIP_WIDTH));
+  const aboveTop = block.top - tipHeight;
+  const above = aboveTop >= 0;
+  const wanted = above ? aboveTop : block.top + block.height;
+  const top = clamp(wanted, 0, Math.max(0, region.height - tipHeight));
+  return { left, top, above, w: TIP_WIDTH, h: tipHeight };
+}
+
+/**
+ * The tip's owner and its one grace timer. `enter`/`focus` open it at a placement, `leave` starts
+ * the grace (hover only — focus owns the tip), `enterTip` cancels a running grace, and `close`
+ * ends it now.
+ *
+ * @param {TipDeps} deps
+ * @returns {Readonly<{
+ *   enter: (placement: Placement) => void,
+ *   leave: () => void,
+ *   enterTip: () => void,
+ *   focus: (placement: Placement) => void,
+ *   releaseFocus: () => void,
+ *   place: (placement: Placement) => void,
+ *   close: () => void,
+ *   state: () => TipState,
+ * }>}
+ */
+function createTipController(deps) {
+  /** @type {Placement | undefined} */
+  let placement = undefined;
+  /** @type {"hover" | "focus" | undefined} */
+  let owner = undefined;
+  /** @type {TaskHandle | null} */
+  let handle = null;
+
+  /** @returns {void} */
+  function cancel() {
+    if (handle !== null) deps.stop(handle);
+    handle = null;
+  }
+
+  /**
+   * @param {Placement} next
+   * @param {"hover" | "focus"} by
+   * @returns {void}
+   */
+  function open(next, by) {
+    cancel();
+    owner = by;
+    placement = next;
+    deps.onChange();
+  }
+
+  return {
+    /**
+     * @param {Placement} next
+     * @returns {void}
+     */
+    enter(next) {
+      // Focus owns the tip: a pointer entering another block neither steals it nor moves it.
+      if (owner === "focus") return;
+      open(next, "hover");
+    },
+    /**
+     * @returns {void}
+     */
+    leave() {
+      if (owner !== "hover" || placement === undefined) return;
+      cancel();
+      handle = deps.after(GRACE_SECONDS, () => {
+        handle = null;
+        owner = undefined;
+        placement = undefined;
+        deps.onChange();
+      });
+    },
+    /**
+     * @returns {void}
+     */
+    enterTip() {
+      cancel();
+    },
+    /**
+     * @param {Placement} next
+     * @returns {void}
+     */
+    focus(next) {
+      open(next, "focus");
+    },
+    /**
+     * @returns {void}
+     */
+    releaseFocus() {
+      if (owner !== "focus") return;
+      cancel();
+      owner = undefined;
+      placement = undefined;
+      deps.onChange();
+    },
+    /**
+     * Re-place the open tip — a scroll or a resize moved the block under it.
+     *
+     * @param {Placement} next
+     * @returns {void}
+     */
+    place(next) {
+      if (placement === undefined) return;
+      placement = next;
+      deps.onChange();
+    },
+    /**
+     * Collapsing the region or losing the family: closed outright, no timer.
+     *
+     * @returns {void}
+     */
+    close() {
+      const was = placement !== undefined;
+      cancel();
+      owner = undefined;
+      placement = undefined;
+      if (was) deps.onChange();
+    },
+    /**
+     * @returns {TipState}
+     */
+    state() {
+      return { open: placement !== undefined, placement, owner };
+    },
+  };
+}
+
+const TIP_BOX = Object.freeze({
+  w: TIP_WIDTH,
+  pad: 8,
+  gap: 4,
+  radius: 8,
+  border: "border-weak",
+  fill: "surface-1",
+  shadow: "raised",
+  scrollY: true,
+});
+const TIP_LINE = Object.freeze({ size: 11, color: "text-base" });
+
+/**
+ * The pinned tip node itself: a named region a sibling of the plot draws, out of flow at its
+ * placement, scrolling its long text, takeable by the keyboard only while it scrolls, and
+ * Escape its way out. T5b mounts it; the node is spelled here so its shape has one home.
+ *
+ * @param {UiLibrary} ui
+ * @param {Placement} placement
+ * @param {readonly string[]} lines
+ * @param {Readonly<{ scrolls: boolean, onHover: (entered: boolean) => void, onEscape: () => void }>} at
+ * @returns {UiNode}
+ */
+function tipNode(ui, placement, lines, at) {
+  return ui.frame(
+    TIP_BOX,
+    {
+      key: "tip",
+      role: "region",
+      label: "Execution details",
+      pin: { left: placement.left, top: placement.top },
+      h: placement.h,
+      focusable: at.scrolls,
+      keys: ["Escape"],
+      onHover: (event) => {
+        at.onHover(event.entered === true);
+      },
+      onKey: () => {
+        at.onEscape();
+      },
+    },
+    lines.map((line, index) => ui.text(line, TIP_LINE, { key: `line-${index}` })),
+  );
+}
+
+module.exports = {
+  GRACE_SECONDS,
+  TIP_WIDTH,
+  createTipController,
+  tipHeightForRows,
+  tipNode,
+  tipPlacement,
+};

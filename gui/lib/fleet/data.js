@@ -232,6 +232,18 @@ function stampOf(message) {
 }
 
 /**
+ * The folder a location names, or nothing when it names none: absent, `null`, and directory-less
+ * locations all read as nothing, parsed once here at the boundary the answers arrive by.
+ *
+ * @param {PublicLocation | null | undefined} location
+ * @returns {string | undefined}
+ */
+function directoryOf(location) {
+  const directory = location?.directory;
+  return Object.prototype.toString.call(directory) === "[object String]" ? directory : undefined;
+}
+
+/**
  * One session's record from a `Session.Info` answer: the same fields, with the location narrowed to
  * the folder and the revert mark normalised to "none" when the server leaves it out. A location the
  * answer does not carry — absent, `null`, or without a string directory — narrows to nothing: the
@@ -241,15 +253,14 @@ function stampOf(message) {
  * @returns {Member}
  */
 function memberOf(info) {
-  const directory = info.location?.directory;
+  const directory = directoryOf(info.location);
   return {
     id: info.id,
     parentID: info.parentID,
     title: info.title,
     agent: info.agent,
     model: info.model,
-    location:
-      Object.prototype.toString.call(directory) === "[object String]" ? { directory } : undefined,
+    location: directory === undefined ? undefined : { directory },
     cost: info.cost,
     tokens: info.tokens,
     time: { created: info.time.created, updated: info.time.updated, idle: info.time.idle },
@@ -688,8 +699,9 @@ function createFleetData(ctx, spawn) {
   function catalogOf(path, location) {
     // A record with no folder to name has no catalog: absent, `null` and directory-less locations
     // all read as nothing here, the one place the reads share.
-    if (Object.prototype.toString.call(location?.directory) !== "[object String]") return undefined;
-    const query = "?location[directory]=" + encodeURIComponent(location.directory);
+    const directory = directoryOf(location);
+    if (directory === undefined) return undefined;
+    const query = "?location[directory]=" + encodeURIComponent(directory);
     return listAt(path + query, epoch + ":catalog:" + catalogVersion);
   }
 

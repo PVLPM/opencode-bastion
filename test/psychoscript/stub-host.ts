@@ -91,7 +91,13 @@ export interface StubSession {
   readonly parentId: string | undefined;
   readonly serverId: string;
   readonly directory: string;
+  readonly title?: string | undefined;
+  readonly agent?: string | undefined;
   readonly busy: boolean;
+  /** The detailed state the record-level pill derivation reads (`Session.status`, since 1.15). */
+  readonly status?: string | undefined;
+  readonly version?: number | undefined;
+  readonly created?: number | undefined;
   readonly messagesVersion: number;
 }
 
@@ -121,6 +127,18 @@ interface StoreService {
 
 interface SystemService {
   readonly RandomId: () => string;
+  readonly Now: () => number;
+}
+
+/** `Tabs.Open` as the panel calls it: the session to show, and nothing else this stub records. */
+interface TabsService {
+  readonly Open: (spec: Readonly<{ sessionId: string }>) => void;
+}
+
+/** The slice of `I18n` the fleet view reads: the app's own clock and digits, in the test's locale. */
+interface I18nService {
+  readonly Date: (ms: number, style: string) => string;
+  readonly Number: (value: number) => string;
 }
 
 interface ServerService {
@@ -150,7 +168,8 @@ interface ConsoleService {
 
 interface LayoutService {
   readonly Narrow: () => boolean;
-  readonly OpenPanel: () => void;
+  readonly OpenPanel: (panelId: string, options?: Readonly<{ sessionId?: string }>) => void;
+  readonly Focus: (key: string) => void;
 }
 
 interface AppService {
@@ -168,7 +187,9 @@ type Service =
   | SessionsService
   | ModelsService
   | StoreService
-  | SystemService;
+  | SystemService
+  | TabsService
+  | I18nService;
 
 interface ScriptSignal {
   readonly Fire: () => void;
@@ -178,6 +199,62 @@ interface ScriptSignal {
 /** The one field a panel, pill, slot or settings page spec gives the stub. */
 interface IdSpec {
   readonly id: string;
+}
+
+/** One node a render built, as far as the stub's own types name it. */
+interface StubNodeLike {
+  readonly kind: string;
+}
+
+/** What a panel render is handed first: the theme, the motion, and the memo. */
+interface PanelViewStub {
+  readonly dark: boolean;
+  readonly reducedMotion: boolean;
+  readonly Memo: (
+    key: string,
+    version: string | number | boolean | null | undefined,
+    build: () => StubNodeLike | null,
+  ) => StubNodeLike | null;
+}
+
+/** What a panel render is handed second: the routed session and the pane's own width. */
+interface PanelPropsStub {
+  readonly sessionId: string;
+  readonly directory: string;
+  readonly active: boolean;
+  readonly placement: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A panel spec as registered, fields beyond `id` read by the panel's own tests through a cast. */
+interface PanelSpec extends IdSpec {
+  readonly title?: string;
+  readonly description?: string;
+  readonly launcher?: boolean;
+  readonly enabled?: () => boolean;
+  readonly onClose?: () => void;
+  readonly render?: (view: PanelViewStub, props: PanelPropsStub) => StubNodeLike | null | undefined;
+}
+
+/** What a composer pill is handed: the session its composer sits above. */
+interface PillPropsStub {
+  readonly sessionId: string;
+  readonly directory: string;
+}
+
+/** What a pill's `show` answers: the capsule's line, or nothing to show. */
+interface PillViewStub {
+  readonly label: string;
+  readonly icon?: string;
+  readonly tone?: string;
+  readonly title?: string;
+}
+
+/** A pill spec as registered, its callbacks read by the pill's own tests through a cast. */
+interface PillSpec extends IdSpec {
+  readonly show?: (props: PillPropsStub) => PillViewStub | null | undefined;
+  readonly run?: (props: PillPropsStub) => void;
 }
 
 interface CommandSpec {
@@ -196,8 +273,8 @@ type ContributionKind = "command" | "menuItem" | "panel" | "pill" | "settingsPag
 type RecordedContribution =
   | Readonly<{ kind: "command"; spec: CommandSpec }>
   | Readonly<{ kind: "menuItem"; spec: MenuItemSpec }>
-  | Readonly<{ kind: "panel"; spec: IdSpec }>
-  | Readonly<{ kind: "pill"; spec: IdSpec }>
+  | Readonly<{ kind: "panel"; spec: PanelSpec }>
+  | Readonly<{ kind: "pill"; spec: PillSpec }>
   | Readonly<{ kind: "settingsPage"; spec: IdSpec }>
   | Readonly<{ kind: "slot"; spec: IdSpec }>;
 
@@ -234,6 +311,14 @@ export interface StubOptions {
    * reports another window's write: asynchronously, once the writing window's own frame is done.
    */
   readonly holdStoreChanged?: boolean;
+  /** The instant `System.Now()` answers, until `setNow` moves it: the panel's own clock. */
+  readonly now?: number;
+  /**
+   * The `prices.table` answer's body, pruned to the asked providers by the stub as the server
+   * prunes it: `{ [providerID]: { models: { [modelID]: { cost: {...} } } } }`. Absent, the call
+   * refuses, as an outage does.
+   */
+  readonly prices?: Json | undefined;
 }
 
 /** A held `settings.get`: it answers when the test says how it ends, and only then. */
@@ -255,6 +340,24 @@ export interface StubHost {
   readonly kinds: () => ReadonlyArray<ContributionKind>;
   readonly command: () => CommandSpec | undefined;
   readonly menuItem: () => MenuItemSpec | undefined;
+  /** The panel spec this window registered, as it was handed over. */
+  readonly panel: () => PanelSpec | undefined;
+  /** The composer pill spec this window registered, as it was handed over. */
+  readonly pill: () => PillSpec | undefined;
+  /** Every session id `Tabs.Open` was asked to show, in order. */
+  readonly openedTabs: () => ReadonlyArray<string>;
+  /** Every `Layout.OpenPanel` call, with the session it named, in order. */
+  readonly openedPanels: () => ReadonlyArray<
+    Readonly<{ panelId: string; sessionId: string | undefined }>
+  >;
+  /** Every key `Layout.Focus` was asked to move the keyboard to, in order. */
+  readonly focusedKeys: () => ReadonlyArray<string>;
+  /** Every `Server.RpcAsync` call's method and input, in order. */
+  readonly rpcCalls: () => ReadonlyArray<Readonly<{ method: string; input: Json | undefined }>>;
+  /** Moves `System.Now()` to `ms`: the test's own passage of time. */
+  readonly setNow: (ms: number) => void;
+  /** Sets what `Layout.Narrow()` answers from now on. */
+  readonly setNarrow: (on: boolean) => void;
   /** How many `settings.get` calls reached the server. */
   readonly reads: () => number;
   /** The warning lines the plugin wrote, in order. */
@@ -315,9 +418,24 @@ export interface StubHost {
 
 const SETTINGS_CHANGED = "rpc.opencode-bastion.settings.changed";
 
+/** A plain JSON object, parsed at this boundary the way `gui/` parses its own answers. */
+export function isJsonRecord(value: Json | undefined): value is Readonly<Record<string, Json>> {
+  return Object.prototype.toString.call(value) === "[object Object]";
+}
+
+/** A JSON string, by the same boundary parse. */
+export function isJsonString(value: Json | undefined): value is string {
+  return Object.prototype.toString.call(value) === "[object String]";
+}
+
 export function createStubHost(options: StubOptions): StubHost {
   const platform: Platform = options.platform ?? "linux";
-  const narrow = options.narrow ?? false;
+  let narrow = options.narrow ?? false;
+  let nowMs = options.now ?? Date.now();
+  const openedTabs: string[] = [];
+  const openedPanels: Array<Readonly<{ panelId: string; sessionId: string | undefined }>> = [];
+  const focusedKeys: string[] = [];
+  const rpcLog: Array<Readonly<{ method: string; input: Json | undefined }>> = [];
   const stored: Settings = options.settings;
   const contributions: RecordedContribution[] = [];
   const logs: string[] = [];
@@ -476,9 +594,24 @@ export function createStubHost(options: StubOptions): StubHost {
     // The method name is a string on purpose: a rename in gui/lib/rpc.js then answers 404 here
     // instead of matching silently, so drift fails loudly. Only the settings read answers; every
     // other method is one this stub host does not have.
-    RpcAsync: async (_rpcId, method) => {
+    RpcAsync: async (_rpcId, method, input) => {
       rpcCalled.push(method);
+      rpcLog.push({ method, input });
       if (method === "settings.get") return read();
+      if (method === "prices.table") {
+        const body = options.prices;
+        if (!isJsonRecord(body)) return { ok: false, status: 503 };
+        const providers = isJsonRecord(input) ? input["providers"] : undefined;
+        const table: Record<string, Json> = {};
+        if (Array.isArray(providers)) {
+          for (const provider of providers) {
+            if (!isJsonString(provider)) continue;
+            const entry = body[provider];
+            if (entry !== undefined) table[provider] = entry;
+          }
+        }
+        return { ok: true, status: 200, json: { table } };
+      }
       return { ok: false, status: 404 };
     },
     RequestAsync: async (method, path) => {
@@ -542,6 +675,21 @@ export function createStubHost(options: StubOptions): StubHost {
       serial += 1;
       return `token-${serial}`;
     },
+    Now: () => nowMs,
+  };
+
+  const TabsService: TabsService = {
+    Open: (spec) => {
+      openedTabs.push(spec.sessionId);
+    },
+  };
+
+  const I18nService: I18nService = {
+    Date: (ms) =>
+      new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
+        new Date(ms),
+      ),
+    Number: (value) => new Intl.NumberFormat(undefined).format(value),
   };
 
   const ctx: StubContext = {
@@ -586,7 +734,18 @@ export function createStubHost(options: StubOptions): StubHost {
           },
         };
       }
-      if (name === "Layout") return { Narrow: () => narrow, OpenPanel: () => undefined };
+      if (name === "Layout")
+        return {
+          Narrow: () => narrow,
+          OpenPanel: (panelId: string, opts?: Readonly<{ sessionId?: string }>) => {
+            openedPanels.push({ panelId, sessionId: opts?.sessionId });
+          },
+          Focus: (key: string) => {
+            focusedKeys.push(key);
+          },
+        };
+      if (name === "Tabs") return TabsService;
+      if (name === "I18n") return I18nService;
       if (name === "App") {
         return {
           Platform: platform,
@@ -609,6 +768,26 @@ export function createStubHost(options: StubOptions): StubHost {
     kinds: () => contributions.map((contribution) => contribution.kind),
     command: commandSpec,
     menuItem: menuItemSpec,
+    panel: () => {
+      for (const contribution of contributions)
+        if (contribution.kind === "panel") return contribution.spec;
+      return undefined;
+    },
+    pill: () => {
+      for (const contribution of contributions)
+        if (contribution.kind === "pill") return contribution.spec;
+      return undefined;
+    },
+    openedTabs: () => openedTabs,
+    openedPanels: () => openedPanels,
+    focusedKeys: () => focusedKeys,
+    rpcCalls: () => rpcLog,
+    setNow: (ms) => {
+      nowMs = ms;
+    },
+    setNarrow: (on) => {
+      narrow = on;
+    },
     reads: () => reads,
     logs: () => logs,
     causes: () => causes,

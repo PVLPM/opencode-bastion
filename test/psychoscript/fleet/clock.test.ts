@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 interface ClockState {
   readonly enabled: boolean;
   readonly drawing: boolean;
+  readonly visible: boolean;
   readonly live: number;
 }
 
@@ -79,21 +80,34 @@ describe("the clock's rule", () => {
     readonly state: ClockState;
     readonly wants: boolean;
   }> = [
-    { name: "everything on", state: { enabled: true, drawing: true, live: 1 }, wants: true },
-    { name: "the module is off", state: { enabled: false, drawing: true, live: 2 }, wants: false },
+    {
+      name: "everything on",
+      state: { enabled: true, drawing: true, visible: true, live: 1 },
+      wants: true,
+    },
+    {
+      name: "the module is off",
+      state: { enabled: false, drawing: true, visible: true, live: 2 },
+      wants: false,
+    },
     {
       name: "the tab is not selected",
-      state: { enabled: true, drawing: false, live: 2 },
+      state: { enabled: true, drawing: false, visible: true, live: 2 },
+      wants: false,
+    },
+    {
+      name: "the window is hidden",
+      state: { enabled: true, drawing: true, visible: false, live: 2 },
       wants: false,
     },
     {
       name: "nothing is running or waiting",
-      state: { enabled: true, drawing: true, live: 0 },
+      state: { enabled: true, drawing: true, visible: true, live: 0 },
       wants: false,
     },
     {
       name: "the panel is closed and nothing waits",
-      state: { enabled: false, drawing: false, live: 0 },
+      state: { enabled: false, drawing: false, visible: false, live: 0 },
       wants: false,
     },
   ];

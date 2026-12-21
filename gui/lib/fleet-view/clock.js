@@ -7,9 +7,11 @@
 // reads the wall clock: the redraw reads `System.Now()` itself.
 
 /**
- * The three conditions of the wake, as the panel's render reads them.
+ * The four conditions of the wake, as the panel's render reads them: the module on, the panel's
+ * tab selected (`PanelProps.active`), the window itself shown (the last `App.VisibilityChanged`),
+ * and a member still live for the elapsed times to advance.
  *
- * @typedef {Readonly<{ enabled: boolean, drawing: boolean, live: number }>} ClockState
+ * @typedef {Readonly<{ enabled: boolean, drawing: boolean, visible: boolean, live: number }>} ClockState
  */
 
 /**
@@ -21,7 +23,7 @@
  * @returns {boolean}
  */
 function clockWanted(state) {
-  return state.enabled && state.drawing && state.live > 0;
+  return state.enabled && state.drawing && state.visible && state.live > 0;
 }
 
 /**

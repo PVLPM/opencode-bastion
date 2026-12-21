@@ -1,177 +1,108 @@
-// Agent Fleet's two homes in a session: the side panel that draws the routed session's family, and
-// the pill above the composer that says how it is doing and opens the panel. The panel key, title and
-// pill id are fixed here so the command and the menu item address the same panel.
+// Agent Fleet's shell in a session: the side panel that draws the routed session's family. The
+// data half is `lib/fleet/`'s — `data.js` reads the family from the server, `live.js` projects
+// the session events onto it, `prices.js` asks for list prices once per mount — and the bundled
+// model (`lib/model.bundle.js`) derives every value the panel shows. This file only mounts those
+// halves in their order, keeps the panel's presentation state, and draws the shell: the header,
+// the cards, and the seam where the lanes region mounts (T5b's).
 //
-// The data half is `lib/fleet/`'s, unchanged: `collect.js` reads the host services it is given,
-// `model.js` turns that snapshot into the view model, `geometry.js` places the lane blocks at a `now`
-// this module passes in. This file only decides what to collect, when to redraw and how to draw it.
+// Mounting (once per panel mount, in this order):
+//   createFleetData(ctx, task.spawn) -> createFleetLive(ctx, data, task.defer, beams.push)
+//   -> data.start(), live.start() — then the panel renders from `live.fleet` only.
 //
 // Three rules the ports of this module have always kept, restated where they are made:
-// - The one-second clock runs only while it can be seen to matter (`lib/fleet-view/clock.js`).
+// - The one-second clock runs only while the tab is selected, the window is shown, and a member
+//   is live (`lib/fleet-view/clock.js`).
 // - A value the host does not report is drawn as nothing at all, never as a zero.
-// - The token figures say "last step": a session's usage is the last step's counts, not a total.
+// - While the window is hidden the live layer still receives its events one by one, but the view
+//   does not rebuild: the memo version reads the last version seen while visible, and showing the
+//   window again rebuilds exactly once.
 //
-// Styles are the contract's semantic tokens and plain numbers; the theme resolves the colors, so
-// light and dark need no branch here. What each subtree reads is in `lib/fleet-view/view.js`'s memo
-// versions, and the clock and settings reads arrive from the window wiring as `deps`.
+// Presentation state is `Store` and nothing else: `fleet.details`, the card details latch, in
+// `Store.Memory`. The panel's own `Store` writes are read back by value, never awaited — a test
+// (and the host) may or may not deliver a window its own write's `Changed`.
 
-const { collectFleet } = require("../lib/fleet/collect");
-const { LANE_HEIGHT, laneGeometry } = require("../lib/fleet/geometry");
-const { formatDuration, formatMoney, formatTokenMetric } = require("../lib/fleet/format");
-const { buildFleet } = require("../lib/fleet/model");
-const { pillView } = require("../lib/fleet/pill");
+const { attachPill } = require("../lib/fleet/attach");
+const { buildCard } = require("../lib/fleet/card");
+const { createFleetData } = require("../lib/fleet/data");
+const { createFleetLive } = require("../lib/fleet/live");
+const { createFleetPrices } = require("../lib/fleet/prices");
+const { createTipController } = require("../lib/fleet/tip");
+const { createRpc } = require("../lib/rpc");
+const {
+  buildFleetRead,
+  buildLanesRead,
+  formatMoney,
+  formatTokenMetric,
+  latestLineRange,
+  sumLines,
+} = require("../lib/model.bundle.js");
 const { clockWanted, createFleetClock } = require("../lib/fleet-view/clock");
 const {
+  FAMILY_TOKENS_TIP,
   NO_SESSION,
-  activityOf,
-  blockTip,
-  contextPercent,
-  contextTip,
-  elapsedOf,
   familyCount,
-  familyTokensTip,
-  filesTip,
-  headVersion,
-  lanesVersion,
-  members,
   memberVersion,
+  members,
   moneyTip,
-  openLabel,
   runningCount,
-  statusTip,
-  tokensTip,
   waitingCount,
+  waitingLabel,
 } = require("../lib/fleet-view/view");
 
 /**
  * @typedef {import("../lib/settings.js").SettingsView} SettingsView
- * @typedef {import("../lib/fleet/model.js").AgentStatus} AgentStatus
- * @typedef {import("../lib/fleet/geometry.js").BlockBox} BlockBox
- * @typedef {import("../lib/fleet/model.js").FleetView} FleetView
- * @typedef {import("../lib/fleet/model.js").Lane} Lane
- * @typedef {import("../lib/fleet/model.js").Member} Member
+ * @typedef {ReturnType<typeof buildFleetRead>} FleetView
+ * @typedef {NonNullable<FleetView["root"]["lines"]>} LineStats
+ * @typedef {ReturnType<typeof buildLanesRead>} LanesView
+ * @typedef {import("../lib/fleet-view/view.js").ClockI18n} ClockI18n
  * @typedef {Readonly<{ Version: () => number }>} Changed
- *
  * @typedef {Readonly<{ ui: UiLibrary, settings: SettingsView, changed: Changed }>} FleetDeps
- * @typedef {Readonly<{ now: number, width: number, content: number,
- *   open: (sessionID: string) => void }>} CardDraw
- * @typedef {Readonly<{ now: number, width: number, versions: ReadonlyArray<string>,
- *   open: (sessionID: string) => void }>} Draw
  */
 
 const PANEL_ID = "fleet";
-const PILL_ID = "fleet";
 const MEMO = "fleet-panel";
 
-/** Names the lanes' name column before the track; the geometry measures the track that is left. */
-const GUTTER = 68;
-/** The lanes section's own horizontal padding, matched to the card list's. */
-const STRIP_PAD = 8;
-/** One block's height inside a lane row, and the row the block sits in is `LANE_HEIGHT`. */
-const BLOCK_HEIGHT = 14;
-/** The card list's padding and a card's own: what a card's content loses from the pane's width. */
-const LIST_INSET = 16;
+/** The card list's bleed back to the panel's edges: the panel pads 12, the list re-adds it. */
+const LIST_BLEED = 12;
+/** What a card's content loses from the pane's width: the panel's padding and the card's own. */
 const CARD_INSET = 14;
+const PANEL_INSET = 24;
 /** The branch's indent, which only a child card's content loses. */
 const BRANCH_INDENT = 22;
+/** The details latch's one key: session id to open, presence meaning it has ever been opened. */
+const DETAILS = "fleet.details";
 
 // Frozen node styles: the host decodes a frozen props object once and copies the node after that
 // (api.md UiLayoutProps), so every node that shares a style shares this object.
-const PANEL = Object.freeze({ h: "full", gap: 0 });
+const PANEL = Object.freeze({ h: "full", gap: 0, pad: 12 });
 const EMPTY = Object.freeze({ size: 12, color: "text-weak", pad: 12 });
 const HEAD = Object.freeze({
   direction: "row",
   h: 34,
-  px: 10,
   gap: 8,
   align: "center",
   border: "border-weak",
   borderSides: [0, 0, 1, 0],
 });
 const HEAD_COUNT = Object.freeze({ size: 12, weight: "medium", color: "text-strong" });
-const HEAD_RUNNING = Object.freeze({ size: 11, color: "text-muted" });
-const HEAD_SCOPE = Object.freeze({ size: 10, color: "text-faint" });
-const LIST = Object.freeze({ gap: 6, px: STRIP_PAD, py: 8, grow: 1, scrollY: true });
-const BRANCH = Object.freeze({ gap: 6, pl: BRANCH_INDENT });
-const GROUP = Object.freeze({ gap: 6, align: "center", pt: 4, pl: 4 });
-const GROUP_NAME = Object.freeze({ size: 10, color: "text-faint" });
-const CARD = Object.freeze({
-  direction: "col",
-  gap: 1,
-  pt: 6,
-  pr: 6,
-  pb: 5,
-  pl: 8,
-  radius: 8,
-  border: "border-weak",
-  focusable: true,
-  cursor: "pointer",
-});
-const CARD_CURRENT = Object.freeze({ ...CARD, outline: "border-focus", outlineWidth: 1 });
-const ROW = Object.freeze({ gap: 6, align: "center" });
-const ROW_HEAD = Object.freeze({ ...ROW, h: 20 });
-const ROW_WORK = Object.freeze({ ...ROW, h: 18, gap: 4 });
-const ROW_META = Object.freeze({ ...ROW, h: 20, gap: 8 });
-const TITLE = Object.freeze({ size: 12, color: "text-strong", noWrap: true, truncate: true });
-const DURATION = Object.freeze({ size: 11, color: "text-weaker", tabular: true });
-const TASK = Object.freeze({ size: 11, color: "text-weak", noWrap: true, truncate: true });
-const SEPARATOR = Object.freeze({ size: 11, color: "text-faint" });
-const ACTIVITY = Object.freeze({
-  size: 11,
-  color: "text-weak",
-  noWrap: true,
-  truncate: true,
+const HEAD_SEP = Object.freeze({ size: 11, color: "text-faint" });
+const LIST = Object.freeze({
+  gap: 6,
+  mx: -LIST_BLEED,
+  px: LIST_BLEED,
+  py: 2,
+  pb: 12,
   grow: 1,
+  scrollY: true,
 });
-const ACTIVITY_WAITING = Object.freeze({ ...ACTIVITY, color: "status-warning" });
-const ACTIVITY_FAILED = Object.freeze({ ...ACTIVITY, color: "status-danger" });
-const MODEL = Object.freeze({ size: 11, color: "text-base", noWrap: true, truncate: true });
-const PROVIDER = Object.freeze({ size: 11, color: "text-weaker", noWrap: true, truncate: true });
-const EFFORT = Object.freeze({ size: 11, color: "text-faint", noWrap: true });
-const ADDED = Object.freeze({ size: 11, color: "status-success", tabular: true });
-const REMOVED = Object.freeze({ size: 11, color: "status-danger", tabular: true });
-const FILES = Object.freeze({ gap: 4, align: "center" });
-const MARK = Object.freeze({ w: 16, h: 16, center: true });
-const DOT_WAITING = Object.freeze({ w: 7, h: 7, radius: 4, fill: "status-warning" });
-const DOT_FAILED = Object.freeze({ w: 7, h: 7, radius: 4, fill: "status-danger" });
-const RING = Object.freeze({ w: 7, h: 7, radius: 4, border: "icon-weaker", borderWidth: 1.5 });
-const DONE = Object.freeze({ size: 14, color: "icon-weaker" });
-const RUNNING = Object.freeze({ size: 12 });
-const LANES = Object.freeze({ gap: 0, px: STRIP_PAD, pb: STRIP_PAD });
-const LANES_HEAD = Object.freeze({ gap: 6, align: "center", py: 4 });
-const LANES_TITLE = Object.freeze({ size: 10, color: "text-muted" });
-const LANES_SPAN = Object.freeze({ size: 10, color: "text-faint", tabular: true });
-const STRIP = Object.freeze({ w: "full", clip: true });
-const TICK_LABEL = Object.freeze({ size: 10, color: "text-faint", tabular: true, noWrap: true });
-const TICK_MARK = Object.freeze({ w: 1, h: 5, fill: "border-base" });
-const GRID = Object.freeze({ w: 1, fill: "border-weak" });
-const NOW_LINE = Object.freeze({ w: 1, fill: "accent" });
-const LANE_NAME = Object.freeze({ size: 10, color: "text-muted", noWrap: true, truncate: true });
-const BLOCK = Object.freeze({ h: BLOCK_HEIGHT, radius: 3, clip: 3 });
-const BLOCK_LABEL = Object.freeze({ size: 10, color: "text-base", noWrap: true, truncate: true });
-/** The keys a focused card takes: Enter opens its session, as its `role: "button"` promises. */
-const OPEN_KEYS = ["Enter"];
-
-/** A lane block's fill: live work takes the accent tint, a failure its own, done and unknown recede. */
-const BLOCK_FILL = Object.freeze({
-  running: "accent-subtle",
-  waiting: "accent-subtle",
-  done: "surface-3",
-  failed: "status-danger-bg",
-  unknown: "surface-2",
-});
+const BRANCH = Object.freeze({ gap: 6, pl: BRANCH_INDENT });
+const GROUP = Object.freeze({ gap: 6, align: "center", h: 18, pt: 2, pl: 12 });
+const GROUP_NAME = Object.freeze({ size: 11, color: "text-faint" });
 
 /**
- * @param {string} value
- * @returns {string}
- */
-function capitalize(value) {
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-/**
- * What a card's content has to lay out in: the pane's width less the list's padding, the card's own,
- * and the branch's indent for a child. Floored so a very narrow pane still gets a usable box.
+ * What a card's content has to lay out in: the pane's width less the panel's padding and the
+ * card's own, and the branch's indent for a child. Floored so a very narrow pane still gets a
+ * usable box.
  *
  * @param {number} width
  * @param {boolean} root
@@ -179,214 +110,21 @@ function capitalize(value) {
  */
 function contentWidth(width, root) {
   const indent = root ? 0 : BRANCH_INDENT;
-  return Math.max(80, width - LIST_INSET - CARD_INSET - indent);
+  return Math.max(80, width - PANEL_INSET - CARD_INSET - indent);
 }
 
 /**
- * The status mark: the app's own marks, never a word pill (DESIGN.md "Status marks").
- *
- * @param {UiLibrary} ui
- * @param {Member} member
- * @returns {UiNode}
- */
-function statusMark(ui, member) {
-  const tip = statusTip(member);
-  let glyph;
-  if (member.status === "running") {
-    glyph = ui.loader(RUNNING);
-  } else if (member.status === "waiting") {
-    glyph = ui.box(DOT_WAITING);
-  } else if (member.status === "failed") {
-    glyph = ui.box(DOT_FAILED);
-  } else if (member.status === "done") {
-    glyph = ui.icon("check-small", DONE);
-  } else {
-    glyph = ui.box(RING);
-  }
-  return ui.box(MARK, { key: "mark", role: "img", label: tip, help: tip }, [glyph]);
-}
-
-/**
- * Row one: who it is, what it is called, how long it has run, and its mark at the trailing edge.
- *
- * @param {UiLibrary} ui
- * @param {Member} member
- * @param {CardDraw} at
- * @returns {UiNode}
- */
-function headRow(ui, member, at) {
-  // The badge keeps 62% of the row, 48% where the content is narrow, so the duration and mark hold
-  // their place at the trailing edge while a long agent name ellipsizes.
-  const badge = at.content <= 300 ? 0.48 : 0.62;
-  const children = [];
-  // No name is invented for a session the host reports no agent for: the title takes the row.
-  if (member.agentName !== undefined) {
-    children.push(
-      ui.badge({ key: "agent", text: member.agentName, maxW: Math.floor(at.content * badge) }),
-    );
-  }
-  if (member.title === undefined) children.push(ui.spacer({ key: "gap" }));
-  else children.push(ui.text(member.title, TITLE, { key: "title", grow: 1 }));
-  const elapsed = elapsedOf(member, at.now);
-  if (elapsed !== undefined) children.push(ui.text(elapsed, DURATION, { key: "elapsed" }));
-  children.push(statusMark(ui, member));
-  return ui.row(ROW_HEAD, { key: "head" }, children);
-}
-
-/**
- * The host's cumulative line counts for the session, with the file count behind them in its name.
- *
- * @param {UiLibrary} ui
- * @param {import("../lib/fleet/model.js").ChangedFiles} changed
- * @returns {UiNode}
- */
-function filesRow(ui, changed) {
-  const tip = filesTip(changed);
-  return ui.row(FILES, { key: "files", role: "img", label: tip, help: tip }, [
-    ui.text(`+${changed.added}`, ADDED, { key: "added" }),
-    ui.text(`−${changed.removed}`, REMOVED, { key: "removed" }),
-  ]);
-}
-
-/**
- * Row two: the last prompt line, the activity while there is one, and the changed-file counts. The
- * prompt takes at most half the row, so the activity keeps the room the port has always given it.
- *
- * @param {UiLibrary} ui
- * @param {Member} member
- * @param {CardDraw} at
- * @returns {UiNode}
- */
-function workRow(ui, member, at) {
-  const children = [];
-  const task = member.lastPrompt === undefined ? undefined : member.lastPrompt.line;
-  if (task !== undefined) {
-    children.push(ui.text(task, TASK, { key: "task", maxW: Math.floor(at.content / 2) }));
-  }
-  const activity = activityOf(member);
-  // The separator only separates two things that are both there.
-  if (task !== undefined && activity !== undefined) {
-    children.push(ui.text("•", SEPARATOR, { key: "separator", role: "none" }));
-  }
-  if (activity !== undefined) {
-    // The activity line's color follows the status: one style, swapped for the state's tone.
-    /** @type {UiTextProps} */
-    let style = ACTIVITY;
-    if (member.status === "waiting") style = ACTIVITY_WAITING;
-    if (member.status === "failed") style = ACTIVITY_FAILED;
-    children.push(ui.text(activity, style, { key: "activity" }));
-  }
-  if (member.changedFiles !== undefined) children.push(filesRow(ui, member.changedFiles));
-  return ui.row(ROW_WORK, { key: "work" }, children);
-}
-
-/**
- * Row three: the model and its provider, the effort actually observed, then the usage metrics. Cost
- * leaves at 330 and the context ring at 280, the two steps the frozen card drops them at; the
- * duration stays in row one throughout.
- *
- * @param {UiLibrary} ui
- * @param {Member} member
- * @param {CardDraw} at
- * @returns {UiNode}
- */
-function metaRow(ui, member, at) {
-  const children = [];
-  const model = member.model;
-  if (model !== undefined) {
-    const name = model.name ?? model.modelID;
-    children.push(ui.text(name, MODEL, { key: "model", maxW: Math.floor(at.content / 2) }));
-    children.push(ui.text(model.providerName ?? model.providerID, PROVIDER, { key: "provider" }));
-  }
-  if (member.effort !== undefined) {
-    children.push(ui.text(capitalize(member.effort), EFFORT, { key: "effort" }));
-  }
-  children.push(ui.spacer({ key: "gap" }));
-  if (member.usage !== undefined) {
-    children.push(
-      ui.metric({
-        key: "tokens",
-        value: member.usage.total,
-        text: formatTokenMetric(member.usage.total),
-        size: 11,
-        color: "text-weak",
-        help: tokensTip(member.usage.total),
-      }),
-    );
-  }
-  if (member.cost !== undefined && at.width > 330) {
-    children.push(
-      ui.metric({
-        key: "cost",
-        value: member.cost.usd,
-        text: formatMoney(member.cost),
-        size: 11,
-        color: "text-base",
-        help: moneyTip(member.cost),
-      }),
-    );
-  }
-  if (member.context !== undefined && at.width > 280) {
-    const tip = contextTip(member.context);
-    children.push(
-      ui.progressCircle({
-        key: "context",
-        percentage: contextPercent(member.context),
-        appearance: "compact",
-        size: 14,
-        label: tip,
-        help: tip,
-      }),
-    );
-  }
-  return ui.row(ROW_META, { key: "meta" }, children);
-}
-
-/**
- * One agent's card. The whole card is the press target that opens its session, so nothing inside it
- * is pressable on its own and no click lands on a control that does nothing.
- *
- * @param {UiLibrary} ui
- * @param {Member} member
- * @param {CardDraw} at
- * @returns {UiNode}
- */
-function card(ui, member, at) {
-  const live = member.status === "running" || member.status === "waiting";
-  const label = openLabel(member);
-  const open = () => {
-    at.open(member.id);
-  };
-  /** @type {UiFrameProps} */
-  const props = {
-    key: member.id,
-    role: "button",
-    label,
-    keys: OPEN_KEYS,
-    onPress: open,
-    onKey: open,
-  };
-  // Only a live card is raised. A finished one takes the frame's own fill, so the property is
-  // absent rather than an explicit `undefined`, which the contract's optional shape does not take.
-  if (live) props.fill = "surface-1";
-  return ui.frame(member.current ? CARD_CURRENT : CARD, props, [
-    headRow(ui, member, at),
-    workRow(ui, member, at),
-    metaRow(ui, member, at),
-  ]);
-}
-
-/**
- * The header: how many agents, then the ones running and the ones that need you, then the family's
- * last-step tokens and its cost. The running count leaves first at a narrow width, so the agent
- * count and the usage pair keep their room; the scope word stays with the token figure it qualifies.
+ * The header: how many agents, then the ones running and the ones that need you, then the
+ * family's token total and its cost at the far end. The running count leaves at 330pt, so the
+ * count and the usage pair keep their room; the "·" exists only between stats that rendered.
  *
  * @param {UiLibrary} ui
  * @param {FleetView} fleet
  * @param {number} width
+ * @param {() => void} onWaiting
  * @returns {UiNode}
  */
-function header(ui, fleet, width) {
+function header(ui, fleet, width, onWaiting) {
   const all = members(fleet);
   let running = 0;
   let waiting = 0;
@@ -396,38 +134,42 @@ function header(ui, fleet, width) {
   }
   const children = [ui.text(familyCount(all.length), HEAD_COUNT, { key: "count" })];
   if (running > 0 && width > 330) {
-    children.push(ui.text(runningCount(running), HEAD_RUNNING, { key: "running" }));
+    children.push(ui.text("·", HEAD_SEP, { key: "sep-running", role: "none" }));
+    children.push(ui.pill({ key: "running", text: runningCount(running) }));
   }
   if (waiting > 0) {
     children.push(
-      ui.pill({
+      ui.button({
         key: "waiting",
         text: waitingCount(waiting),
         icon: "circle-exclamation",
-        tone: "warning",
+        variant: "ghost",
+        label: waitingLabel(waiting),
+        onPress: onWaiting,
       }),
     );
   }
   children.push(ui.spacer({ key: "gap" }));
-  if (fleet.latestStepTokens !== undefined) {
+  if (fleet.totalTokens !== undefined) {
     children.push(
       ui.metric({
         key: "tokens",
-        value: fleet.latestStepTokens,
-        text: formatTokenMetric(fleet.latestStepTokens),
+        value: fleet.totalTokens,
+        text: formatTokenMetric(fleet.totalTokens),
+        animate: true,
         size: 12,
         color: "text-chrome",
-        help: familyTokensTip(fleet.latestStepTokens),
+        help: FAMILY_TOKENS_TIP,
       }),
     );
-    children.push(ui.text("last step", HEAD_SCOPE, { key: "scope" }));
   }
-  if (fleet.totalCost !== undefined && width > 330) {
+  if (fleet.totalCost !== undefined) {
     children.push(
       ui.metric({
         key: "cost",
         value: fleet.totalCost.usd,
         text: formatMoney(fleet.totalCost),
+        animate: true,
         size: 12,
         color: "text-chrome",
         help: moneyTip(fleet.totalCost),
@@ -438,148 +180,84 @@ function header(ui, fleet, width) {
 }
 
 /**
- * The child cards, with the "Finished" heading after the last live one. A family with nothing
- * finished draws no heading, so the list never ends with a divider between itself and nothing.
+ * The seam where the lanes region mounts (T5b). The region exists only when the bundle's lanes
+ * name a first block; until T5b lands it, the call site is here and the region is absent.
  *
- * @param {UiLibrary} ui
- * @param {FleetView} fleet
- * @param {ReadonlyArray<UiNode>} cards
- * @returns {UiNode[]}
- */
-function branch(ui, fleet, cards) {
-  if (fleet.inactive.length === 0) return [...cards];
-  const finished = ui.row(GROUP, { key: "finished" }, [
-    ui.text("Finished", GROUP_NAME, { key: "name" }),
-    ui.text(String(fleet.inactive.length), GROUP_NAME, { key: "count" }),
-  ]);
-  return [...cards.slice(0, fleet.active.length), finished, ...cards.slice(fleet.active.length)];
-}
-
-/**
- * One lane block, pinned on its lane's row. Its label sits inside only where the geometry says there
- * is room for it, and the tooltip carries the provenance and the whole prompt.
- *
- * @param {UiLibrary} ui
- * @param {Lane} lane
- * @param {BlockBox} block
- * @param {number} top
- * @returns {UiNode}
- */
-function blockNode(ui, lane, block, top) {
-  const tip = blockTip(lane, block);
-  const children = [];
-  if (block.label !== undefined && block.labelWidth > 0) {
-    children.push(ui.text(block.label, BLOCK_LABEL, { key: "label", maxW: block.labelWidth }));
-  }
-  return ui.box(
-    BLOCK,
-    {
-      key: block.id,
-      pin: { left: GUTTER + block.x, top },
-      w: block.width,
-      fill: BLOCK_FILL[block.status],
-      label: tip,
-      help: tip,
-    },
-    children,
-  );
-}
-
-/**
- * The lane strip: one lane per session on one shared axis, the root first, with the age markers
- * above it and the now line where live work ends. Fit is the scale here: it holds the whole session
- * in the pane, and this change adds no control to step a zoom (DESIGN.md "Fit and Detail").
- *
- * @param {UiLibrary} ui
- * @param {FleetView} fleet
- * @param {number} now
- * @param {number} width
+ * @param {LanesView | undefined} lanes
+ * @param {ReturnType<typeof createTipController>} tip
+ * @param {unknown[]} beams
  * @returns {UiNode | undefined}
  */
-function lanesSection(ui, fleet, now, width) {
-  const track = Math.max(60, width - 2 * STRIP_PAD - GUTTER);
-  const geometry = laneGeometry(fleet.lanes, now, track, "fit");
-  if (geometry === undefined) return undefined;
-  // The band above the first lane is whatever the geometry left over `lanes.length` rows.
-  const axis = geometry.height - geometry.lanes.length * LANE_HEIGHT;
-  const children = [];
-  for (const tick of geometry.ticks) {
-    const left = GUTTER + tick.x;
-    children.push(
-      ui.text(tick.label, TICK_LABEL, { key: `tick-${tick.key}`, pin: { left, top: 2 } }),
-    );
-    children.push(ui.box(TICK_MARK, { key: `mark-${tick.key}`, pin: { left, top: axis - 7 } }));
-    children.push(
-      ui.box(GRID, {
-        key: `grid-${tick.key}`,
-        pin: { left, top: axis },
-        h: geometry.height - axis,
-      }),
-    );
-  }
-  for (const [index, lane] of geometry.lanes.entries()) {
-    const top = axis + index * LANE_HEIGHT + Math.floor((LANE_HEIGHT - BLOCK_HEIGHT) / 2);
-    if (lane.agent !== undefined) {
-      children.push(
-        ui.text(lane.agent, LANE_NAME, {
-          key: `name-${lane.sessionID}`,
-          pin: { left: 0, top: top + 2 },
-          maxW: GUTTER - 8,
-        }),
-      );
-    }
-    for (const block of lane.blocks) children.push(blockNode(ui, lane, block, top));
-  }
-  if (geometry.nowX !== undefined) {
-    children.push(
-      ui.box(NOW_LINE, {
-        key: "now",
-        pin: { left: GUTTER + geometry.nowX, top: 0 },
-        h: geometry.height,
-      }),
-    );
-  }
-  return ui.col(LANES, { key: "lanes" }, [
-    ui.row(LANES_HEAD, { key: "lanes-head" }, [
-      ui.text("Lanes", LANES_TITLE, { key: "name" }),
-      ui.spacer({ key: "gap" }),
-      ui.text(formatDuration(geometry.span), LANES_SPAN, { key: "span" }),
-    ]),
-    ui.box(STRIP, { key: "strip", h: geometry.height }, children),
-  ]);
+function lanesMount(lanes, tip, beams) {
+  void tip;
+  void beams;
+  if (lanes === undefined || lanes.from === undefined) return undefined;
+  return undefined;
 }
 
 /**
- * The panel, drawn from one snapshot: the header, the family's cards and the lanes.
+ * The panel, drawn from one snapshot: the header, the family's cards in their own scroll area,
+ * and the lanes seam.
  *
  * @param {UiLibrary} ui
  * @param {FleetView} fleet
- * @param {Draw} at
+ * @param {UiNode | undefined} lanesNode
+ * @param {Readonly<{
+ *   now: number,
+ *   width: number,
+ *   versions: ReadonlyMap<string, string>,
+ *   i18n: ClockI18n | undefined,
+ *   openable: (sessionID: string) => boolean,
+ *   open: (sessionID: string) => void,
+ *   cycleWaiting: () => void,
+ *   detailsOpen: (sessionID: string) => boolean,
+ *   detailsRevealed: (sessionID: string) => boolean,
+ *   toggleDetails: (sessionID: string) => void,
+ * }>} at
  * @returns {UiNode}
  */
-function familyPanel(ui, fleet, at) {
+function familyPanel(ui, fleet, lanesNode, at) {
   const rows = members(fleet);
   const nodes = ui.each(
     rows,
-    "id",
-    (_member, index) => at.versions[index] ?? "",
+    "sessionID",
+    (member) => at.versions.get(member.sessionID) ?? "",
     (member, index) =>
-      card(ui, member, {
+      buildCard(ui, member, {
         now: at.now,
         width: at.width,
         content: contentWidth(at.width, index === 0),
+        openable: at.openable(member.sessionID),
         open: at.open,
+        i18n: at.i18n,
+        detailsOpen: at.detailsOpen(member.sessionID),
+        detailsRevealed: at.detailsRevealed(member.sessionID),
+        toggleDetails: at.toggleDetails,
       }),
   );
   const list = [];
   if (nodes[0] !== undefined) list.push(nodes[0]);
   const children = nodes.slice(1);
   if (children.length > 0) {
-    list.push(ui.col(BRANCH, { key: "branch" }, branch(ui, fleet, children)));
+    const activeCount = fleet.active.length;
+    /** @type {UiNode[]} */
+    const branchChildren = children.slice(0, activeCount);
+    if (fleet.inactive.length > 0) {
+      branchChildren.push(
+        ui.row(GROUP, { key: "finished" }, [
+          ui.text("Finished", GROUP_NAME, { key: "name" }),
+          ui.text(String(fleet.inactive.length), GROUP_NAME, { key: "count" }),
+        ]),
+      );
+    }
+    branchChildren.push(...children.slice(activeCount));
+    list.push(ui.col(BRANCH, { key: "branch" }, branchChildren));
   }
-  const sections = [header(ui, fleet, at.width), ui.col(LIST, { key: "cards" }, list)];
-  const lanes = lanesSection(ui, fleet, at.now, at.width);
-  if (lanes !== undefined) sections.push(lanes);
+  const sections = [
+    header(ui, fleet, at.width, at.cycleWaiting),
+    ui.col(LIST, { key: "cards" }, list),
+  ];
+  if (lanesNode !== undefined) sections.push(lanesNode);
   return ui.col(PANEL, { key: "panel" }, sections);
 }
 
@@ -592,7 +270,8 @@ function emptyPanel(ui) {
 }
 
 /**
- * How many members can still change without the host saying so: the live children plus a live root.
+ * How many members can still change without the host saying so: the live children plus a live
+ * root.
  *
  * @param {FleetView | undefined} fleet
  * @returns {number}
@@ -622,11 +301,11 @@ function register(ctx, deps) {
   const System = ctx.GetService("System");
   const Server = ctx.GetService("Server");
   const Sessions = ctx.GetService("Sessions");
-  const Models = ctx.GetService("Models");
-  const Timeline = ctx.GetService("Timeline");
-  const Diff = ctx.GetService("Diff");
-  // Fired once per tick and once per connection change: the panel rebuilds, and nothing else in
-  // the window does.
+  const Store = ctx.GetService("Store");
+  const App = ctx.GetService("App");
+  const I18n = ctx.GetService("I18n");
+  // Fired once per tick, once per price settle and once per details toggle: the panel rebuilds,
+  // and nothing else in the window does.
   const redraw = ctx.CreateSignal();
   const clock = createFleetClock({
     after: (seconds, run) => task.delay(seconds, run),
@@ -639,19 +318,11 @@ function register(ctx, deps) {
   });
   /** Whether the panel's tab drew the last frame, which is what the clock redraws. */
   let drawing = false;
-  // Optimistic for one reason only: this half reached the server for its settings before the window
-  // mounted it, so a connected host is evidence rather than an assumption. The signal keeps it
-  // current from there, and the model drops every live status while it says otherwise.
-  let connected = true;
-  Server.Connected.Connect((value) => {
-    connected = value;
-    redraw.Fire();
-  });
 
   /**
-   * The module toggle, read from the one settings source. An uncommitted view has no value to offer:
-   * the window mounts this half only after an answer, and a contribution mounted from defaults would
-   * show a state the server does not have.
+   * The module toggle, read from the one settings source. An uncommitted view has no value to
+   * offer: the window mounts this half only after an answer, and a contribution mounted from
+   * defaults would show a state the server does not have.
    *
    * @returns {boolean}
    */
@@ -660,22 +331,109 @@ function register(ctx, deps) {
     return shared.settings.committed() && shared.settings.values().agentFleet;
   }
 
+  // The mount, in carry-over 1's order: the adapter, the live layer over it, then both started.
+  // `beams` is T5b's array: declared and handed over now, drawn by nobody yet.
+  /** @type {unknown[]} */
+  const beams = [];
+  const data = createFleetData(ctx, (run) => {
+    task.spawn(run);
+  });
+  const live = createFleetLive(
+    ctx,
+    data,
+    (run) => {
+      task.defer(run);
+    },
+    (beam) => {
+      beams.push(beam);
+    },
+  );
+  data.start();
+  live.start();
+
+  // The prices walk is memoized by data version and sorted member ids. A settle invalidates it
+  // once so the next visible frame reads the new table; it is never recomputed per render.
+  let pricedVersion = "";
+  /** @type {import("../lib/model.bundle.js").PriceTable | undefined} */
+  let pricedTable = undefined;
+  const rpc = createRpc(Server);
+  /** How many price attempts have settled on this mount: part of the frame's version. */
+  let priceSettles = 0;
+  const pricesClient = createFleetPrices({
+    store: Store,
+    transport: { getPrices: rpc.getPrices },
+    onChange: () => {
+      priceSettles += 1;
+      pricedVersion = "";
+      redraw.Fire();
+    },
+  });
+
+  // The details latch, in the one store value. The local mirror is updated by the toggle itself
+  // and by `Changed` when it arrives; neither waits on the other, so a window that never hears
+  // its own write still shows the toggle it just made.
+  const detailsValue = Store.Memory(DETAILS, {});
+  /** @type {Record<string, boolean>} */
+  let details = { ...detailsValue.Get() };
+  detailsValue.Changed.Connect(() => {
+    // Read the value now, not the delivery's payload: a self-Changed can arrive after a later
+    // write, and replaying that older payload would undo the newer latch.
+    /** @type {Record<string, boolean>} */
+    const next = { ...detailsValue.Get() };
+    const keys = new Set([...Object.keys(details), ...Object.keys(next)]);
+    let moved = false;
+    for (const key of keys) {
+      if (details[key] !== next[key]) {
+        moved = true;
+        break;
+      }
+    }
+    details = next;
+    if (moved) redraw.Fire();
+  });
+
   /**
-   * The routed session's family, as one snapshot. The pill asks without the diff service: it draws
-   * no changed files, and the session's diff read is the one host read worth sparing a callback the
-   * host runs on every session change.
+   * Toggles one card's details in the latch, through the store and read back by value.
    *
-   * @param {boolean} withDiffs
-   * @returns {FleetView | undefined}
+   * @param {string} sessionID
+   * @returns {void}
    */
-  function fleetNow(withDiffs) {
-    if (!enabled()) return undefined;
-    const services = withDiffs
-      ? { Sessions, Models, Timeline, Diff, connected }
-      : { Sessions, Models, Timeline, connected };
-    const data = collectFleet(services);
-    return data === undefined ? undefined : buildFleet(data);
+  function toggleDetails(sessionID) {
+    const next = { ...details, [sessionID]: details[sessionID] !== true };
+    details = next;
+    detailsValue.Set(next);
+    redraw.Fire();
   }
+
+  // The lanes tip's controller: created with the panel, driven by T5b's blocks through the seam,
+  // and closed outright when the window hides or the panel closes.
+  const tip = createTipController({
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => {
+      task.cancel(handle);
+    },
+    onChange: () => {
+      redraw.Fire();
+    },
+  });
+
+  // The visibility latch (carry-over 4): while the window is hidden the live layer still
+  // receives its events and the data version still moves, but the memo reads the version last
+  // seen while visible. Showing the window again takes the current version once and rebuilds.
+  let visible = true;
+  let seenVersion = live.fleet.changed.Version();
+  /** The last frame version offered while visible; hidden renders offer this same version back. */
+  let seenFrame = "";
+  App.VisibilityChanged.Connect((shown) => {
+    visible = shown;
+    if (!shown) {
+      tip.close();
+      clock.sync(false);
+      return;
+    }
+    seenVersion = live.fleet.changed.Version();
+    redraw.Fire();
+  });
 
   /**
    * @param {string} sessionID
@@ -686,40 +444,124 @@ function register(ctx, deps) {
   }
 
   /**
+   * Whether a member's session can be opened: the window's store holds it. A member the store
+   * does not hold is drawn disabled, never as a press that does nothing.
+   *
+   * @param {string} sessionID
+   * @returns {boolean}
+   */
+  function openable(sessionID) {
+    const session = Sessions.Get(sessionID);
+    return session !== null && session !== undefined;
+  }
+
+  /** The waiting cards' cursor, for the header button's cycle. */
+  let waitingCursor = 0;
+  /** @type {FleetView | undefined} */
+  let shownFleet = undefined;
+
+  /** Cycles keyboard focus through the waiting cards, as 0.2.2's needs-you button did. */
+  function cycleWaiting() {
+    if (shownFleet === undefined) return;
+    const waitingMembers = members(shownFleet).filter((member) => member.status === "waiting");
+    if (waitingMembers.length === 0) return;
+    const next = waitingMembers[waitingCursor % waitingMembers.length];
+    waitingCursor += 1;
+    if (next !== undefined) Layout.Focus(next.sessionID);
+  }
+
+  /**
+   * One session's changed lines, read through the adapter for its latest completed turn. A
+   * range the server rejects reads as unknown, never as no files.
+   *
+   * @param {string} sessionID
+   * @returns {LineStats | undefined}
+   */
+  function linesOf(sessionID) {
+    const range = latestLineRange(live.fleet.session.message.list(sessionID));
+    if (range === undefined) return undefined;
+    const files = live.fleet.diff(sessionID, range);
+    // SAFETY: the diff route answers `FileDiffInfo`s whole; the adapter's copy names only the
+    // fields it reads itself, and `sumLines` reads no field the copy lacks.
+    return files === undefined
+      ? undefined
+      : sumLines(/** @type {Parameters<typeof sumLines>[0]} */ (files));
+  }
+
+  /**
+   * The fleet and lanes the panel draws, from the live seam only: priced once per data version,
+   * then built by the bundle. Undefined until the family's root record has landed.
+   *
+   * @returns {Readonly<{ fleet: FleetView, lanes: LanesView }> | undefined}
+   */
+  function fleetParts() {
+    const family = live.fleet.family();
+    if (family === undefined) return undefined;
+    const pricedMembers = [family.root, ...family.children, ...family.descendants];
+    const version = `${seenVersion}:${pricedMembers
+      .map((member) => member.id)
+      .sort()
+      .join(",")}`;
+    if (version !== pricedVersion) {
+      pricedVersion = version;
+      // SAFETY: the live seam is the adapter's own surface with the transcript typed as the
+      // model reads it, and the members are its family records — the shape `prices` takes, apart
+      // from fields the model never reads (a member's project, its maybe-absent folder).
+      pricedTable = pricesClient.prices(
+        /** @type {Parameters<typeof pricesClient.prices>[0]} */ (
+          /** @type {unknown} */ (live.fleet)
+        ),
+        /** @type {Parameters<typeof pricesClient.prices>[1]} */ (
+          /** @type {unknown} */ (pricedMembers)
+        ),
+      );
+    }
+    // SAFETY: a family record is a `Session.Info` apart from a location it may not carry; the
+    // model reads that location only through the catalog reads, which answer nothing for one
+    // with no folder, so the absent location is the model's own unknown-name path.
+    const readInput = /** @type {import("../lib/model.bundle.js").FleetReadInput} */ (
+      /** @type {unknown} */ ({
+        data: live.fleet,
+        root: family.root,
+        children: family.children,
+        descendants: family.descendants,
+        currentID: family.currentID,
+        connected: family.connected,
+        complete: family.complete,
+        lines: linesOf,
+        prices: pricedTable,
+      })
+    );
+    const fleet = buildFleetRead(readInput);
+    const lanes = buildLanesRead(
+      // SAFETY: as the read input above — the same family records, the same absent location.
+      /** @type {Parameters<typeof buildLanesRead>[0]} */ (
+        /** @type {unknown} */ ({
+          data: live.fleet,
+          root: family.root,
+          children: family.children,
+        })
+      ),
+      fleet,
+    );
+    return { fleet, lanes };
+  }
+
+  /**
    * @param {FleetView | undefined} fleet
    * @returns {void}
    */
   function followClock(fleet) {
-    clock.sync(clockWanted({ enabled: enabled(), drawing, live: liveMembers(fleet) }));
+    clock.sync(clockWanted({ enabled: enabled(), drawing, visible, live: liveMembers(fleet) }));
   }
 
-  // A withdrawn half keeps no wake: the next window's clock starts its own.
+  // A withdrawn half keeps no wake and no tip: the next window's clock starts its own.
   ctx.Disposing.Connect(() => {
     clock.dispose();
+    tip.close();
   });
 
-  ctx.AddComposerPill({
-    id: PILL_ID,
-    // Pill lines are words for the family's most actionable state, never for a time, so this reads
-    // no clock: nothing shows before the orchestrator delegates, and nothing while the module is off
-    // or a narrow window offers no side panel to open.
-    show: () => {
-      if (!enabled() || Layout.Narrow()) return undefined;
-      const shown = pillView(fleetNow(false));
-      if (shown === undefined) return undefined;
-      /** @type {ComposerPillView} */
-      const line = { label: shown.label, icon: shown.icon };
-      // A family that is still working has no tone, so the property is absent rather than an
-      // explicit `undefined`, which the contract's optional shape does not take.
-      if (shown.tone !== undefined) line.tone = shown.tone;
-      return line;
-    },
-    // The capsule is the shortcut to the panel: it opens the same panel the command and the menu row
-    // do, so there is no menu of one row to open first.
-    run: () => {
-      Layout.OpenPanel(PANEL_ID);
-    },
-  });
+  attachPill(ctx, { enabled, panelId: PANEL_ID });
 
   return ctx.AddPanel({
     id: PANEL_ID,
@@ -733,40 +575,77 @@ function register(ctx, deps) {
     // window as offering no side pane (features/command.js, features/menu-item.js): a `mobile` view
     // here would put a panel where those two deliberately show nothing.
     enabled: () => enabled(),
-    // The tab left the strip: nothing draws the clock any more, so its wake goes now rather than
-    // when the next frame happens not to arrive.
+    // The tab left the strip: nothing draws the clock any more, so its wake and its tip go now
+    // rather than when the next frame happens not to arrive.
     onClose: () => {
       drawing = false;
       clock.sync(false);
+      tip.close();
+      live.fleet.panel(false);
     },
     render: (view, props) => {
-      // Without the host's nodes and the shared view the panel has nothing to draw and nothing true
-      // to draw it from: no frame, no clock, and no memo to keep.
+      drawing = props.active === true;
+      live.fleet.panel(drawing && enabled());
+      // Without the host's nodes and the shared view the panel has nothing to draw and nothing
+      // true to draw it from: no frame, no clock, and no memo to keep.
       if (ui === undefined || shared === undefined) {
-        drawing = false;
         clock.sync(false);
         return null;
       }
-      drawing = props.active === true;
       if (!enabled()) {
         clock.sync(false);
         return null;
       }
-      const now = System.Now();
+      if (!visible) {
+        // Offer the last visible version back unchanged. Even the build callback is inert, so a
+        // cache miss cannot start model, price or lane work while the window is hidden.
+        clock.sync(false);
+        return seenFrame === "" ? null : view.Memo(MEMO, seenFrame, () => null);
+      }
+      seenVersion = live.fleet.changed.Version();
       const dark = view.dark === true;
       const width = props.width;
-      const fleet = fleetNow(true);
-      followClock(fleet);
-      const rows = members(fleet);
-      const versions = rows.map((member) => memberVersion(member, now, dark, width));
-      // Everything the frame draws: the answer's version, this second's, and each subtree's own
-      // inputs. The theme is in every one of them, because every token resolves through it.
-      const version = `${shared.changed.Version()}:${redraw.Version()}:${headVersion(fleet, dark, width)}:${lanesVersion(fleet, now, dark, width)}:${versions.join("|")}`;
-      if (fleet === undefined) {
-        return view.Memo(MEMO, version, () => emptyPanel(ui));
-      }
-      const at = { now, width, versions, open };
-      return view.Memo(MEMO, version, () => familyPanel(ui, fleet, at));
+      // Every input the frame reads is either in this version or read inside the build below.
+      // Hidden renders never evaluate any of them afresh; showing takes one new version once.
+      const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${priceSettles}:${drawing}:${dark}:${width}`;
+      seenFrame = version;
+      return view.Memo(MEMO, version, () => {
+        const now = System.Now();
+        const parts = fleetParts();
+        const fleet = parts?.fleet;
+        shownFleet = fleet;
+        followClock(fleet);
+        if (fleet === undefined || parts === undefined) return emptyPanel(ui);
+        const rows = members(fleet);
+        /** @type {Map<string, string>} */
+        const versions = new Map();
+        for (const member of rows) {
+          versions.set(
+            member.sessionID,
+            memberVersion(
+              member,
+              now,
+              dark,
+              width,
+              details[member.sessionID] === true,
+              Object.hasOwn(details, member.sessionID),
+            ),
+          );
+        }
+        const at = {
+          now,
+          width,
+          versions,
+          i18n: I18n,
+          openable,
+          open,
+          cycleWaiting,
+          detailsOpen: (/** @type {string} */ sessionID) => details[sessionID] === true,
+          detailsRevealed: (/** @type {string} */ sessionID) => Object.hasOwn(details, sessionID),
+          toggleDetails,
+        };
+        return familyPanel(ui, fleet, lanesMount(parts.lanes, tip, beams), at);
+      });
     },
   });
 }
