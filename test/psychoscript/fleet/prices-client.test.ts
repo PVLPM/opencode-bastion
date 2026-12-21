@@ -6,7 +6,12 @@ import type { FleetReadData } from "../../../src/modules/agent-fleet/data/read";
 import { resolveTariff, type PriceTable } from "../../../src/modules/agent-fleet/model/pricing";
 import { BastionRpc } from "../../../src/rpc";
 import type { ModelInfo, SessionInfo, SessionMessageInfo } from "@opencode/client/promise";
-import { makeModel, makeSession, makeTokens } from "../../modules/agent-fleet/fixtures";
+import {
+  makeAssistant,
+  makeModel,
+  makeSession,
+  makeTokens,
+} from "../../modules/agent-fleet/fixtures";
 import type { Json } from "../stub-host";
 
 // Agent Fleet's price estimate, window half: the provider set one family asks for, the one answer
@@ -238,6 +243,28 @@ describe("wantedProviders and the call it decides", () => {
     // One id the schema rejects fails the whole call; those members simply have no estimate.
     expect(network.calls()).toEqual([["openai"]]);
   });
+
+  it("names the provider a switched session's usage records were billed on", () => {
+    // The estimate prices each record's own route, not the one the member's info names now: a
+    // family that moved to another provider is only priced if that provider is asked for too.
+    const data = fakeData(
+      [],
+      [
+        makeAssistant({
+          id: "msg_switched",
+          completed: 2,
+          cost: 0,
+          tokens: makeTokens({ input: 1_000 }),
+          model: { id: "claude", providerID: "anthropic" },
+        }),
+      ],
+    );
+
+    const network = fakeTransport();
+    createClient(network).prices(data, [needingEstimate("ses_root", "openai")]);
+
+    expect(network.calls()).toEqual([["anthropic", "openai"]]);
+  });
 });
 
 describe("createFleetPrices", () => {
@@ -249,6 +276,8 @@ describe("createFleetPrices", () => {
   const ENTRY: PriceTable[string] = {
     models: { "gpt-5": { cost: { input: 1.25, output: 10, cacheRead: 0.125 } } },
   };
+  /** The same body decoded, which is what a card can be priced from. */
+  const PRICED: PriceTable = { openai: ENTRY };
   /** The canonical provider's listing of the gateway's model: the rate a fallback would draw. */
   const CANONICAL_BODY = { models: { model: { cost: { input: 3, output: 15 } } } };
   /** The gateway's own listing of it: the rate its route is priced at when its body is asked for. */
@@ -408,6 +437,76 @@ describe("createFleetPrices", () => {
     // never sent goes on the wire — the failed one is not put out again by the mounted panel.
     const both = [...openai, needingEstimate("ses_anthropic", "anthropic")];
     expect(client.prices(fakeData(), both)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"], ["anthropic"]]);
+  });
+
+  it("prices from its own answer when the shared write is lost", async () => {
+    const network = fakeTransport();
+    network.answer({ table: BODY });
+    // The value never keeps what this client files: writing it is a read then set, and another
+    // window's write landing in between loses this one's.
+    const lost: StoreStub = {
+      Memory: () => ({ Get: () => ({}), Set: () => undefined }),
+    };
+    const client = createClient(network, lost);
+    const family = [needingEstimate("ses_root", "openai")];
+
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    await settle();
+
+    // The provider was asked and answered, and this client remembers its own answer even though the
+    // shared value never took it.
+    expect(client.prices(fakeData(), family)).toEqual(PRICED);
+    expect(network.calls()).toEqual([["openai"]]);
+  });
+
+  it("keeps the entry another window filed before this client's answer arrives", async () => {
+    const network = fakeTransport();
+    network.hold();
+    const store = fakeStore();
+    const client = createClient(network, store);
+    const other = createClient(network, store);
+    const family = [needingEstimate("ses_root", "openai")];
+
+    // The guard is per client, so both windows can have the same provider on the wire.
+    expect(client.prices(fakeData(), family)).toBeUndefined();
+    expect(other.prices(fakeData(), family)).toBeUndefined();
+    network.resolve(1, { table: BODY });
+    await settle();
+
+    // The straggler answers for an entry another window already filed, and does not replace it.
+    network.resolve(0, {
+      table: { openai: { models: { "gpt-5": { cost: { input: 9, output: 9 } } } } },
+    });
+    await settle();
+
+    expect(client.prices(fakeData(), family)).toEqual(PRICED);
+    expect(other.prices(fakeData(), family)).toEqual(PRICED);
+  });
+
+  it("never draws one set's answer as another's prices", async () => {
+    const network = fakeTransport();
+    network.hold();
+    let redraws = 0;
+    const client = createClient(network, fakeStore(), () => {
+      redraws += 1;
+    });
+    const data = fakeData();
+    const openai = [needingEstimate("ses_openai", "openai")];
+    const anthropic = [needingEstimate("ses_anthropic", "anthropic")];
+
+    expect(client.prices(data, openai)).toBeUndefined();
+    // One attempt at a time: the second set waits for the wire instead of racing the first.
+    expect(client.prices(data, anthropic)).toBeUndefined();
+    expect(network.calls()).toEqual([["openai"]]);
+
+    network.resolve(0, { table: BODY });
+    await settle();
+
+    // The settled attempt redraws once, which is what gives the waiting set its turn.
+    expect(redraws).toBe(1);
+    // The answer stays under the set it answered; the redraw asks the set that waited.
+    expect(client.prices(data, anthropic)).toBeUndefined();
     expect(network.calls()).toEqual([["openai"], ["anthropic"]]);
   });
 });
