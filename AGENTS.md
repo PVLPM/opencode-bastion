@@ -72,11 +72,11 @@ code navigation. Each worktree keeps its own local index:
 - The host store `ServerRef.data` is Agent Fleet's single source of truth. Do
   not add a parallel cache of sessions, messages or statuses. Resource Monitor
   reads only its collector's snapshots.
-- Source layout: entries `src/{server.ts,gui.tsx,tui.ts,rpc.ts}`, `src/shared/`
+- Source layout: entries `src/{server.ts,tui.ts,rpc.ts}`, `src/shared/`
   (module contract and settings only), and
   `src/modules/<module>/{model,data,gui,tui,collect,server}`. `model/` is pure.
   Modules never import each other, and each exposes separate per-part files
-  (`gui/index.tsx`, `tui/index.ts`, `server/index.ts`): the GUI bundle must not
+  (`gui/`, `tui/index.ts`, `server/index.ts`): the GUI bundle must not
   import TUI or server code.
   `src/modules/resource-monitor/client.ts` sits at that module's root, outside
   the part folders: the subscription client shared by its GUI and TUI parts. It
