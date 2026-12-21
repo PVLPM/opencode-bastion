@@ -81,18 +81,33 @@ const DETAILS = "fleet.details";
 
 // Frozen node styles: the host decodes a frozen props object once and copies the node after that
 // (api.md UiLayoutProps), so every node that shares a style shares this object.
-const PANEL = Object.freeze({ h: "full", gap: 0, pad: 12 });
-const EMPTY = Object.freeze({ size: 12, color: "text-weak", pad: 12 });
+const PANEL = Object.freeze({ h: "full", gap: 0, px: 12, pt: 6, pb: 0 });
+const EMPTY = Object.freeze({ size: 12, color: "text-muted", px: 2, pt: 6 });
 const HEAD = Object.freeze({
   direction: "row",
-  h: 34,
+  h: 28,
+  mb: 4,
+  px: 2,
   gap: 8,
   align: "center",
-  border: "border-weak",
-  borderSides: [0, 0, 1, 0],
 });
-const HEAD_COUNT = Object.freeze({ size: 12, weight: "medium", color: "text-strong" });
-const HEAD_SEP = Object.freeze({ size: 11, color: "text-faint" });
+const HEAD_STATS = Object.freeze({ gap: 5, align: "center" });
+const HEAD_COUNT = Object.freeze({ size: 12, color: "text-muted" });
+const NEEDS = Object.freeze({
+  direction: "row",
+  h: 22,
+  mx: -2,
+  px: 6,
+  gap: 6,
+  align: "center",
+  radius: 6,
+  role: "button",
+  focusable: true,
+  hover: "surface-hover",
+  keys: ["Enter", "Space"],
+});
+const NEEDS_DOT = Object.freeze({ w: 7, h: 7, radius: 3.5, bg: "status-warning" });
+const NEEDS_TEXT = Object.freeze({ size: 12, weight: 530, color: "status-warning" });
 const LIST = Object.freeze({
   gap: 6,
   mx: -LIST_BLEED,
@@ -103,8 +118,9 @@ const LIST = Object.freeze({
   scrollY: true,
 });
 const BRANCH = Object.freeze({ gap: 6, pl: BRANCH_INDENT });
-const GROUP = Object.freeze({ gap: 6, align: "center", h: 18, pt: 2, pl: 12 });
-const GROUP_NAME = Object.freeze({ size: 11, color: "text-faint" });
+const GROUP = Object.freeze({ gap: 6, align: "center", h: 18, pt: 2, pl: 2 });
+const GROUP_NAME = Object.freeze({ size: 11, weight: 530, color: "text-muted" });
+const GROUP_COUNT = Object.freeze({ size: 11, color: "text-muted" });
 
 /**
  * What a card's content has to lay out in: the pane's width less the panel's padding and the
@@ -139,21 +155,22 @@ function header(ui, fleet, width, onWaiting) {
     if (member.status === "running") running += 1;
     if (member.status === "waiting") waiting += 1;
   }
-  const children = [ui.text(familyCount(all.length), HEAD_COUNT, { key: "count" })];
+  const stats = [ui.text(familyCount(all.length), HEAD_COUNT, { key: "count" })];
   if (running > 0 && width > 330) {
-    children.push(ui.text("·", HEAD_SEP, { key: "sep-running", role: "none" }));
-    children.push(ui.pill({ key: "running", text: runningCount(running) }));
+    stats.push(ui.text("·", HEAD_COUNT, { key: "sep-running", role: "none" }));
+    stats.push(ui.text(runningCount(running), HEAD_COUNT, { key: "running" }));
   }
+  const children = [ui.row(HEAD_STATS, { key: "stats" }, stats)];
   if (waiting > 0) {
     children.push(
-      ui.button({
-        key: "waiting",
-        text: waitingCount(waiting),
-        icon: "circle-exclamation",
-        variant: "ghost",
-        label: waitingLabel(waiting),
-        onPress: onWaiting,
-      }),
+      ui.frame(
+        NEEDS,
+        { key: "waiting", label: waitingLabel(waiting), onPress: onWaiting, onKey: onWaiting },
+        [
+          ui.box(NEEDS_DOT, { key: "dot" }),
+          ui.text(waitingCount(waiting), NEEDS_TEXT, { key: "text" }),
+        ],
+      ),
     );
   }
   children.push(ui.spacer({ key: "gap" }));
@@ -165,7 +182,7 @@ function header(ui, fleet, width, onWaiting) {
         text: formatTokenMetric(fleet.totalTokens),
         animate: true,
         size: 12,
-        color: "text-chrome",
+        color: "text-muted",
         help: FAMILY_TOKENS_TIP,
       }),
     );
@@ -297,7 +314,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
             ui,
             ui.row(GROUP, { key: "finished" }, [
               ui.text("Finished", GROUP_NAME, { key: "name" }),
-              ui.text(String(fleet.inactive.length), GROUP_NAME, { key: "count" }),
+              ui.text(String(fleet.inactive.length), GROUP_COUNT, { key: "count" }),
             ]),
           ),
         );
