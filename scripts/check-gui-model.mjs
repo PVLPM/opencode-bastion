@@ -12,18 +12,10 @@ const bundlePath = "gui/lib/model.bundle.js";
 
 /**
  * The JavaScript the view still carries from 0.2.2. Each is deleted, with the Solid GUI, once the
- * port has replaced its subject; three of them offend a rule today, so the scan skips them until
- * then. Nothing that ships is skipped afterwards.
+ * port has replaced its subject; any that offend a rule today are skipped until then. Nothing that
+ * ships is skipped afterwards.
  */
-const LEGACY_JS = new Set([
-  "gui/lib/fleet/collect.js",
-  "gui/lib/fleet/model.js",
-  "gui/lib/fleet/pill.js",
-  "gui/lib/fleet/geometry.js",
-  "gui/lib/fleet/format.js",
-  "gui/lib/monitor/format.js",
-  "gui/lib/monitor/parse.js",
-]);
+const LEGACY_JS = new Set(["gui/lib/monitor/format.js", "gui/lib/monitor/parse.js"]);
 
 /** The three host modules a window half may require by name (AGENTS.md, "Architecture rules"). */
 const VIEW_REQUIRES = new Set(["@opencode/plugin", "@opencode/ui", "@rune/signal"]);
