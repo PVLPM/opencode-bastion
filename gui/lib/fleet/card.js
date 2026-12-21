@@ -38,6 +38,7 @@ const {
  * @typedef {import("../fleet-view/view.js").ClockI18n} ClockI18n
  * @typedef {Readonly<{
  *   now: number,
+ *   dark: boolean,
  *   content: number,
  *   openable: boolean,
  *   open: (sessionID: string) => void,
@@ -138,7 +139,8 @@ const ADDED = Object.freeze({ size: 11, color: "status-success", tabular: true }
 const REMOVED = Object.freeze({ size: 11, color: "status-danger", tabular: true });
 const FILES = Object.freeze({ gap: 4, align: "center" });
 const MARK = Object.freeze({ w: 16, h: 16, center: true });
-const RING_BOOK = Object.freeze({ w: 7, h: 7, radius: 4, border: "icon-weaker", borderWidth: 1.5 });
+const DOT = Object.freeze({ w: 7, h: 7, radius: 4 });
+const RING_BOOK = Object.freeze({ w: 7, h: 7, radius: 4, border: "icon-weak", borderWidth: 1.5 });
 const DETAILS = Object.freeze({ gap: 4, pt: 6 });
 const DETAIL_ROW = Object.freeze({ gap: 8, align: "start" });
 const DETAIL_LABEL = Object.freeze({ size: 11, color: "text-weak", w: 72 });
@@ -151,28 +153,29 @@ const SETTLE = Object.freeze({});
 
 /**
  * The status mark: the plugin's own marks, never a word pill. Running is the Soft Radar, waiting
- * and failed take their warning marks, done a quiet check, and unknown a hollow ring. The glyph
- * is keyed by the status it draws, so a change settles in place instead of rebuilding the card.
+ * and failed are 7pt dots, done a quiet check, and unknown a hollow ring. The glyph is keyed by
+ * the status it draws, so a change settles in place instead of rebuilding the card.
  *
  * @param {UiLibrary} ui
  * @param {AgentView} agent
+ * @param {boolean} dark
  * @returns {UiNode}
  */
-function statusMark(ui, agent) {
+function statusMark(ui, agent, dark) {
   const tip = statusTip(agent);
   let glyph;
   if (agent.status === "running") {
-    glyph = ui.icon("radar", { size: 14 }, { key: "running" });
-  } else if (agent.status === "waiting") {
     glyph = ui.icon(
-      "circle-exclamation",
-      { size: 14, color: "status-warning" },
-      { key: "waiting" },
+      "radar",
+      { size: 14, color: dark ? "icon-base" : "icon-weak" },
+      { key: "running" },
     );
+  } else if (agent.status === "waiting") {
+    glyph = ui.box(DOT, { key: "waiting", fill: "status-warning" });
   } else if (agent.status === "failed") {
-    glyph = ui.icon("circle-x", { size: 14, color: "status-danger" }, { key: "failed" });
+    glyph = ui.box(DOT, { key: "failed", fill: "status-danger" });
   } else if (agent.status === "done") {
-    glyph = ui.icon("check-small", { size: 14, color: "icon-weaker" }, { key: "done" });
+    glyph = ui.icon("check-small", { size: 14, color: "icon-weak" }, { key: "done" });
   } else {
     glyph = ui.box(RING_BOOK, { key: "unknown" });
   }
@@ -207,7 +210,7 @@ function headRow(ui, agent, at, drops) {
   else children.push(ui.text(agent.title, TITLE, { key: "title", grow: 1 }));
   const elapsed = elapsedOf(agent, at.now);
   if (elapsed !== undefined) children.push(ui.text(elapsed, DURATION, { key: "elapsed" }));
-  children.push(statusMark(ui, agent));
+  children.push(statusMark(ui, agent, at.dark));
   return ui.row(ROW_HEAD, { key: "head" }, children);
 }
 

@@ -204,6 +204,7 @@ function lanesMount(lanes, tip, beams) {
  * @param {UiNode | undefined} lanesNode
  * @param {Readonly<{
  *   now: number,
+ *   dark: boolean,
  *   width: number,
  *   versions: ReadonlyMap<string, string>,
  *   i18n: ClockI18n | undefined,
@@ -225,6 +226,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
     (member, index) =>
       buildCard(ui, member, {
         now: at.now,
+        dark: at.dark,
         content: contentWidth(at.width, index === 0),
         openable: at.openable(member.sessionID),
         open: at.open,
@@ -633,6 +635,7 @@ function register(ctx, deps) {
         }
         const at = {
           now,
+          dark,
           width,
           versions,
           i18n: I18n,

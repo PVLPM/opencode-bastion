@@ -18,6 +18,7 @@ interface ClockI18n {
 
 interface CardAt {
   readonly now: number;
+  readonly dark: boolean;
   readonly content: number;
   readonly openable: boolean;
   readonly open: (sessionID: string) => void;
@@ -129,10 +130,16 @@ describe("the work row's separator", () => {
 });
 
 describe("one built card", () => {
-  function build(content: number, detailsOpen = false, overrides: Partial<AgentView> = {}): Node {
+  function build(
+    content: number,
+    detailsOpen = false,
+    overrides: Partial<AgentView> = {},
+    dark = false,
+  ): Node {
     const ui = recordingUi();
     return card.buildCard(ui.ui, agent(overrides), {
       now: 11_000,
+      dark,
       content,
       openable: true,
       open: () => undefined,
@@ -178,6 +185,42 @@ describe("one built card", () => {
     const drawn = build(560);
     const radar = ofKind(drawn, "icon").find((node) => node.name === "radar");
     expect(radar?.props["size"]).toBe(14);
+  });
+
+  it.each([
+    { status: "waiting" as const, tone: "status-warning" },
+    { status: "failed" as const, tone: "status-danger" },
+  ])("draws $status as a 7px dot, not an icon", ({ status, tone }) => {
+    const drawn = build(560, false, { status });
+    const mark = ofKind(drawn, "box").find((node) => node.props["key"] === "mark");
+    const dot = ofKind(mark ?? null, "box").find(
+      (node) => node.props["key"] === status && node.props["w"] !== undefined,
+    );
+    expect(dot).toBeDefined();
+    expect(dot?.props["w"]).toBe(7);
+    expect(dot?.props["h"]).toBe(7);
+    expect(dot?.props["fill"]).toBe(tone);
+    expect(ofKind(mark ?? null, "icon")).toEqual([]);
+  });
+
+  it.each([
+    { status: "done" as const, kind: "icon", property: "color" },
+    { status: "unknown" as const, kind: "box", property: "border" },
+  ])("uses the secondary icon token for $status", ({ status, kind, property }) => {
+    const drawn = build(560, false, { status });
+    const glyph = ofKind(drawn, kind).find(
+      (node) => node.props["key"] === status && node.props[property] !== undefined,
+    );
+    expect(glyph?.props[property]).toBe("icon-weak");
+  });
+
+  it.each([
+    { dark: false, color: "icon-weak" },
+    { dark: true, color: "icon-base" },
+  ])("uses $color for the radar when dark is $dark", ({ dark, color }) => {
+    const drawn = build(560, false, { status: "running" }, dark);
+    const radar = ofKind(drawn, "icon").find((node) => node.name === "radar");
+    expect(radar?.props["color"]).toBe(color);
   });
 
   it("settles a changed status from the reference scale and timing", () => {
@@ -226,6 +269,7 @@ describe("one built card", () => {
       agent({ cost: undefined, tokens: undefined, context: undefined, lines: undefined }),
       {
         now: 11_000,
+        dark: false,
         content: 520,
         openable: true,
         open: () => undefined,
