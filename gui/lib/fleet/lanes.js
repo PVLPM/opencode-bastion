@@ -1412,7 +1412,11 @@ function createLanesRegion(deps) {
         key: "lanes",
         direction: "col",
         gap: 0,
-        keys: ["ArrowUp", "ArrowDown", "Home", "End", "Escape"],
+        // Escape belongs to the lanes ancestor only while its tip is open: otherwise the host
+        // keeps it for closing the panel or leaving.
+        keys: tipState.open
+          ? ["ArrowUp", "ArrowDown", "Home", "End", "Escape"]
+          : ["ArrowUp", "ArrowDown", "Home", "End"],
         onKey: (event) => {
           if (event.keyName === "Escape") {
             if (deps.tip.state().open) dismiss();

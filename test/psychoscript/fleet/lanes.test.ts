@@ -970,6 +970,14 @@ describe("the native lanes region", () => {
     expect(scroll.props).toMatchObject({ maxH: 144, scrollY: true, focusable: true });
   });
 
+  it("leaves Escape to the host while no tip is open", () => {
+    const host = setup();
+    const node = host.mount();
+    const region = required(keyed(node, "lanes"), "lanes");
+
+    expect(region.props["keys"]).toEqual(["ArrowUp", "ArrowDown", "Home", "End"]);
+  });
+
   it("keeps keyboard inspection ownership and dismisses Escape through the lanes ancestor", () => {
     const host = setup();
     let node = host.mount();
