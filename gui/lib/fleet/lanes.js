@@ -733,7 +733,16 @@ function createLanesRegion(deps) {
           const w = Math.max(0, targetWidth * enter);
           const y = LANE_AXIS_HEIGHT + metrics.blockTop;
           const tone = blockTone(block.status);
-          const common = JSON.stringify([x, y, w, block.status, open, active]);
+          const common = JSON.stringify([
+            x,
+            y,
+            w,
+            block.status,
+            open,
+            active,
+            blockAccessibleLabel(lane, block),
+            lane.agent,
+          ]);
           if (block.status !== "unknown" && w > 0) {
             underlays.push(
               memoNode(view, `lane-block-bg:${block.id}`, common, () => {

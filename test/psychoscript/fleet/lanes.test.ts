@@ -808,6 +808,30 @@ describe("the native lanes region", () => {
     expect(reduced.motion.progress("enter:child-b")).toBe(1);
   });
 
+  it("refreshes a block's accessible name when its label or lane agent changes", () => {
+    const host = setup();
+    host.mount();
+    const lanes = makeLanes();
+    const renamed: LanesView = {
+      ...lanes,
+      lanes: lanes.lanes.map((lane) =>
+        lane.sessionID === "ses_child"
+          ? {
+              ...lane,
+              agent: "Reviewer",
+              blocks: lane.blocks.map((block) => ({ ...block, label: "Rewrite the parser" })),
+            }
+          : lane,
+      ),
+    };
+
+    const node = host.mount({ lanes: renamed });
+
+    expect(keyed(node, "lane-block:child-a")?.props["label"]).toBe(
+      "Reviewer: Rewrite the parser, Running",
+    );
+  });
+
   it("keeps every resting subtree memoized", () => {
     const host = setup();
     host.mount();
