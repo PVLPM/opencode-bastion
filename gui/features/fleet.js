@@ -21,6 +21,7 @@
 // mirrors for immediate rendering. The panel's own `Store` writes are read back by value, never
 // awaited — a test (and the host) may or may not deliver a window its own write's `Changed`.
 
+const { splitDeps } = require("../lib/deps");
 const { attachPill } = require("../lib/fleet/attach");
 const { createFrameLoop } = require("../lib/fleet/beams");
 const { buildCard } = require("../lib/fleet/card");
@@ -339,14 +340,7 @@ function liveMembers(fleet) {
  * @returns {Contribution}
  */
 function register(ctx, deps) {
-  // Everything the drawing needs, and nothing this file can supply itself: the host's nodes and the
-  // shared settings view keep their one home in the window wiring. A caller that has handed over
-  // only some of it gets the contributions registered and inert.
-  const ui = deps === undefined ? undefined : deps.ui;
-  const shared =
-    deps === undefined || deps.settings === undefined || deps.changed === undefined
-      ? undefined
-      : { settings: deps.settings, changed: deps.changed };
+  const { ui, shared } = splitDeps(deps);
   const Layout = ctx.GetService("Layout");
   const Tabs = ctx.GetService("Tabs");
   const System = ctx.GetService("System");

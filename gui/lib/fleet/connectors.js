@@ -104,24 +104,9 @@ function positionOn(points, t) {
   if (progress >= 1) {
     return last === undefined ? undefined : [last[0] ?? 0, last[1] ?? 0];
   }
-  const { lengths, total } = arcLengths(points);
-  if (total <= 0) return [first[0] ?? 0, first[1] ?? 0];
-  let wanted = total * progress;
-  for (let index = 1; index < points.length; index += 1) {
-    const before = points[index - 1];
-    const at = points[index];
-    const length = lengths[index - 1] ?? 0;
-    if (before === undefined || at === undefined) continue;
-    if (wanted <= length || index === points.length - 1) {
-      const ratio = length <= 0 ? 0 : Math.min(1, wanted / length);
-      return [
-        (before[0] ?? 0) + ((at[0] ?? 0) - (before[0] ?? 0)) * ratio,
-        (before[1] ?? 0) + ((at[1] ?? 0) - (before[1] ?? 0)) * ratio,
-      ];
-    }
-    wanted -= length;
-  }
-  return undefined;
+  // The prefix's last vertex is the interpolated point at this fraction: one walk, not two.
+  const prefix = slicePoints(points, progress);
+  return prefix[prefix.length - 1] ?? [first[0] ?? 0, first[1] ?? 0];
 }
 
 /**

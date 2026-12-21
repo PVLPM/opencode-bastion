@@ -11,6 +11,7 @@
 // arrive as `deps`, exactly as the settings page takes them. This file therefore requires no host
 // module: a resolver here would be a second way in, and the wiring's `ui` would be dead.
 
+const { splitDeps } = require("../lib/deps");
 const { createMonitorClient, wanted } = require("../lib/monitor/client");
 const { createPopoverController } = require("../lib/monitor/popover");
 const { buildView } = require("../lib/monitor/view");
@@ -148,14 +149,7 @@ function header(ui, client, props, at) {
  * @returns {Contribution}
  */
 function register(ctx, deps) {
-  // Everything the drawing needs, and nothing this file can supply itself. A caller that has not
-  // handed all three over gets the slot registered and inert rather than a second source for the
-  // nodes or a read of toggles the page already holds.
-  const ui = deps === undefined ? undefined : deps.ui;
-  const shared =
-    deps === undefined || deps.settings === undefined || deps.changed === undefined
-      ? undefined
-      : { settings: deps.settings, changed: deps.changed };
+  const { ui, shared } = splitDeps(deps);
   const Console = ctx.GetService("Console");
   const Server = ctx.GetService("Server");
   const System = ctx.GetService("System");
