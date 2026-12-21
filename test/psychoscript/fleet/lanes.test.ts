@@ -1,14 +1,126 @@
 import { createRequire } from "node:module";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
   BlockBox,
   LaneBox,
   LanesGeometry,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
+import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
+import { flush } from "../stub-host";
+import { type Node, type UiSurface, recordingUi, texts } from "./panel-harness";
 
 const require = createRequire(import.meta.url);
+
+type Handler<Event> = (event: Event) => void;
+type I18n = Readonly<{
+  Date: (ms: number, style: string) => string;
+  Number: (value: number) => string;
+}>;
+interface StoreValue<T> {
+  readonly Get: () => T;
+  readonly Set: (value: T) => void;
+  readonly Version: () => number;
+  readonly Changed: {
+    readonly Connect: (callback: (value: T) => void) => { readonly Disconnect: () => void };
+  };
+}
+interface Placement {
+  readonly left: number;
+  readonly top: number;
+  readonly above: boolean;
+  readonly w: number;
+  readonly h: number;
+}
+interface Tip {
+  readonly enter: (placement: Placement) => void;
+  readonly leave: () => void;
+  readonly enterTip: () => void;
+  readonly focus: (placement: Placement) => void;
+  readonly releaseFocus: () => void;
+  readonly place: (placement: Placement) => void;
+  readonly close: () => void;
+  readonly state: () => Readonly<{
+    open: boolean;
+    placement: Placement | undefined;
+    owner: "hover" | "focus" | undefined;
+  }>;
+}
+interface ActiveBeam {
+  readonly id: string;
+  readonly sessionID: string;
+  readonly direction: "out" | "in";
+  readonly elapsed: number;
+}
+interface Motion {
+  readonly start: (key: string, curve: string, duration: number, delay?: number) => boolean;
+  readonly move: (
+    key: string,
+    curve: string,
+    duration: number,
+    from: number,
+    to: number,
+  ) => boolean;
+  readonly progress: (key: string) => number;
+  readonly value: (key: string, target: number) => number;
+  readonly cancel: (key: string) => void;
+  readonly setLanesVisible: (visible: boolean) => void;
+  readonly beams: () => readonly ActiveBeam[];
+  readonly beamProgress: (id: string) => number | undefined;
+  readonly sync: () => void;
+  readonly dispose: () => void;
+}
+interface RegionDeps {
+  readonly state: StoreValue<Readonly<{ open: boolean; height: number }>>;
+  readonly zoom: StoreValue<number>;
+  readonly announce: (message: string, politeness?: string) => void;
+  readonly focus: (key: string) => void;
+  readonly invalidate: () => void;
+  readonly motion: Motion;
+  readonly tip: Tip;
+  readonly tipText: (lane: LaneBox, block: BlockBox, i18n: I18n | undefined) => string;
+}
+interface View {
+  readonly dark: boolean;
+  readonly reducedMotion: boolean;
+  readonly Memo: (
+    key: string,
+    version: string | number | boolean | null | undefined,
+    build: () => Node | null | undefined,
+  ) => Node | null;
+}
+interface Region {
+  readonly mount: (
+    ui: UiSurface,
+    view: View,
+    lanes: LanesView,
+    now: number,
+    width: number,
+    height: number,
+    active: boolean,
+    i18n: I18n | undefined,
+  ) => Node | undefined;
+  readonly isOpen: () => boolean;
+  readonly dispose: () => void;
+}
+interface MotionModule {
+  readonly createFrameLoop: (deps: {
+    readonly wait: () => Promise<number>;
+    readonly spawn: (run: () => Promise<void>) => void;
+    readonly defer: (run: () => void) => void;
+    readonly fire: () => void;
+    readonly visible: () => boolean;
+    readonly reduced: () => boolean;
+  }) => Motion;
+}
+interface TipModule {
+  readonly createTipController: (deps: {
+    readonly after: (seconds: number, run: () => void) => number;
+    readonly stop: (handle: number) => void;
+    readonly onChange: () => void;
+  }) => Tip;
+}
 
 interface LanesModule {
   readonly MIN_LANES_HEIGHT: number;
@@ -58,10 +170,19 @@ interface LanesModule {
   readonly geometryVersion: (geometry: LanesGeometry) => string;
   readonly blockText: (lane: LaneBox, block: BlockBox) => string | undefined;
   readonly blockAccessibleLabel: (lane: LaneBox, block: BlockBox) => string;
+  readonly blockTone: (status: BlockBox["status"]) => Readonly<{
+    fill: string;
+    border: string;
+    text: string;
+  }>;
+  readonly createLanesRegion: (deps: RegionDeps) => Region;
 }
 
 // SAFETY: the Psychoscript view is CommonJS; this is the surface the tests exercise.
 const lanesModule = require("../../../gui/lib/fleet/lanes.js") as LanesModule;
+// SAFETY: as above, these CommonJS siblings supply the real loop and tip controller.
+const motionModule = require("../../../gui/lib/fleet/beams.js") as MotionModule;
+const tipModule = require("../../../gui/lib/fleet/tip.js") as TipModule;
 
 const BLOCK: BlockBox = {
   id: "block-a",
@@ -189,6 +310,34 @@ describe("lane block contracts", () => {
     ).toBe("Fixer: Execution, Done");
   });
 
+  it("maps every status to semantic fill, edge and text tones", () => {
+    expect(lanesModule.blockTone("running")).toEqual({
+      fill: "accent",
+      border: "accent",
+      text: "text-strong",
+    });
+    expect(lanesModule.blockTone("waiting")).toEqual({
+      fill: "status-warning",
+      border: "status-warning",
+      text: "text-strong",
+    });
+    expect(lanesModule.blockTone("failed")).toEqual({
+      fill: "status-danger",
+      border: "status-danger",
+      text: "text-strong",
+    });
+    expect(lanesModule.blockTone("done")).toEqual({
+      fill: "surface-2",
+      border: "border-base",
+      text: "text-weak",
+    });
+    expect(lanesModule.blockTone("unknown")).toEqual({
+      fill: "bg-base",
+      border: "border-strong",
+      text: "text-weak",
+    });
+  });
+
   it("versions the serialized block boxes, not inspection state", () => {
     const before = geometry();
     expect(lanesModule.geometryVersion(before)).toBe(lanesModule.geometryVersion(geometry()));
@@ -197,5 +346,527 @@ describe("lane block contracts", () => {
       lanes: [{ ...LANE, blocks: [{ ...BLOCK, x: 21 }] }],
     };
     expect(lanesModule.geometryVersion(moved)).not.toBe(lanesModule.geometryVersion(before));
+  });
+});
+
+interface SetupOptions {
+  readonly open?: boolean;
+  readonly height?: number;
+  readonly zoom?: number;
+  readonly reduced?: boolean;
+}
+interface MountOptions {
+  readonly lanes?: LanesView;
+  readonly now?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly active?: boolean;
+  readonly reduced?: boolean;
+}
+interface Setup {
+  readonly state: StoreValue<Readonly<{ open: boolean; height: number }>>;
+  readonly zoom: StoreValue<number>;
+  readonly motion: Motion;
+  readonly tip: Tip;
+  readonly announce: ReturnType<typeof vi.fn>;
+  readonly focus: ReturnType<typeof vi.fn>;
+  readonly invalidate: ReturnType<typeof vi.fn>;
+  readonly mount: (options?: MountOptions) => Node;
+  readonly memoBuilds: (key: string) => number;
+  readonly flushFrames: () => Promise<void>;
+  readonly resolveNext: (seconds: number) => Promise<void>;
+  readonly dispose: () => Promise<void>;
+}
+
+let currentSetup: Setup | undefined;
+
+function storeValue<T>(initial: T): StoreValue<T> {
+  let value = initial;
+  let version = 0;
+  const callbacks = new Set<(next: T) => void>();
+  return {
+    Get: () => value,
+    Set: (next) => {
+      if (JSON.stringify(value) === JSON.stringify(next)) return;
+      value = next;
+      version += 1;
+      for (const callback of callbacks) callback(next);
+    },
+    Version: () => version,
+    Changed: {
+      Connect: (callback) => {
+        callbacks.add(callback);
+        return {
+          Disconnect: () => {
+            callbacks.delete(callback);
+          },
+        };
+      },
+    },
+  };
+}
+
+function makeLanes(extra = false, status: BlockBox["status"] = "running", long = false): LanesView {
+  const now = long ? 120_000 : 10_000;
+  const childBlocks = [
+    {
+      id: "child-a",
+      start: 2_000,
+      end: status === "running" || status === "waiting" ? undefined : 5_000,
+      status,
+      label: "Fix the parser",
+      text: "Fix the parser\nand its tests",
+    },
+  ];
+  if (extra) {
+    childBlocks.push({
+      id: "child-b",
+      start: 6_000,
+      end: 7_000,
+      status: "done",
+      label: "Cover the edge",
+      text: "Cover the edge",
+    });
+  }
+  return {
+    lanes: [
+      {
+        sessionID: "ses_root",
+        agent: "Orchestrator",
+        title: "Coordinate the work",
+        root: true,
+        blocks: [
+          {
+            id: "root-a",
+            start: 0,
+            end: long ? now - 1_000 : 9_000,
+            status: "done",
+            label: "Coordinate",
+            text: "Coordinate the work",
+          },
+        ],
+      },
+      {
+        sessionID: "ses_child",
+        agent: "Fixer",
+        title: "Parser work",
+        root: false,
+        blocks: childBlocks,
+      },
+    ],
+    handoffs: [
+      {
+        id: "call-a",
+        childID: "ses_child",
+        at: 1_000,
+        blockID: "child-a",
+        kind: "delegate",
+      },
+    ],
+    from: 0,
+  };
+}
+
+function setup(options: SetupOptions = {}): Setup {
+  const state = storeValue<Readonly<{ open: boolean; height: number }>>({
+    open: options.open ?? true,
+    height: options.height ?? 176,
+  });
+  const zoom = storeValue(options.zoom ?? 5);
+  const announce = vi.fn();
+  const focus = vi.fn();
+  const invalidate = vi.fn();
+  const waits: Array<(seconds: number) => void> = [];
+  const runs: Array<() => Promise<void>> = [];
+  const defers: Array<() => void> = [];
+  const promises: Array<Promise<void>> = [];
+  let visible = true;
+  let reduced = options.reduced ?? false;
+  const motion = motionModule.createFrameLoop({
+    wait: () =>
+      new Promise<number>((resolve) => {
+        waits.push(resolve);
+      }),
+    spawn: (run) => {
+      runs.push(run);
+    },
+    defer: (run) => {
+      defers.push(run);
+    },
+    fire: invalidate,
+    visible: () => visible,
+    reduced: () => reduced,
+  });
+  const tip = tipModule.createTipController({
+    after: () => 1,
+    stop: () => {},
+    onChange: invalidate,
+  });
+  const region = lanesModule.createLanesRegion({
+    state,
+    zoom,
+    announce,
+    focus,
+    invalidate,
+    motion,
+    tip,
+    tipText: () => "Execution details",
+  });
+  const recorded = recordingUi();
+  const memo = new Map<string, string | number | boolean | null | undefined>();
+  const kept = new Map<string, Node | null>();
+  const builds = new Map<string, number>();
+  const view: View = {
+    dark: true,
+    get reducedMotion() {
+      return reduced;
+    },
+    Memo: (key, version, build) => {
+      if (memo.get(key) === version && kept.has(key)) return kept.get(key) ?? null;
+      memo.set(key, version);
+      builds.set(key, (builds.get(key) ?? 0) + 1);
+      const node = build() ?? null;
+      kept.set(key, node);
+      return node;
+    },
+  };
+  const made: Setup = {
+    state,
+    zoom,
+    motion,
+    tip,
+    announce,
+    focus,
+    invalidate,
+    mount: (mountOptions = {}) => {
+      visible = mountOptions.active ?? true;
+      reduced = mountOptions.reduced ?? reduced;
+      const node = region.mount(
+        recorded.ui,
+        view,
+        mountOptions.lanes ?? makeLanes(),
+        mountOptions.now ?? 10_000,
+        mountOptions.width ?? 560,
+        mountOptions.height ?? 800,
+        visible,
+        undefined,
+      );
+      if (node === undefined) throw new Error("the lanes region did not mount");
+      return node;
+    },
+    memoBuilds: (key) => builds.get(key) ?? 0,
+    flushFrames: async () => {
+      for (const run of defers.splice(0)) run();
+      for (const run of runs.splice(0)) {
+        const promise = run();
+        promises.push(promise);
+      }
+      await flush();
+    },
+    resolveNext: async (seconds) => {
+      const resolve = waits.shift();
+      if (resolve === undefined) throw new Error("no frame wait is pending");
+      resolve(seconds);
+      await flush();
+    },
+    dispose: async () => {
+      region.dispose();
+      motion.dispose();
+      for (const resolve of waits.splice(0)) resolve(0);
+      await Promise.all(promises);
+    },
+  };
+  currentSetup = made;
+  return made;
+}
+
+afterEach(async () => {
+  await currentSetup?.dispose();
+  currentSetup = undefined;
+});
+
+function keyed(node: Node, key: string): Node | undefined {
+  if (node.props["key"] === key) return node;
+  for (const child of node.children) {
+    const found = keyed(child, key);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+function on<Event>(node: Node, name: string): Handler<Event> {
+  return node.props[name] as Handler<Event>;
+}
+
+function required(node: Node | undefined, key: string): Node {
+  if (node === undefined) throw new Error(`missing node ${key}`);
+  return node;
+}
+
+interface DragEvent {
+  readonly phase: "down" | "move" | "up";
+  readonly button?: string;
+  readonly y?: number;
+  readonly dy?: number;
+  readonly cancelled?: boolean;
+}
+interface KeyEvent {
+  readonly key?: string;
+  readonly keyName?: string;
+}
+interface ScrollEvent {
+  readonly x?: number;
+  readonly y?: number;
+  readonly maxX?: number;
+  readonly maxY?: number;
+  readonly dx?: number;
+  readonly dy?: number;
+  readonly fx?: number;
+}
+interface CanvasOpRecord {
+  readonly kind: string;
+  readonly points?: number[][];
+  readonly rect?: number[];
+  readonly dash?: number[];
+  readonly color?: string;
+  readonly fill?: string;
+  readonly stroke?: string;
+}
+
+function canvasOps(node: Node): readonly CanvasOpRecord[] {
+  return node.props["shapes"] as unknown as readonly CanvasOpRecord[];
+}
+
+describe("the native lanes region", () => {
+  it("mounts the open bar, handle, scale, axis, lanes, blocks and connector layers", () => {
+    const host = setup();
+    const node = host.mount();
+    const handle = required(keyed(node, "lanes-height"), "lanes-height");
+    expect(handle.props).toMatchObject({
+      h: 9,
+      focusable: true,
+      cursor: "row-resize",
+      label: "Agent Lanes height, 176 px (96–640)",
+    });
+    const scale = required(keyed(node, "lanes-scale"), "lanes-scale");
+    expect(scale.props).toMatchObject({ label: "Time scale", value: "detail", showLabels: true });
+    expect(keyed(node, "lanes-zoom-out")).toBeDefined();
+    expect(keyed(node, "lanes-zoom-in")).toBeDefined();
+    expect(keyed(node, "lanes-axis")?.props["h"]).toBe(22);
+    expect(keyed(node, "lanes-labels")?.props["w"]).toBe(92);
+    expect(keyed(node, "lanes-toggle")?.props["text"]).toBe("Lanes");
+    expect(texts(node)).toEqual(
+      expect.arrayContaining(["Orchestrator", "Fixer", "Fix the parser", "now"]),
+    );
+    const block = required(keyed(node, "lane-block:child-a"), "lane-block:child-a");
+    expect(block.props).toMatchObject({
+      role: "img",
+      focusable: true,
+      label: "Fixer: Fix the parser, Running",
+    });
+    const quiet = required(keyed(node, "lanes-connectors-quiet"), "lanes-connectors-quiet");
+    const accent = required(keyed(node, "lanes-connectors-accent"), "lanes-connectors-accent");
+    expect(quiet.props["opacity"]).toBe(0.48);
+    expect(accent.props["opacity"]).toBe(1);
+    expect(canvasOps(quiet).length).toBeGreaterThan(0);
+    expect(canvasOps(quiet)[0]?.points).toHaveLength(17);
+  });
+
+  it("changes scale and zoom through their real handlers and persists the zoom rung", () => {
+    const host = setup({ zoom: 1 });
+    let node = host.mount();
+    const out = required(keyed(node, "lanes-zoom-out"), "lanes-zoom-out");
+    const incoming = required(keyed(node, "lanes-zoom-in"), "lanes-zoom-in");
+    expect(out.props["disabled"]).toBe(true);
+    expect(incoming.props["disabled"]).toBe(false);
+    on<Record<string, never>>(incoming, "onPress")({});
+    expect(host.zoom.Get()).toBe(2);
+
+    node = host.mount();
+    const scale = required(keyed(node, "lanes-scale"), "lanes-scale");
+    on<{ value?: string }>(scale, "onChange")({ value: "fit" });
+    node = host.mount();
+    expect(keyed(node, "lanes-scale")?.props["value"]).toBe("fit");
+    expect(keyed(node, "lanes-zoom-out")).toBeUndefined();
+    expect(keyed(node, "lanes-zoom-in")).toBeUndefined();
+
+    const frame = required(keyed(node, "lanes-scale-frame"), "lanes-scale-frame");
+    on<KeyEvent>(frame, "onKey")({ keyName: "End", key: "lanes-scale-fit" });
+    expect(host.focus).toHaveBeenCalledWith("lanes-scale-detail");
+    node = host.mount();
+    expect(keyed(node, "lanes-scale")?.props["value"]).toBe("detail");
+  });
+
+  it("drags by subtracting pointer delta without announcements or a height transition", () => {
+    const host = setup();
+    const node = host.mount();
+    const handle = required(keyed(node, "lanes-height"), "lanes-height");
+    const drag = on<DragEvent>(handle, "onDrag");
+    drag({ phase: "down", button: "right", y: 300 });
+    drag({ phase: "move", y: 250 });
+    expect(host.state.Get().height).toBe(176);
+    drag({ phase: "down", button: "left", y: 300 });
+    drag({ phase: "move", y: 250 });
+    expect(host.state.Get().height).toBe(226);
+    drag({ phase: "move", y: 350 });
+    expect(host.state.Get().height).toBe(126);
+    drag({ phase: "up", y: 350 });
+    drag({ phase: "move", y: 300 });
+    expect(host.state.Get().height).toBe(126);
+    expect(host.announce).not.toHaveBeenCalled();
+    expect(host.motion.value("height", 126)).toBe(126);
+  });
+
+  it("announces once per effective keyboard change and keeps the last height across collapse", () => {
+    const host = setup();
+    let node = host.mount();
+    let region = required(keyed(node, "lanes"), "lanes");
+    on<KeyEvent>(region, "onKey")({ key: "lanes-height", keyName: "ArrowUp" });
+    expect(host.state.Get().height).toBe(200);
+    expect(host.announce).toHaveBeenCalledTimes(1);
+    expect(host.announce).toHaveBeenLastCalledWith("Agent Lanes height, 200 px", "polite");
+    expect(host.motion.value("height", 200)).toBe(176);
+
+    node = host.mount();
+    region = required(keyed(node, "lanes"), "lanes");
+    on<KeyEvent>(region, "onKey")({ key: "lanes-height", keyName: "End" });
+    expect(host.state.Get().height).toBe(640);
+    on<KeyEvent>(region, "onKey")({ key: "lanes-height", keyName: "End" });
+    expect(host.announce).toHaveBeenCalledTimes(2);
+    on<KeyEvent>(region, "onKey")({ key: "lanes-height", keyName: "Home" });
+    expect(host.state.Get().height).toBe(96);
+    expect(host.announce).toHaveBeenCalledTimes(3);
+
+    node = host.mount();
+    const toggle = required(keyed(node, "lanes-toggle"), "lanes-toggle");
+    on<Record<string, never>>(toggle, "onPress")({});
+    expect(host.state.Get()).toEqual({ open: false, height: 96 });
+    node = host.mount();
+    expect(keyed(node, "lanes-height")).toBeUndefined();
+    expect(keyed(node, "lanes-scale")).toBeUndefined();
+    const closedToggle = required(keyed(node, "lanes-toggle"), "lanes-toggle");
+    on<Record<string, never>>(closedToggle, "onPress")({});
+    expect(host.state.Get()).toEqual({ open: true, height: 96 });
+    node = host.mount();
+    expect(keyed(node, "lanes-height")).toBeDefined();
+  });
+
+  it("omits the handle and plot when initially closed", () => {
+    const host = setup({ open: false });
+    const node = host.mount();
+    expect(keyed(node, "lanes-height")).toBeUndefined();
+    expect(keyed(node, "lanes-plot")).toBeUndefined();
+    expect(keyed(node, "lanes-scale")).toBeUndefined();
+    expect(host.state.Get().height).toBe(176);
+  });
+
+  it("follows the newest offset only while pinned and never reads fx", () => {
+    const host = setup();
+    const long = makeLanes(false, "running", true);
+    let node = host.mount({ lanes: long, now: 120_000 });
+    let plot = required(keyed(node, "lanes-plot"), "lanes-plot");
+    on<ScrollEvent>(plot, "onScroll")({ x: 20, maxX: 188, dx: 0, fx: 1 });
+    node = host.mount({ lanes: long, now: 120_000 });
+    let track = required(keyed(node, "lanes-track"), "lanes-track");
+    expect(track.props["pin"]).toMatchObject({ left: 72 });
+
+    plot = required(keyed(node, "lanes-plot"), "lanes-plot");
+    on<ScrollEvent>(plot, "onScroll")({ x: 188, maxX: 188, dx: 0, fx: 0 });
+    node = host.mount({ lanes: long, now: 121_000 });
+    track = required(keyed(node, "lanes-track"), "lanes-track");
+    expect(track.props["pin"]).toMatchObject({ left: -101 });
+  });
+
+  it("does not animate the first mount, wipes only a later block, and skips it under reduced motion", async () => {
+    const host = setup();
+    let node = host.mount({ lanes: makeLanes() });
+    expect(keyed(node, "lane-block:child-a")?.props["w"]).toBeGreaterThan(0);
+    const quiet = required(keyed(node, "lanes-connectors-quiet"), "lanes-connectors-quiet");
+    expect(canvasOps(quiet)[0]?.points).toHaveLength(17);
+    const existingBuilds = host.memoBuilds("lane-block:child-a");
+    const axisBuilds = host.memoBuilds("lanes-axis-ticks");
+
+    node = host.mount({ lanes: makeLanes(true) });
+    expect(keyed(node, "lane-block:child-b")?.props["w"]).toBe(0);
+    expect(host.memoBuilds("lane-block:child-a")).toBe(existingBuilds);
+    const enteringBuilds = host.memoBuilds("lane-block:child-b");
+    await host.flushFrames();
+    await host.resolveNext(0.16);
+    node = host.mount({ lanes: makeLanes(true) });
+    expect(host.memoBuilds("lane-block:child-b")).toBeGreaterThan(enteringBuilds);
+    expect(host.memoBuilds("lane-block:child-a")).toBe(existingBuilds);
+    expect(host.memoBuilds("lanes-axis-ticks")).toBe(axisBuilds);
+    const width = Number(keyed(node, "lane-block:child-b")?.props["w"]);
+    expect(width).toBeGreaterThan(0);
+    expect(width).toBeLessThan(5);
+
+    const reduced = setup({ reduced: true });
+    reduced.mount({ lanes: makeLanes() });
+    const still = reduced.mount({ lanes: makeLanes(true) });
+    expect(keyed(still, "lane-block:child-b")?.props["w"]).toBe(5);
+    expect(reduced.motion.progress("enter:child-b")).toBe(1);
+  });
+
+  it("keeps every resting subtree memoized", () => {
+    const host = setup();
+    host.mount();
+    const keys = [
+      "lanes-axis-ticks",
+      "lanes-labels",
+      "lane-block:child-a",
+      "lanes-connectors-quiet",
+      "lanes-connectors-accent",
+      "lanes-plot",
+    ];
+    const before = keys.map((key) => host.memoBuilds(key));
+    host.mount();
+    expect(keys.map((key) => host.memoBuilds(key))).toEqual(before);
+  });
+
+  it("opens the tip from hover and keyboard invocation, accents related links and dismisses with Escape", () => {
+    const host = setup();
+    let node = host.mount();
+    const block = required(keyed(node, "lane-block:child-a"), "lane-block:child-a");
+    on<{ entered?: boolean }>(block, "onHover")({ entered: true });
+    expect(host.tip.state()).toMatchObject({ open: true, owner: "hover" });
+    node = host.mount();
+    expect(keyed(node, "tip")).toBeDefined();
+    const accent = required(keyed(node, "lanes-connectors-accent"), "lanes-connectors-accent");
+    expect(canvasOps(accent)).toHaveLength(1);
+
+    on<Record<string, never>>(block, "onPress")({});
+    expect(host.tip.state()).toMatchObject({ open: true, owner: "focus" });
+    node = host.mount();
+    const tip = required(keyed(node, "tip"), "tip");
+    on<KeyEvent>(tip, "onKey")({ keyName: "Escape" });
+    expect(host.tip.state().open).toBe(false);
+    expect(host.focus).toHaveBeenCalledWith("lane-block:child-a");
+  });
+
+  it("draws semantic status edges and a dashed unknown outline", async () => {
+    for (const [status, tone] of [
+      ["running", "accent"],
+      ["waiting", "status-warning"],
+      ["failed", "status-danger"],
+    ] as const) {
+      const host = setup();
+      const node = host.mount({ lanes: makeLanes(false, status) });
+      const edges = required(keyed(node, "lanes-block-edges"), "lanes-block-edges");
+      expect(canvasOps(edges).some((op) => op.fill === tone)).toBe(true);
+      if (status !== "running") {
+        expect(canvasOps(edges).some((op) => op.kind === "polygon")).toBe(true);
+      }
+      await host.dispose();
+      currentSetup = undefined;
+    }
+
+    const unknown = setup();
+    const node = unknown.mount({ lanes: makeLanes(false, "unknown") });
+    const outlines = required(keyed(node, "lanes-unknown-blocks"), "lanes-unknown-blocks");
+    expect(
+      canvasOps(outlines).some(
+        (op) => op.kind === "rect" && op.stroke === "border-strong" && op.dash?.join(",") === "2,2",
+      ),
+    ).toBe(true);
   });
 });

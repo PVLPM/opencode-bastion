@@ -122,7 +122,7 @@ function timing(elapsed, duration, delay, curve) {
  *   value: (key: string, target: number) => number,
  *   cancel: (key: string) => void,
  *   clear: () => void,
- *   setLanesVisible: (visible: boolean) => void,
+ *   setLanesVisible: (visible: boolean, deferSync?: boolean) => void,
  *   sync: () => void,
  *   dispose: () => void,
  * }>}
@@ -299,10 +299,15 @@ function createFrameLoop(deps) {
       transitions.delete(key);
     },
     clear,
-    /** @param {boolean} visible @returns {void} */
-    setLanesVisible(visible) {
+    /**
+     * @param {boolean} visible
+     * @param {boolean} [deferSync]
+     * @returns {void}
+     */
+    setLanesVisible(visible, deferSync = false) {
       laneVisible = visible;
-      sync();
+      if (deferSync) deps.defer(sync);
+      else sync();
     },
     sync,
     /** @returns {void} */

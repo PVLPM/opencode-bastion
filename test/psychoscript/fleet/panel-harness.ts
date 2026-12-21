@@ -14,7 +14,20 @@ const require = createRequire(import.meta.url);
 type Handler = (event: never) => void;
 type Pin = Readonly<Record<string, number>>;
 
-type PropValue = string | number | boolean | Handler | Pin | readonly string[] | readonly number[];
+interface PropRecord {
+  readonly [key: string]: PropValue;
+}
+
+type PropValue =
+  | string
+  | number
+  | boolean
+  | Handler
+  | Pin
+  | readonly string[]
+  | readonly number[]
+  | ReadonlyArray<PropValue>
+  | PropRecord;
 
 type Props = Readonly<Record<string, PropValue>>;
 
@@ -34,6 +47,8 @@ export interface UiSurface {
   readonly row: UiContainer;
   readonly col: UiContainer;
   readonly frame: UiContainer;
+  readonly canvas: UiContainer;
+  readonly segmented: (props: Props) => Node;
   readonly text: (content: string, style?: Props, props?: Props) => Node;
   readonly icon: (name: string, style?: Props, props?: Props) => Node;
   readonly badge: (props: Props) => Node;
@@ -105,6 +120,8 @@ export function recordingUi(): RecordedUi {
     row: container("row"),
     col: container("col"),
     frame: container("frame"),
+    canvas: container("canvas"),
+    segmented: (props) => record("segmented", props, []),
     text: (content, style = {}, props = {}) =>
       record("text", { ...style, ...props }, [], { content }),
     icon: (name, style = {}, props = {}) => record("icon", { ...style, ...props }, [], { name }),

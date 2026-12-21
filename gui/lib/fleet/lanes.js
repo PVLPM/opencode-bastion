@@ -1,11 +1,71 @@
 // Agent Lanes' native-node region. The bundle owns time geometry; this file owns presentation
 // state, host nodes and the arithmetic that turns pointer/key/scroll events into that state.
 
-const { LANE_HEIGHT, statusLabel } = require("../model.bundle.js");
+const {
+  DEFAULT_DETAIL_ZOOM,
+  DETAIL_ZOOMS,
+  LANE_HEIGHT,
+  formatDuration,
+  laneGeometry,
+  statusLabel,
+  stepZoom,
+} = require("../model.bundle.js");
+const {
+  BLOCK_MS,
+  CONNECTOR_MS,
+  FIT_MS,
+  HEIGHT_MS,
+  LABEL_DELAY_MS,
+  LABEL_MS,
+  LIVE_MS,
+  beamPoints,
+  positionOn,
+} = require("./beams.js");
+const { connectorLayer, connectorOps } = require("./connectors.js");
+const { tipHeightForRows, tipNode, tipPlacement } = require("./tip.js");
 
 /** @typedef {import("../model.bundle.js").BlockBox} BlockBox */
 /** @typedef {import("../model.bundle.js").LaneBox} LaneBox */
 /** @typedef {import("../model.bundle.js").LanesGeometry} LanesGeometry */
+/** @typedef {Parameters<typeof laneGeometry>[0]} LanesView */
+/** @typedef {NonNullable<Parameters<typeof laneGeometry>[3]>} LaneScale */
+/**
+ * @typedef {Readonly<{
+ *   value: (key: string, target: number) => number,
+ *   cancel: (key: string) => void,
+ *   setLanesVisible: (visible: boolean, deferSync?: boolean) => void,
+ *   move: (key: string, curve: "linear" | "standard" | "out" | "beam", duration: number, from: number, to: number) => boolean,
+ *   start: (key: string, curve: "linear" | "standard" | "out" | "beam", duration: number, delay?: number) => boolean,
+ *   clear: () => void,
+ *   progress: (key: string) => number,
+ *   beams: () => readonly { id: string, sessionID: string, direction: "out" | "in", elapsed: number }[],
+ *   beamProgress: (id: string) => number | undefined,
+ * }>} FrameLoop
+ */
+/**
+ * @typedef {Readonly<{
+ *   close: () => void,
+ *   state: () => import("./tip.js").TipState,
+ *   enter: (placement: import("./tip.js").Placement) => void,
+ *   focus: (placement: import("./tip.js").Placement) => void,
+ *   leave: () => void,
+ *   place: (placement: import("./tip.js").Placement) => void,
+ *   enterTip: () => void,
+ * }>} TipController
+ */
+/** @typedef {Readonly<{ Date: (ms: number, style: string) => string, Number: (value: number) => string }>} ClockI18n */
+/**
+ * @typedef {Readonly<{
+ *   state: StoreValue<Readonly<{ open: boolean, height: number }>>,
+ *   zoom: StoreValue<number>,
+ *   announce: (message: string, politeness?: "polite") => void,
+ *   focus: (key: string) => void,
+ *   invalidate: () => void,
+ *   motion: FrameLoop,
+ *   tip: TipController,
+ *   tipText: (lane: LaneBox, block: BlockBox, i18n: ClockI18n | undefined) => string,
+ * }>} RegionDeps
+ */
 
 // The bundle exports LANE_HEIGHT and the zoom ladder, but not these GUI/CSS measurements. They
 // mirror agent-lanes.tsx:39-47 and styles.css; expanding the bundle is outside this task's scope.
@@ -177,6 +237,1193 @@ function blockAccessibleLabel(lane, block) {
   return `${lane.agent}: ${blockText(lane, block) ?? "Execution"}, ${statusLabel(block.status)}`;
 }
 
+/**
+ * @param {View} view
+ * @param {string} key
+ * @param {string | number | boolean | null | undefined} version
+ * @param {() => UiNode} build
+ * @returns {UiNode}
+ */
+function memoNode(view, key, version, build) {
+  const node = view.Memo(key, version, build);
+  // SAFETY: every builder passed here returns a node; none of the region's builders returns null.
+  return /** @type {UiNode} */ (node);
+}
+
+/**
+ * @param {number} value
+ * @returns {number}
+ */
+function validZoom(value) {
+  return DETAIL_ZOOMS.includes(value) ? value : DEFAULT_DETAIL_ZOOM;
+}
+
+/**
+ * @param {BlockBox["status"]} status
+ * @returns {Readonly<{ fill: Color, border: Color, text: Color }>}
+ */
+function blockTone(status) {
+  if (status === "running") return { fill: "accent", border: "accent", text: "text-strong" };
+  if (status === "waiting") {
+    return { fill: "status-warning", border: "status-warning", text: "text-strong" };
+  }
+  if (status === "failed") {
+    return { fill: "status-danger", border: "status-danger", text: "text-strong" };
+  }
+  if (status === "done") return { fill: "surface-2", border: "border-base", text: "text-weak" };
+  return { fill: "bg-base", border: "border-strong", text: "text-weak" };
+}
+
+/**
+ * One region per panel mount. Host data stays in `lanes`; everything held here is presentation
+ * state or derived geometry, never a second session/status cache.
+ *
+ * @param {RegionDeps} deps
+ * @returns {Readonly<{
+ *   mount: (ui: UiLibrary, view: View, lanes: LanesView, now: number, width: number, height: number, active: boolean, i18n: ClockI18n | undefined) => UiNode | undefined,
+ *   isOpen: () => boolean,
+ *   dispose: () => void,
+ * }>}
+ */
+function createLanesRegion(deps) {
+  let open = deps.state.Get().open;
+  let height = deps.state.Get().height;
+  /** @type {LaneScale} */
+  let scale = "detail";
+  let zoom = validZoom(deps.zoom.Get());
+  let panelHeight = 0;
+  let panelWidth = 0;
+  let pinned = true;
+  let scrollX = 0;
+  let scrollY = 0;
+  /** @type {{ y: number, height: number } | undefined} */
+  let drag;
+  let ready = false;
+  let disposed = false;
+  /** @type {string | undefined} */
+  let inspected;
+  /** @type {LanesGeometry | undefined} */
+  let activeGeometry;
+  /** @type {ClockI18n | undefined} */
+  let activeI18n;
+  let cachedKey = "";
+  /** @type {LanesGeometry | undefined} */
+  let cachedGeometry;
+  /** @type {Map<string, number>} */
+  let positions = new Map();
+  /** @type {Set<string>} */
+  let seenBlocks = new Set();
+  /** @type {Set<string>} */
+  let seenConnectors = new Set();
+  /** @type {Connection[]} */
+  const connections = [];
+
+  connections.push(
+    deps.state.Changed.Connect((next) => {
+      if (next.open === open && next.height === height) return;
+      open = next.open;
+      height = next.height;
+      deps.motion.cancel("height");
+      deps.motion.setLanesVisible(open);
+      deps.invalidate();
+    }),
+  );
+  connections.push(
+    deps.zoom.Changed.Connect((value) => {
+      const next = validZoom(value);
+      if (next === zoom) return;
+      zoom = next;
+      pinned = true;
+      deps.invalidate();
+    }),
+  );
+
+  /** @returns {number} */
+  function displayHeight() {
+    return deps.motion.value("height", open ? height : 0);
+  }
+
+  /** @returns {void} */
+  function writeState() {
+    deps.state.Set({ open, height });
+  }
+
+  /**
+   * @param {number} next
+   * @param {boolean} announce
+   * @param {boolean} instant
+   * @returns {boolean}
+   */
+  function resize(next, announce, instant) {
+    const bounded = clampHeight(next, panelHeight);
+    if (bounded === height) return false;
+    const from = displayHeight();
+    height = bounded;
+    writeState();
+    if (instant) deps.motion.cancel("height");
+    else deps.motion.move("height", "out", HEIGHT_MS, from, height);
+    if (announce) deps.announce(`Agent Lanes height, ${height} px`, "polite");
+    deps.invalidate();
+    return true;
+  }
+
+  /** @param {boolean} next @returns {void} */
+  function setOpen(next) {
+    if (next === open) return;
+    const from = displayHeight();
+    open = next;
+    if (!open) {
+      inspected = undefined;
+      deps.tip.close();
+    }
+    writeState();
+    deps.motion.move("height", "out", HEIGHT_MS, from, open ? height : 0);
+    deps.motion.setLanesVisible(open);
+    deps.invalidate();
+  }
+
+  /**
+   * @param {string | undefined} next
+   * @param {boolean} moveFocus
+   * @returns {void}
+   */
+  function selectScale(next, moveFocus) {
+    if (next !== "fit" && next !== "detail") return;
+    pinned = true;
+    scale = next;
+    if (moveFocus) deps.focus(`lanes-scale-${next}`);
+    deps.invalidate();
+  }
+
+  /** @param {1 | -1} direction @returns {void} */
+  function zoomBy(direction) {
+    const next = stepZoom(zoom, direction);
+    if (next === zoom) return;
+    pinned = true;
+    zoom = next;
+    deps.zoom.Set(next);
+    deps.invalidate();
+  }
+
+  /**
+   * @param {LanesView} lanes
+   * @param {number} now
+   * @param {number} viewport
+   * @returns {LanesGeometry | undefined}
+   */
+  function geometryFor(lanes, now, viewport) {
+    if (!open) return cachedGeometry;
+    const key = JSON.stringify([lanes, now, viewport, scale, zoom]);
+    if (key !== cachedKey) {
+      cachedKey = key;
+      cachedGeometry = laneGeometry(lanes, now, viewport, scale, zoom);
+    }
+    return cachedGeometry;
+  }
+
+  /**
+   * @param {string} key
+   * @param {number} target
+   * @returns {number}
+   */
+  function position(key, target) {
+    return deps.motion.value(key, target);
+  }
+
+  /**
+   * @param {LanesGeometry} geometry
+   * @param {boolean} reduced
+   * @returns {void}
+   */
+  function observe(geometry, reduced) {
+    /** @type {Set<string>} */
+    const blocks = new Set();
+    /** @type {Set<string>} */
+    const connectors = new Set();
+    for (const lane of geometry.lanes) {
+      for (const block of lane.blocks) {
+        blocks.add(block.id);
+        if (ready && !reduced && !seenBlocks.has(block.id)) {
+          deps.motion.start(`enter:${block.id}`, "standard", BLOCK_MS);
+          deps.motion.start(`label:${block.id}`, "out", LABEL_MS, LABEL_DELAY_MS);
+        }
+      }
+    }
+    for (const link of geometry.connectors) {
+      connectors.add(link.id);
+      if (ready && !reduced && !seenConnectors.has(link.id)) {
+        deps.motion.start(`draw:${link.id}`, "out", CONNECTOR_MS);
+      }
+    }
+    seenBlocks = blocks;
+    seenConnectors = connectors;
+
+    /** @type {Map<string, number>} */
+    const next = new Map();
+    /** @type {Set<string>} */
+    const live = new Set();
+    for (const lane of geometry.lanes) {
+      for (const block of lane.blocks) {
+        next.set(`x:${block.id}`, block.x);
+        next.set(`w:${block.id}`, block.width);
+        if (block.live) live.add(`w:${block.id}`);
+      }
+    }
+    for (const tick of geometry.ticks) next.set(`tick:${tick.key}`, tick.x);
+    if (geometry.nowX !== undefined) next.set("now", geometry.nowX);
+    if (geometry.scale !== "fit") {
+      for (const key of positions.keys()) deps.motion.cancel(key);
+      positions = next;
+      return;
+    }
+    for (const [key, target] of next) {
+      const previous = positions.get(key);
+      if (!ready || reduced || previous === undefined) continue;
+      if (Math.round(previous) === Math.round(target)) continue;
+      const from = position(key, previous);
+      const isLive = live.has(key);
+      deps.motion.move(key, isLive ? "linear" : "out", isLive ? LIVE_MS : FIT_MS, from, target);
+    }
+    positions = next;
+  }
+
+  /**
+   * @param {string} id
+   * @returns {{ lane: LaneBox, block: BlockBox, index: number, x: number, w: number } | undefined}
+   */
+  function findBlock(id) {
+    if (activeGeometry === undefined) return undefined;
+    for (const [index, lane] of activeGeometry.lanes.entries()) {
+      for (const block of lane.blocks) {
+        if (block.id !== id) continue;
+        return {
+          lane,
+          block,
+          index,
+          x: position(`x:${id}`, block.x),
+          w: position(`w:${id}`, block.width) * deps.motion.progress(`enter:${id}`),
+        };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * @param {string} id
+   * @returns {string[]}
+   */
+  function tipLines(id) {
+    const found = findBlock(id);
+    if (found === undefined || activeGeometry === undefined) return [];
+    /** @type {string[]} */
+    const lines = [];
+    const inbound = activeGeometry.inbound.get(id);
+    if (activeGeometry.sourceAgent !== undefined && inbound?.has("delegate")) {
+      lines.push(`Delegated by ${activeGeometry.sourceAgent}`);
+    }
+    if (activeGeometry.sourceAgent !== undefined && inbound?.has("followup")) {
+      lines.push(`Follow-up from ${activeGeometry.sourceAgent}`);
+    }
+    lines.push(deps.tipText(found.lane, found.block, activeI18n));
+    return lines;
+  }
+
+  /**
+   * @param {string} id
+   * @returns {import("./tip.js").Placement | undefined}
+   */
+  function placementFor(id) {
+    const found = findBlock(id);
+    if (found === undefined) return undefined;
+    const handle = open ? LANE_HANDLE_HEIGHT : 0;
+    const block = {
+      left: LANE_LABEL_WIDTH + found.x,
+      top:
+        handle +
+        LANE_BAR_HEIGHT +
+        LANE_AXIS_HEIGHT +
+        found.index * LANE_HEIGHT +
+        LANE_BLOCK_INSET -
+        scrollY,
+      width: found.w,
+      height: LANE_BLOCK_HEIGHT,
+    };
+    return tipPlacement(
+      block,
+      {
+        width: Math.max(1, panelWidth - LANE_PANEL_INSET),
+        height: handle + LANE_BAR_HEIGHT + displayHeight(),
+      },
+      tipHeightForRows(tipLines(id).length),
+      scrollX,
+    );
+  }
+
+  /**
+   * @param {string} id
+   * @param {"hover" | "focus"} owner
+   * @returns {void}
+   */
+  function inspect(id, owner) {
+    const placement = placementFor(id);
+    if (placement === undefined) return;
+    inspected = id;
+    if (owner === "focus") deps.tip.focus(placement);
+    else deps.tip.enter(placement);
+    deps.invalidate();
+  }
+
+  /** @returns {void} */
+  function replaceTip() {
+    if (inspected === undefined) return;
+    const placement = placementFor(inspected);
+    if (placement !== undefined) deps.tip.place(placement);
+  }
+
+  /**
+   * @param {UiLibrary} ui
+   * @param {View} view
+   * @param {LanesView} lanes
+   * @param {number} now
+   * @param {number} width
+   * @param {number} heightValue
+   * @param {boolean} active
+   * @param {ClockI18n | undefined} i18n
+   * @returns {UiNode | undefined}
+   */
+  function mount(ui, view, lanes, now, width, heightValue, active, i18n) {
+    if (disposed) return undefined;
+    if (lanes.from === undefined) {
+      activeGeometry = undefined;
+      inspected = undefined;
+      deps.tip.close();
+      return undefined;
+    }
+    panelHeight = heightValue;
+    panelWidth = width;
+    activeI18n = i18n;
+    const bounded = clampHeight(height, panelHeight);
+    if (bounded !== height) {
+      const from = displayHeight();
+      height = bounded;
+      writeState();
+      if (drag === undefined) deps.motion.move("height", "out", HEIGHT_MS, from, height);
+      else deps.motion.cancel("height");
+    }
+    // A render may change visibility, but it may never enter task.wait itself.
+    deps.motion.setLanesVisible(open && active, true);
+    if (view.reducedMotion) deps.motion.clear();
+    const geometry = geometryFor(lanes, now, regionViewport(width));
+    activeGeometry = geometry;
+    if (geometry !== undefined && open) observe(geometry, view.reducedMotion);
+    const tipState = deps.tip.state();
+    if (!tipState.open && tipState.owner === undefined) inspected = undefined;
+    if (inspected !== undefined && findBlock(inspected) === undefined) {
+      inspected = undefined;
+      deps.tip.close();
+    }
+    const display = displayHeight();
+    const limits =
+      geometry === undefined
+        ? { maxX: 0, maxY: 0 }
+        : scrollLimits(geometry.width, geometry.height, regionViewport(width), display);
+    if (geometry !== undefined) {
+      scrollX = Math.min(
+        limits.maxX,
+        Math.max(0, followOffset(pinned, scale, scrollX, limits.maxX)),
+      );
+      scrollY = Math.min(limits.maxY, Math.max(0, scrollY));
+    }
+
+    /** @returns {string} */
+    function animationVersion() {
+      if (geometry === undefined) return "";
+      /** @type {unknown[]} */
+      const values = [];
+      for (const lane of geometry.lanes) {
+        for (const block of lane.blocks) {
+          values.push([
+            block.id,
+            position(`x:${block.id}`, block.x),
+            position(`w:${block.id}`, block.width),
+            deps.motion.progress(`enter:${block.id}`),
+            deps.motion.progress(`label:${block.id}`),
+          ]);
+        }
+      }
+      for (const link of geometry.connectors) {
+        values.push([link.id, deps.motion.progress(`draw:${link.id}`)]);
+      }
+      for (const beam of deps.motion.beams()) {
+        values.push([beam.id, deps.motion.beamProgress(beam.id)]);
+      }
+      return JSON.stringify(values);
+    }
+
+    const trackVersion =
+      geometry === undefined
+        ? ""
+        : JSON.stringify([
+            geometryVersion(geometry),
+            geometry.connectors,
+            geometry.ticks,
+            geometry.width,
+            geometry.height,
+            geometry.nowX,
+            scrollX,
+            scrollY,
+            scale,
+            inspected,
+            animationVersion(),
+          ]);
+
+    /**
+     * @param {LanesGeometry} measured
+     * @returns {UiNode}
+     */
+    function buildTrack(measured) {
+      /** @type {UiNode[]} */
+      const grid = [];
+      /** @type {UiNode[]} */
+      const rows = [];
+      /** @type {UiNode[]} */
+      const underlays = [];
+      /** @type {UiNode[]} */
+      const blocks = [];
+      /** @type {UiNode[]} */
+      const labels = [];
+      /** @type {CanvasOp[]} */
+      const edgeOps = [];
+      /** @type {CanvasOp[]} */
+      const unknownOps = [];
+      /** @type {unknown[]} */
+      const edgeVersion = [];
+      /** @type {unknown[]} */
+      const unknownVersion = [];
+      for (const tick of measured.ticks) {
+        const x = position(`tick:${tick.key}`, tick.x);
+        grid.push(
+          memoNode(view, `lane-grid:${tick.key}`, JSON.stringify([x, measured.height]), () =>
+            ui.box({
+              key: `lane-grid:${tick.key}`,
+              role: "none",
+              w: 1,
+              h: Math.max(0, measured.height - 16),
+              pin: { left: x, top: 16 },
+              fill: "border-weak",
+            }),
+          ),
+        );
+      }
+      for (const [index, lane] of measured.lanes.entries()) {
+        const metrics = laneMetrics(index);
+        /** @type {UiFrameProps} */
+        const rowProps = {
+          key: `lane-row:${lane.sessionID}`,
+          role: "none",
+          w: measured.width,
+          h: LANE_HEIGHT,
+          pin: { left: 0, top: LANE_AXIS_HEIGHT + metrics.laneTop },
+          border: "border-weak",
+          borderSides: [0, 0, 1, 0],
+        };
+        if (lane.root) rowProps.fill = "surface-hover";
+        rows.push(ui.frame(rowProps, []));
+        for (const block of lane.blocks) {
+          const x = position(`x:${block.id}`, block.x);
+          const targetWidth = position(`w:${block.id}`, block.width);
+          const enter = deps.motion.progress(`enter:${block.id}`);
+          const w = Math.max(0, targetWidth * enter);
+          const y = LANE_AXIS_HEIGHT + metrics.blockTop;
+          const tone = blockTone(block.status);
+          const common = JSON.stringify([x, y, w, block.status, open, active]);
+          if (block.status !== "unknown" && w > 0) {
+            underlays.push(
+              memoNode(view, `lane-block-bg:${block.id}`, common, () => {
+                /** @type {UiBoxProps} */
+                const props = {
+                  key: `lane-block-bg:${block.id}`,
+                  role: "none",
+                  w,
+                  h: LANE_BLOCK_HEIGHT,
+                  pin: { left: x, top: y },
+                  radius: LANE_BLOCK_RADIUS,
+                  clip: LANE_BLOCK_RADIUS,
+                  fill: tone.fill,
+                };
+                if (block.status === "done") {
+                  props.border = tone.border;
+                  props.borderWidth = 1;
+                } else props.opacity = 0.16;
+                return ui.box(props, []);
+              }),
+            );
+            if (block.status !== "done") {
+              underlays.push(
+                memoNode(view, `lane-block-border:${block.id}`, common, () =>
+                  ui.box({
+                    key: `lane-block-border:${block.id}`,
+                    role: "none",
+                    w,
+                    h: LANE_BLOCK_HEIGHT,
+                    pin: { left: x, top: y },
+                    radius: LANE_BLOCK_RADIUS,
+                    border: tone.border,
+                    borderWidth: 1,
+                    opacity: 0.42,
+                  }),
+                ),
+              );
+            }
+          }
+          blocks.push(
+            memoNode(view, `lane-block:${block.id}`, `${common}:${enter}`, () =>
+              ui.box(
+                {
+                  key: `lane-block:${block.id}`,
+                  role: "img",
+                  label: blockAccessibleLabel(lane, block),
+                  focusable: open && active && w > 0,
+                  disabled: !open || !active || w <= 0,
+                  w,
+                  h: LANE_BLOCK_HEIGHT,
+                  pin: { left: x, top: y },
+                  radius: LANE_BLOCK_RADIUS,
+                  clip: LANE_BLOCK_RADIUS,
+                  onHover: (event) => {
+                    if (event.entered === true) inspect(block.id, "hover");
+                    else if (inspected === block.id) deps.tip.leave();
+                  },
+                  onPress: () => inspect(block.id, "focus"),
+                },
+                [],
+              ),
+            ),
+          );
+          const text = blockText(lane, block);
+          if (text !== undefined && text !== "" && block.labelWidth > 0 && w > 0) {
+            const labelWidth = Math.min(block.labelWidth, w);
+            const opacity = deps.motion.progress(`label:${block.id}`);
+            labels.push(
+              memoNode(
+                view,
+                `lane-block-label:${block.id}`,
+                JSON.stringify([x, y, labelWidth, opacity, tone.text, text]),
+                () =>
+                  ui.text(text, {
+                    key: `lane-block-label:${block.id}`,
+                    role: "none",
+                    w: labelWidth,
+                    h: LANE_BLOCK_HEIGHT,
+                    pin: { left: x, top: y },
+                    pl: 6,
+                    pr: 2,
+                    size: 11,
+                    lineHeight: LANE_BLOCK_HEIGHT,
+                    noWrap: true,
+                    truncate: true,
+                    color: tone.text,
+                    opacity,
+                  }),
+              ),
+            );
+          }
+          if (w <= 0) continue;
+          if (block.status === "unknown") {
+            unknownVersion.push([block.id, x, y, w]);
+            unknownOps.push({
+              kind: "rect",
+              rect: [x, y, w, LANE_BLOCK_HEIGHT],
+              radius: LANE_BLOCK_RADIUS,
+              stroke: "border-strong",
+              strokeWidth: 1,
+              dash: [2, 2],
+            });
+            continue;
+          }
+          if (block.status === "done") continue;
+          edgeVersion.push([block.id, x, y, w, block.status]);
+          const right = x + w;
+          if (block.status === "running") {
+            edgeOps.push({
+              kind: "rect",
+              rect: [right - 2, y, 2, LANE_BLOCK_HEIGHT],
+              fill: tone.fill,
+            });
+            continue;
+          }
+          const waiting = block.status === "waiting";
+          const edgeWidth = waiting ? 4 : 6;
+          const edgeHeight = waiting ? LANE_BLOCK_HEIGHT : 6;
+          const left = right - (waiting ? edgeWidth : 1);
+          const top = waiting ? y : y + 1;
+          const normalized = waiting
+            ? [
+                [0, 0.32],
+                [1, 0.5],
+                [0, 0.68],
+                [0, 1],
+                [1, 1],
+                [1, 0],
+                [0, 0],
+              ]
+            : [
+                [0, 0.14],
+                [0.18, 0],
+                [0.5, 0.35],
+                [0.82, 0],
+                [1, 0.14],
+                [0.66, 0.5],
+                [1, 0.86],
+                [0.82, 1],
+                [0.5, 0.65],
+                [0.18, 1],
+                [0, 0.86],
+                [0.34, 0.5],
+              ];
+          edgeOps.push({
+            kind: "polygon",
+            points: normalized.map(([px, py]) => [
+              left + (px ?? 0) * edgeWidth,
+              top + (py ?? 0) * edgeHeight,
+            ]),
+            fill: tone.fill,
+          });
+        }
+      }
+
+      /** @type {UiNode[]} */
+      const children = [...grid, ...rows, ...underlays, ...blocks];
+      if (edgeOps.length > 0) {
+        children.push(
+          memoNode(view, "lanes-block-edges", JSON.stringify(edgeVersion), () => {
+            /** @type {UiCanvasProps} */
+            const props = {
+              key: "lanes-block-edges",
+              role: "none",
+              w: measured.width,
+              h: measured.height,
+              viewBox: [measured.width, measured.height],
+            };
+            props.shapes = edgeOps;
+            return ui.canvas(props);
+          }),
+        );
+      }
+      if (unknownOps.length > 0) {
+        children.push(
+          memoNode(view, "lanes-unknown-blocks", JSON.stringify(unknownVersion), () => {
+            /** @type {UiCanvasProps} */
+            const props = {
+              key: "lanes-unknown-blocks",
+              role: "none",
+              w: measured.width,
+              h: measured.height,
+              viewBox: [measured.width, measured.height],
+            };
+            props.shapes = unknownOps;
+            return ui.canvas(props);
+          }),
+        );
+      }
+
+      /** @type {Map<string, number>} */
+      const drawing = new Map();
+      for (const link of measured.connectors) {
+        drawing.set(link.id, deps.motion.progress(`draw:${link.id}`));
+      }
+      const related = open ? inspected : undefined;
+      for (const accent of [false, true]) {
+        const layer = connectorLayer(accent);
+        const key = accent ? "lanes-connectors-accent" : "lanes-connectors-quiet";
+        const version = JSON.stringify([measured.connectors, related, [...drawing]]);
+        children.push(
+          memoNode(view, key, version, () => {
+            /** @type {UiCanvasProps} */
+            const props = {
+              key,
+              role: "img",
+              label: layer.label,
+              opacity: layer.opacity,
+              w: measured.width,
+              h: measured.height,
+              viewBox: [measured.width, measured.height],
+            };
+            props.shapes = connectorOps(measured, accent, related, drawing);
+            return ui.canvas(props);
+          }),
+        );
+      }
+      children.push(...labels);
+      if (measured.nowX !== undefined) {
+        const nowX = position("now", measured.nowX);
+        children.push(
+          ui.box({
+            key: "lanes-post-now",
+            role: "none",
+            w: Math.max(0, measured.width - nowX),
+            h: measured.height,
+            pin: { left: nowX, top: 0 },
+            fill: "bg-base",
+            opacity: 0.72,
+          }),
+          ui.box({
+            key: "lanes-now",
+            role: "none",
+            w: 1,
+            h: Math.max(0, measured.height - 16),
+            pin: { left: nowX, top: 16 },
+            fill: "accent",
+            opacity: 0.8,
+          }),
+        );
+      }
+      for (const beam of deps.motion.beams()) {
+        const points = beamPoints(measured, beam);
+        const progress = deps.motion.beamProgress(beam.id) ?? 1;
+        const point = positionOn(points, progress);
+        if (point === undefined) continue;
+        const x = point[0] ?? 0;
+        const y = point[1] ?? 0;
+        const version = JSON.stringify([x, y]);
+        children.push(
+          memoNode(view, `lane-beam-glow:${beam.id}`, version, () =>
+            ui.box({
+              key: `lane-beam-glow:${beam.id}`,
+              role: "none",
+              w: 9,
+              h: 9,
+              pin: { left: x - 4.5, top: y - 4.5 },
+              radial: 4.5,
+              gradient: ["accent", "bg-base"],
+              opacity: 0.22,
+            }),
+          ),
+          memoNode(view, `lane-beam:${beam.id}`, version, () =>
+            ui.box({
+              key: `lane-beam:${beam.id}`,
+              role: "none",
+              w: 5,
+              h: 5,
+              radius: 3,
+              pin: { left: x - 2.5, top: y - 2.5 },
+              fill: "accent",
+              shadow: "raised",
+            }),
+          ),
+        );
+      }
+      return ui.box(
+        {
+          key: "lanes-track",
+          w: measured.width,
+          h: measured.height,
+          pin: { left: LANE_LABEL_WIDTH - scrollX, top: -scrollY },
+        },
+        children,
+      );
+    }
+
+    const track =
+      geometry === undefined
+        ? undefined
+        : memoNode(view, "lanes-track", trackVersion, () => buildTrack(geometry));
+
+    /**
+     * @param {LanesGeometry} measured
+     * @returns {UiNode}
+     */
+    function buildLabels(measured) {
+      /** @type {UiNode[]} */
+      const rows = [];
+      for (const lane of measured.lanes) {
+        rows.push(
+          ui.text(lane.agent, {
+            key: `lane-label:${lane.sessionID}`,
+            role: "none",
+            w: LANE_LABEL_WIDTH,
+            h: LANE_HEIGHT,
+            pl: 12,
+            pr: 8,
+            size: 11,
+            lineHeight: LANE_HEIGHT,
+            noWrap: true,
+            truncate: true,
+            color: lane.root ? "text-strong" : "text-weak",
+            weight: lane.root ? 530 : 400,
+            help: lane.title ?? lane.agent,
+          }),
+        );
+      }
+      return ui.frame(
+        {
+          key: "lanes-labels",
+          direction: "col",
+          w: LANE_LABEL_WIDTH,
+          h: measured.lanes.length * LANE_HEIGHT,
+          pin: { left: 0, top: LANE_AXIS_HEIGHT - scrollY },
+          fill: "bg-base",
+          border: "border-weak",
+          borderSides: [0, 1, 0, 0],
+        },
+        rows,
+      );
+    }
+
+    /**
+     * @param {LanesGeometry} measured
+     * @returns {UiNode}
+     */
+    function buildAxisTicks(measured) {
+      /** @type {UiNode[]} */
+      const ticks = [];
+      for (const tick of measured.ticks) {
+        const x = position(`tick:${tick.key}`, tick.x);
+        ticks.push(
+          memoNode(view, `lane-tick:${tick.key}`, JSON.stringify([x, tick.label]), () =>
+            ui.text(tick.label, {
+              key: `lane-tick:${tick.key}`,
+              role: "none",
+              pin: { left: x, top: 3 },
+              pl: 4,
+              size: 11,
+              color: "text-faint",
+              tabular: true,
+              noWrap: true,
+            }),
+          ),
+        );
+      }
+      if (measured.nowX !== undefined) {
+        const x = position("now", measured.nowX);
+        ticks.push(
+          ui.box({
+            key: "lanes-now-label-bg",
+            role: "none",
+            w: 64,
+            h: LANE_AXIS_HEIGHT,
+            pin: { left: x - 64, top: 0 },
+            fill: "bg-base",
+          }),
+          ui.text("now", {
+            key: "lanes-now-label",
+            role: "none",
+            w: 64,
+            h: LANE_AXIS_HEIGHT,
+            pin: { left: x - 64, top: 0 },
+            pr: 4,
+            size: 11,
+            lineHeight: LANE_AXIS_HEIGHT,
+            color: "text-weak",
+            tabular: true,
+            noWrap: true,
+            textAlign: "end",
+          }),
+        );
+      }
+      return ui.box(
+        {
+          key: "lanes-axis-ticks",
+          w: measured.width,
+          h: LANE_AXIS_HEIGHT,
+          pin: { left: LANE_LABEL_WIDTH - scrollX, top: 0 },
+          clip: true,
+        },
+        ticks,
+      );
+    }
+
+    /**
+     * @param {LanesGeometry} measured
+     * @param {UiNode} trackNode
+     * @param {number} plotHeight
+     * @param {Readonly<{ maxX: number, maxY: number }>} plotLimits
+     * @returns {UiNode}
+     */
+    function buildPlot(measured, trackNode, plotHeight, plotLimits) {
+      const labelsVersion = JSON.stringify([
+        measured.lanes.map((lane) => [lane.sessionID, lane.agent, lane.title, lane.root]),
+        scrollY,
+      ]);
+      const labels = memoNode(view, "lanes-labels", labelsVersion, () => buildLabels(measured));
+      const axisVersion = JSON.stringify([
+        measured.ticks,
+        measured.nowX,
+        scrollX,
+        measured.ticks.map((tick) => position(`tick:${tick.key}`, tick.x)),
+        measured.nowX === undefined ? undefined : position("now", measured.nowX),
+      ]);
+      const axisTicks = memoNode(view, "lanes-axis-ticks", axisVersion, () =>
+        buildAxisTicks(measured),
+      );
+      return ui.box(
+        {
+          key: "lanes-plot",
+          role: "region",
+          label: "Agent lanes",
+          w: "full",
+          h: plotHeight,
+          clip: true,
+          scrollX: true,
+          scrollY: true,
+          focusable: open && active,
+          disabled: !open || !active,
+          onScroll: (event) => {
+            const horizontal = scrollState(
+              scrollX,
+              event.x,
+              event.maxX ?? plotLimits.maxX,
+              event.dx,
+            );
+            scrollX = horizontal.x;
+            pinned = horizontal.pinned;
+            const vertical = event.y ?? scrollY + (event.dy ?? 0);
+            scrollY = Math.min(event.maxY ?? plotLimits.maxY, Math.max(0, vertical));
+            replaceTip();
+            deps.invalidate();
+          },
+        },
+        [
+          ui.box({
+            key: "lanes-extent",
+            w: LANE_LABEL_WIDTH + measured.width,
+            h: measured.height,
+          }),
+          trackNode,
+          labels,
+          ui.frame({
+            key: "lanes-axis",
+            role: "none",
+            w: "full",
+            h: LANE_AXIS_HEIGHT,
+            pin: { left: 0, top: 0 },
+            fill: "bg-base",
+            border: "border-weak",
+            borderSides: [0, 0, 1, 0],
+          }),
+          ui.frame({
+            key: "lanes-axis-corner",
+            role: "none",
+            w: LANE_LABEL_WIDTH,
+            h: LANE_AXIS_HEIGHT,
+            pin: { left: 0, top: 0 },
+            fill: "bg-base",
+            border: "border-weak",
+            borderSides: [0, 1, 1, 0],
+          }),
+          axisTicks,
+        ],
+      );
+    }
+
+    const plot =
+      geometry === undefined || track === undefined || display <= 0
+        ? undefined
+        : memoNode(
+            view,
+            "lanes-plot",
+            JSON.stringify([display, trackVersion, regionViewport(width), open, active]),
+            () => buildPlot(geometry, track, display, limits),
+          );
+
+    /** @returns {UiNode} */
+    function buildHandle() {
+      return ui.box(
+        {
+          key: "lanes-height",
+          role: "group",
+          label: heightLabel(height, panelHeight),
+          w: "full",
+          h: LANE_HANDLE_HEIGHT,
+          center: true,
+          focusable: true,
+          cursor: "row-resize",
+          onDrag: (event) => {
+            if (event.phase === "down") {
+              if (event.button !== "left" || event.y === undefined) return;
+              drag = { y: event.y, height };
+              deps.motion.cancel("height");
+              deps.invalidate();
+              return;
+            }
+            if (event.cancelled === true || event.phase === "up") {
+              drag = undefined;
+              deps.invalidate();
+              return;
+            }
+            if (event.phase === "move" && drag !== undefined && event.y !== undefined) {
+              resize(dragHeight(drag.height, drag.y, event.y, panelHeight), false, true);
+            }
+          },
+        },
+        [
+          ui.box({
+            key: "lanes-grip",
+            role: "none",
+            w: 24,
+            h: 3,
+            radius: 1.5,
+            fill: drag === undefined ? "border-strong" : "accent",
+          }),
+        ],
+      );
+    }
+
+    /**
+     * @param {LanesGeometry | undefined} measured
+     * @returns {UiNode}
+     */
+    function buildBar(measured) {
+      /** @type {UiNode[]} */
+      const children = [
+        ui.button({
+          key: "lanes-toggle",
+          text: "Lanes",
+          icon: open ? "chevron-down" : "chevron-right",
+          variant: "ghost",
+          size: "small",
+          label: "Lanes, details on each block",
+          pressed: open,
+          onPress: () => setOpen(!open),
+        }),
+      ];
+      if (open) {
+        children.push(
+          ui.frame(
+            {
+              key: "lanes-scale-frame",
+              h: 24,
+              keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"],
+              onKey: (event) => {
+                const next = scaleForKey(event.keyName ?? "", scale);
+                if (next !== undefined) selectScale(next, true);
+              },
+            },
+            [
+              ui.segmented({
+                key: "lanes-scale",
+                label: "Time scale",
+                items: [
+                  { id: "fit", key: "lanes-scale-fit", label: "Fit" },
+                  { id: "detail", key: "lanes-scale-detail", label: "Detail" },
+                ],
+                value: scale,
+                showLabels: true,
+                h: 24,
+                onChange: (event) => selectScale(event.value, false),
+              }),
+            ],
+          ),
+        );
+        if (scale === "detail") {
+          children.push(
+            ui.iconButton({
+              key: "lanes-zoom-out",
+              icon: "minus",
+              size: "small",
+              label: "Zoom out",
+              disabled: stepZoom(zoom, -1) === zoom,
+              onPress: () => zoomBy(-1),
+            }),
+            ui.iconButton({
+              key: "lanes-zoom-in",
+              icon: "plus",
+              size: "small",
+              label: "Zoom in",
+              disabled: stepZoom(zoom, 1) === zoom,
+              onPress: () => zoomBy(1),
+            }),
+          );
+        }
+      }
+      children.push(ui.spacer({ key: "lanes-bar-gap" }));
+      if (measured !== undefined) {
+        children.push(
+          ui.text(formatDuration(measured.span), {
+            key: "lanes-span",
+            size: 11,
+            color: "text-weak",
+            tabular: true,
+            noWrap: true,
+          }),
+        );
+      }
+      return ui.row({ key: "lanes-bar", h: LANE_BAR_HEIGHT, gap: 6, align: "center" }, children);
+    }
+
+    const handle = open
+      ? memoNode(
+          view,
+          "lanes-height",
+          JSON.stringify([height, panelHeight, drag !== undefined]),
+          buildHandle,
+        )
+      : undefined;
+    const bar = memoNode(
+      view,
+      "lanes-bar",
+      JSON.stringify([open, scale, zoom, geometry?.span, height, panelHeight]),
+      () => buildBar(geometry),
+    );
+    /** @type {UiNode[]} */
+    const sections = [];
+    if (handle !== undefined) sections.push(handle);
+    sections.push(bar);
+    if (plot !== undefined) sections.push(plot);
+    if (tipState.open && inspected !== undefined) {
+      const placement = placementFor(inspected) ?? tipState.placement;
+      if (placement !== undefined) {
+        sections.push(
+          tipNode(ui, placement, tipLines(inspected), {
+            scrolls: true,
+            onHover: (entered) => {
+              if (entered) deps.tip.enterTip();
+              else deps.tip.leave();
+            },
+            onEscape: () => {
+              const id = inspected;
+              const owner = deps.tip.state().owner;
+              inspected = undefined;
+              deps.tip.close();
+              if (id !== undefined && owner === "focus") deps.focus(`lane-block:${id}`);
+              deps.invalidate();
+            },
+          }),
+        );
+      }
+    }
+    if (active) ready = true;
+    return ui.frame(
+      {
+        key: "lanes",
+        direction: "col",
+        gap: 0,
+        keys: ["ArrowUp", "ArrowDown", "Home", "End"],
+        onKey: (event) => {
+          if (!open || event.key !== "lanes-height") return;
+          const next = keyboardHeight(event.keyName ?? "", height, panelHeight);
+          if (next !== undefined) resize(next, true, false);
+        },
+      },
+      sections,
+    );
+  }
+
+  return Object.freeze({
+    mount,
+    /** @returns {boolean} */
+    isOpen() {
+      return open;
+    },
+    /** @returns {void} */
+    dispose() {
+      disposed = true;
+      for (const connection of connections) connection.Disconnect();
+      deps.tip.close();
+    },
+  });
+}
+
 module.exports = {
   DEFAULT_LANES_HEIGHT,
   LANES_RESERVED,
@@ -191,7 +1438,9 @@ module.exports = {
   MIN_LANES_HEIGHT,
   blockAccessibleLabel,
   blockText,
+  blockTone,
   clampHeight,
+  createLanesRegion,
   dragHeight,
   followOffset,
   geometryVersion,
