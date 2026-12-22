@@ -226,15 +226,23 @@ function register(ctx, deps) {
   const samples = ctx.CreateSignal();
   // Fired when a group is opened or closed; the popover body rebuilds and nothing else does.
   const expansion = ctx.CreateSignal();
-  // The monitor's own boundary: a throw in one of its renders costs this half one frame, not the
-  // host's whole plugin half; the retry rides the sample signal, which both memo versions read
+  // One boundary per drawn surface: the header readout and the popover are separate renders, so a
+  // success in one must never reset the other's failure streak, cancel its retry, or suppress it
+  // through a shared `blocked()`. Each retry rides the sample signal its own memo version reads
   // (`../lib/recover.js`).
-  const recovery = createRecovery({
-    log: (error) => Console.Error(error),
-    retry: () => samples.Fire(),
-    after: (seconds, run) => task.delay(seconds, run),
-    stop: (handle) => task.cancel(handle),
-  });
+  /**
+   * @returns {ReturnType<typeof createRecovery>}
+   */
+  function recoveryBoundary() {
+    return createRecovery({
+      log: (error) => Console.Error(error),
+      retry: () => samples.Fire(),
+      after: (seconds, run) => task.delay(seconds, run),
+      stop: (handle) => task.cancel(handle),
+    });
+  }
+  const headerRecovery = recoveryBoundary();
+  const popoverRecovery = recoveryBoundary();
   const client = createMonitorClient({
     client: System.RandomId(),
     transport: {
@@ -365,8 +373,8 @@ function register(ctx, deps) {
     width: POPOVER_WIDTH,
     render: (view) => {
       if (ui === undefined) return null;
-      if (recovery.blocked()) return null;
-      return recovery.guard(
+      if (popoverRecovery.blocked()) return null;
+      return popoverRecovery.guard(
         () =>
           view.Memo("monitor-popover", `${samples.Version()}:${expansion.Version()}`, () => {
             const body = details(ui, view);
@@ -480,7 +488,8 @@ function register(ctx, deps) {
     wake = null;
     if (leaving !== null) task.cancel(leaving);
     leaving = null;
-    recovery.dispose();
+    headerRecovery.dispose();
+    popoverRecovery.dispose();
     if (Popover.IsOpen(POPOVER_ID)) Popover.Close();
     client.stop();
   });
@@ -499,8 +508,8 @@ function register(ctx, deps) {
       // signal handlers above can change what this frame wants without touching anything the
       // version carries. Whether a node is rebuilt and what the frame wants are separate questions.
       sync();
-      if (recovery.blocked()) return null;
-      return recovery.guard(
+      if (headerRecovery.blocked()) return null;
+      return headerRecovery.guard(
         () => {
           const shown = readout(client, props);
           if (shown === null) return null;

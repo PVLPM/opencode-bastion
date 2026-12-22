@@ -136,6 +136,7 @@ function stubSignal<Arg>(): StubSignal<Arg> {
 
 interface ConsoleService {
   readonly Warn: (message: string, cause?: unknown) => void;
+  readonly Error: (error: Error) => void;
 }
 
 /** A routed session, as far as the slot's stop decision reads one: whether any is shown. */
@@ -500,6 +501,8 @@ interface Harness {
   readonly configs: () => ReadonlyArray<BastionJson>;
   readonly clientIds: () => ReadonlyArray<string>;
   readonly logs: () => ReadonlyArray<string>;
+  /** What the halves logged through Console.Error, in order. */
+  readonly errors: () => ReadonlyArray<string>;
   readonly emit: (sample: BastionJson) => void;
   /** The host's connection signal, as a server switch or a restart would fire it. */
   readonly connected: (on: boolean) => void;
@@ -528,12 +531,15 @@ interface HarnessOptions {
   readonly settingsAnswered?: boolean;
   /** The groups the window's store already holds. */
   readonly groups?: readonly string[];
+  /** The host's node library, when a test needs one node kind to fail. */
+  readonly ui?: RecordedUi;
 }
 
 function harness(options: HarnessOptions = {}): Harness {
   const tasks = fakeTasks();
   const disposers: Array<() => void> = [];
   const logs: string[] = [];
+  const errors: string[] = [];
   const listeners: EventEntry[] = [];
   const slots: SlotSpec[] = [];
   const answers = new Map<string, BastionJson>([
@@ -638,6 +644,9 @@ function harness(options: HarnessOptions = {}): Harness {
           Warn: (message: string) => {
             logs.push(message);
           },
+          Error: (error: Error) => {
+            errors.push(String(error));
+          },
         };
       }
       if (name === "Sessions") return sessions;
@@ -686,7 +695,11 @@ function harness(options: HarnessOptions = {}): Harness {
   // has to be able to model: the wiring applies the answer, a test that skips it never does.
   if (options.settingsAnswered !== false) settings.apply(stored);
 
-  monitor.register(ctx, { ui: recordingUi(), settings, changed } as SlotDeps);
+  monitor.register(ctx, {
+    ui: options.ui ?? recordingUi(),
+    settings,
+    changed,
+  } as SlotDeps);
   const spec = slots[0];
   if (spec === undefined) throw new Error("the slot was not registered");
   const popoverSpec = popoverSpecs[0];
@@ -721,6 +734,7 @@ function harness(options: HarnessOptions = {}): Harness {
     configs: () => configs,
     clientIds: () => clientIds,
     logs: () => logs,
+    errors: () => errors,
     emit: (sample) => {
       for (const entry of listeners) entry.callback({ type: entry.prefix, data: sample });
     },
@@ -972,6 +986,41 @@ describe("the session header slot", () => {
     expect(page.subscribes()).toBe(1);
   });
 
+  it("keeps the header's boundary apart from the popover's", async () => {
+    const base = recordingUi();
+    // The popover's body builds `ui.box` first; the header readout builds none, so only the
+    // popover's render fails.
+    const ui: RecordedUi = {
+      ...base,
+      box: () => {
+        throw new Error("the popover broke");
+      },
+    };
+    const page = harness({ history: [wireSample(1, 8)], ui });
+    mounted = page.tasks;
+    page.render({ active: true });
+    page.tasks.run(0);
+    await flush();
+    page.emit(wireSample(2, 30, 512 * 1024 * 1024, WIRE_ROWS));
+
+    // The popover fails: one line for the streak, one bounded retry.
+    expect(page.renderPopover()).toBeNull();
+    expect(page.errors()).toHaveLength(1);
+    expect(page.tasks.pending(1)).toBe(1);
+
+    // A header frame that succeeds must not reset the popover's streak, cancel its retry, or be
+    // suppressed by a boundary that belongs to another surface.
+    expect(atKey(page.render({ active: true }), readoutKey())).toBeDefined();
+    expect(page.tasks.pending(1)).toBe(1);
+
+    // The retry runs and the popover fails again: still one line for the same streak, one retry,
+    // now at the next back-off step.
+    page.tasks.run(1);
+    expect(page.renderPopover()).toBeNull();
+    expect(page.errors()).toHaveLength(1);
+    expect(page.tasks.pending(2)).toBe(1);
+  });
+
   it("draws nothing when the wiring has handed it only part of what it needs", () => {
     const tasks = fakeTasks();
     mounted = tasks;
@@ -981,7 +1030,7 @@ describe("the session header slot", () => {
     const ctx: StubContext = {
       CreateSignal: () => ({ Fire: () => undefined, Version: () => 0 }),
       GetService: (name: string) => {
-        if (name === "Console") return { Warn: () => undefined };
+        if (name === "Console") return { Warn: () => undefined, Error: () => undefined };
         if (name === "System") return { RandomId: () => "random-client-id" };
         if (name === "Sessions") {
           return { Routed: () => null, RoutedChanged: stubSignal<HostSession | undefined>() };
