@@ -99,9 +99,10 @@ const PANEL = Object.freeze({ h: "full", gap: 0, px: 12, pt: 6, pb: 0 });
  * The card list's frame. The list must not be the root of its `view.Memo`: the host assigns a
  * memo's root node its own key, and `ui.virtualList` tracks `scrollToIndex` per key, so a list
  * returned as the root never scrolls. The host wraps its own list in a col for the same reason,
- * and this col is what the memo's key lands on.
+ * and this col is what the memo's key lands on. The bleed sits here, not on the list: a list with
+ * `w: "full"` and a negative margin only shifts, and its content loses the margin's width twice.
  */
-const LIST_FRAME = Object.freeze({ w: "full", grow: 1, minH: 0, shrink: false });
+const LIST_FRAME = Object.freeze({ grow: 1, minH: 0, shrink: false, mx: -LIST_BLEED });
 const EMPTY = Object.freeze({ size: 12, color: "text-muted", px: 2, pt: 6 });
 const HEAD = Object.freeze({
   direction: "row",
@@ -445,7 +446,6 @@ function familyPanel(ui, fleet, lanesNode, at) {
       // The list is the panel's flexible band: it takes what the header and the lanes leave,
       // never its whole content height.
       shrink: true,
-      mx: -LIST_BLEED,
       px: LIST_BLEED,
       py: 2,
       pb: 12,

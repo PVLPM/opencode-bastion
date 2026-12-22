@@ -217,7 +217,7 @@ function statusMark(ui, agent, dark) {
   } else if (agent.status === "failed") {
     glyph = ui.box(DOT, { key: "failed", fill: "status-danger" });
   } else if (agent.status === "done") {
-    glyph = ui.icon("check-small", { size: 14, color: "icon-weak" }, { key: "done" });
+    glyph = ui.icon(ownIcon("check-small"), { size: 14, color: "icon-weak" }, { key: "done" });
   } else {
     glyph = ui.box(RING_BOOK, { key: "unknown" });
   }
