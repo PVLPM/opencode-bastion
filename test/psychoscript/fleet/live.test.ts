@@ -60,6 +60,7 @@ interface FleetDataModule {
   readonly createFleetData: (
     ctx: StubHost["ctx"],
     spawn: (run: () => Promise<void>) => void,
+    wait: () => Promise<void>,
   ) => FleetData;
 }
 
@@ -80,7 +81,7 @@ const TOOL = "tool_1";
 
 const ROOT_GET = `/api/session/${ROOT}`;
 const FAMILY = `/api/session?parentID=${ROOT}&limit=200`;
-const HEAD = `/api/session/${ROOT}/message?limit=200&order=desc`;
+const HEAD = `/api/session/${ROOT}/message?limit=50&order=desc`;
 
 const STARTED = "session.tool.input.started";
 const CALLED = "session.tool.called";
@@ -218,9 +219,13 @@ async function started(options: Setup = {}): Promise<Harness> {
     sessions: options.sessions ?? [session(ROOT, undefined), session(CHILD, ROOT)],
     routed: ROOT,
   });
-  const data = createFleetData(host.ctx, (run) => {
-    queue.push(run);
-  });
+  const data = createFleetData(
+    host.ctx,
+    (run) => {
+      queue.push(run);
+    },
+    async () => {},
+  );
   const live = createFleetLive(
     host.ctx,
     data,
@@ -234,7 +239,7 @@ async function started(options: Setup = {}): Promise<Harness> {
   host.answer(ROOT_GET, { data: answer({ id: ROOT, agent: "build" }) });
   host.answer(FAMILY, page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined));
   host.answer(`/api/session?parentID=${CHILD}&limit=200`, page([], undefined));
-  host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+  host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
   options.seed?.(host);
   data.start();
   live.start();
@@ -522,15 +527,16 @@ describe("the live layer", () => {
     harness.deliver([lineEvent(TEXT_STARTED, 0)]);
     expect(activity(harness)).toBe("Writing response…");
     // The read's own copy stands at its ordinal: a text part carries no instant to be ahead with, so
-    // the events add nothing to it.
+    // the events add nothing to it. The history holds no part text (it is never drawn), so the copy
+    // is the part's type with an empty string.
     expect(contentOf(harness).filter((part) => part.type === "text")).toStrictEqual([
-      { type: "text", text: "Port the view" },
+      { type: "text", text: "" },
     ]);
 
     // A text part has no state, so its end says nothing its start did not.
     harness.deliver([lineEvent(TEXT_ENDED, 0, "Port the view")]);
     expect(activity(harness)).toBe("Writing response…");
-    expect(lastPart(harness)).toStrictEqual({ type: "text", text: "Port the view" });
+    expect(lastPart(harness)).toStrictEqual({ type: "text", text: "" });
   });
 
   it("appends a text part the read has not published, with no text of its own", async () => {
@@ -543,6 +549,25 @@ describe("the live layer", () => {
     // A text part needs a `text` to be one, and the projection holds no content: empty, and read by
     // no row.
     expect(lastPart(harness)).toStrictEqual({ type: "text", text: "" });
+  });
+
+  it("hands out one merged list per overlay revision, and leaves other members' lists alone", async () => {
+    const harness = await started({
+      seed: (host) =>
+        host.answer(HEAD, page([assistant(MESSAGE, [textPart("hi")], undefined)], undefined)),
+    });
+    const rootBefore = harness.live.fleet.session.message.list(ROOT);
+    const childBefore = harness.live.fleet.session.message.list(CHILD);
+    // Nothing has an overlay yet: the read's own list is the answer, not a copy of it.
+    expect(harness.live.fleet.session.message.list(ROOT)).toBe(rootBefore);
+
+    harness.deliver([lineEvent(TEXT_STARTED, 0)]);
+    const rootAfter = harness.live.fleet.session.message.list(ROOT);
+    expect(rootAfter).not.toBe(rootBefore);
+    // One revision, one list: the panel rebuilds many times from the same transcript.
+    expect(harness.live.fleet.session.message.list(ROOT)).toBe(rootAfter);
+    // An event of one session is not a reason to rebuild another's transcript.
+    expect(harness.live.fleet.session.message.list(CHILD)).toBe(childBefore);
   });
 
   it("appends the parts the read has not published in the order they arrived", async () => {
@@ -575,7 +600,7 @@ describe("the live layer", () => {
     expect(activity(harness)).toBe("Working…");
     expect(lastPart(harness)).toStrictEqual({
       type: "reasoning",
-      text: "weighing the options",
+      text: "",
       time: { created: 1_000, completed: 1_100 },
     });
   });
@@ -707,11 +732,11 @@ describe("the live layer", () => {
         );
         // The child's transcript is refused: its walk is denied, and only a fresh pass would ask
         // again — which is what makes a boundary's own cost countable below.
-        host.refuse(`/api/session/${CHILD}/message?limit=200&order=desc`);
+        host.refuse(`/api/session/${CHILD}/message?limit=50&order=desc`);
         // The walk asks a descendant for children of its own before it commits the family.
         host.answer(`/api/session?parentID=${GRANDCHILD}&limit=200`, page([], undefined));
         host.answer(
-          `/api/session/${GRANDCHILD}/message?limit=200&order=desc`,
+          `/api/session/${GRANDCHILD}/message?limit=50&order=desc`,
           page([assistant(MESSAGE, [], undefined)], undefined),
         );
       },
@@ -811,7 +836,7 @@ describe("the live layer", () => {
         host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
         host.answer(`/api/session/${OTHER}`, { data: answer({ id: OTHER }) });
         host.answer(`/api/session?parentID=${OTHER}&limit=200`, page([], undefined));
-        host.answer(`/api/session/${OTHER}/message?limit=200&order=desc`, page([], undefined));
+        host.answer(`/api/session/${OTHER}/message?limit=50&order=desc`, page([], undefined));
       },
     });
     harness.deliver([startedEvent()]);

@@ -32,7 +32,7 @@
 // the `Payload` typedef below and written through `project`, so a shape correction is one typedef
 // and one projection rather than a hunt through the layer.
 
-const { detectBeams, subagentCalls, TOOL_STATE_RANK } = require("../model.bundle.js");
+const { detectBeams, subagentCalls, TOOL_STATE_RANK, underOverlay } = require("../model.bundle.js");
 
 /** One prefix covers every event the projection reads: filtering by type in JS keeps one listener. */
 const SESSION_EVENTS = "session.";
@@ -296,6 +296,26 @@ function createFleetLive(ctx, data, defer, onBeam) {
   /** The window half's event subscription, kept so the half's end can drop it. */
   /** @type {Connection | undefined} */
   let subscription;
+  /**
+   * Each session's overlay revision: one more number whenever a part of that session's overlay
+   * changes. A merged list is remembered under the read and the revision it was built from.
+   */
+  /** @type {Map<string, number>} */
+  const revisions = new Map();
+  /** Each session's merged transcript, while its read and its revision both hold. */
+  /** @type {Map<string, { base: Transcript, revision: number, list: Transcript }>} */
+  const mergedLists = new Map();
+
+  /**
+   * One more revision of a session's overlay: every part write goes through here, so a merged
+   * list is never handed out for an overlay it does not describe.
+   *
+   * @param {string} sessionID
+   * @returns {void}
+   */
+  function bump(sessionID) {
+    revisions.set(sessionID, (revisions.get(sessionID) ?? 0) + 1);
+  }
 
   /**
    * Forgets everything the projection held. A disconnect, a route change and the half's own end all
@@ -311,6 +331,8 @@ function createFleetLive(ctx, data, defer, onBeam) {
     digits.clear();
     pending.clear();
     rereading.clear();
+    revisions.clear();
+    mergedLists.clear();
     previous = undefined;
   }
 
@@ -438,6 +460,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
         time: { created: at },
       };
       overlayOf(payload.sessionID, messageID).parts.set(place, opened);
+      bump(payload.sessionID);
       seen.add(key);
       wrote = true;
       return;
@@ -445,6 +468,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const next = project(type, held, payload, at);
     if (next === undefined) return;
     overlayOf(payload.sessionID, messageID).parts.set(place, next);
+    bump(payload.sessionID);
     seen.add(key);
     wrote = true;
   }
@@ -494,6 +518,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const next = lineState(type, held, at);
     if (next === held) return;
     overlayOf(payload.sessionID, messageID).parts.set(place, next);
+    bump(payload.sessionID);
     seen.add(key);
     wrote = true;
   }
@@ -630,30 +655,46 @@ function createFleetLive(ctx, data, defer, onBeam) {
    * shows completed is the read's own: the overlay for it is dropped here, where the read says so,
    * so a stale line can never outlive the message it described (§3.4.2).
    *
+   * The answer is one frozen list per read and overlay revision: the panel rebuilds many times
+   * from one transcript, and the model remembers a derivation by list identity. It is linked to
+   * the read it overlays (`underOverlay`), so a derivation an open message cannot change reuses
+   * the read's own answer.
+   *
    * @param {string} sessionID
    * @returns {Transcript}
    */
   function merged(sessionID) {
     reconcile(sessionID);
-    const list = transcript(sessionID);
+    const base = transcript(sessionID);
     const messages = parts.get(sessionID);
-    if (messages === undefined) return list;
-    return list.map((message) => {
-      if (message.type !== "assistant") return message;
-      const overlay = messages.get(message.id);
-      if (overlay === undefined) return message;
-      if (message.time?.completed !== undefined) {
-        messages.delete(message.id);
-        return message;
-      }
-      // SAFETY: the parts are the transcript's own, apart from a settled tool part's variant fields —
-      // `state.content`, `state.error` — which the read carries and the projection must not: no row
-      // reads them, and this is the one place a projected part becomes part of a session message.
-      return /** @type {TranscriptMessage} */ ({
-        ...message,
-        content: mergeContent(message, overlay),
-      });
-    });
+    if (messages === undefined) return base;
+    const revision = revisions.get(sessionID) ?? 0;
+    const held = mergedLists.get(sessionID);
+    if (held !== undefined && held.base === base && held.revision === revision) {
+      return held.list;
+    }
+    const list = underOverlay(
+      base,
+      base.map((message) => {
+        if (message.type !== "assistant") return message;
+        const overlay = messages.get(message.id);
+        if (overlay === undefined) return message;
+        if (message.time?.completed !== undefined) {
+          messages.delete(message.id);
+          return message;
+        }
+        // SAFETY: the parts are the transcript's own, apart from a settled tool part's variant fields —
+        // `state.content`, `state.error` — which the read carries and the projection must not: no row
+        // reads them, and this is the one place a projected part becomes part of a session message.
+        return /** @type {TranscriptMessage} */ ({
+          ...message,
+          content: mergeContent(message, overlay),
+        });
+      }),
+    );
+    Object.freeze(list);
+    mergedLists.set(sessionID, { base, revision, list });
+    return list;
   }
 
   /**
