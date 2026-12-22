@@ -30,13 +30,18 @@ afterEach(() => {
   running = undefined;
 });
 
-/** Root plus two children, every session finished, with the catalogs the family read asks for. */
-function host(): StubHost {
+/**
+ * Root plus two children with the catalogs the family read asks for. `busy` answers the running
+ * child's flag, so a test can make one read of the family throw.
+ */
+function host(busy: () => boolean = () => true): StubHost {
+  const child = storeSession({ id: CHILD, parentId: ROOT, agent: "fixer", status: "busy" });
+  Object.defineProperty(child, "busy", { get: busy });
   const created = createStubHost({
     settings: { agentFleet: true, resourceMonitor: true },
     sessions: [
       storeSession({ id: ROOT, agent: "build" }),
-      storeSession({ id: CHILD, parentId: ROOT, agent: "fixer", busy: true, status: "busy" }),
+      child,
       storeSession({ id: OTHER, parentId: ROOT, agent: "fixer" }),
     ],
     routed: ROOT,
@@ -106,5 +111,24 @@ describe("the fleet panel's recovery boundary", () => {
     const recovered = mounted.render({ width: 560 });
     expect(texts(recovered)).toContain("3 agents");
     expect(mounted.host.errors()).toHaveLength(1);
+  });
+
+  it("reads the family again on the retry when the read itself failed", async () => {
+    let failing = false;
+    const mounted = mountPanel({
+      host: host(() => {
+        if (failing) throw new Error("read failed");
+        return true;
+      }),
+    });
+    running = mounted;
+    mounted.render({ width: 560 });
+    await mounted.task.settle();
+    failing = true;
+    const failed = mounted.render({ width: 560 });
+    expect(texts(failed)).toEqual(["Agent Fleet could not draw this frame. Retrying…"]);
+    failing = false;
+    mounted.task.runDelays(1);
+    expect(texts(mounted.render({ width: 560 }))).toContain("3 agents");
   });
 });

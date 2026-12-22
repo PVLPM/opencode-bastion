@@ -923,7 +923,6 @@ function register(ctx, deps) {
       .join(",");
     const priceVersion = `${seenVersion}:${memberIDs}`;
     if (priceVersion !== pricedVersion) {
-      pricedVersion = priceVersion;
       // SAFETY: the live seam is the adapter's own surface with the transcript typed as the
       // model reads it, and the members are its family records — the shape `prices` takes, apart
       // from fields the model never reads (a member's project, its maybe-absent folder).
@@ -940,6 +939,7 @@ function register(ctx, deps) {
         pricedSerial = serial;
         pricedTable = next;
       }
+      pricedVersion = priceVersion;
     }
     // SAFETY: a family record is a `Session.Info` apart from a location it may not carry; the
     // model reads that location only through the catalog reads, which answer nothing for one
@@ -988,8 +988,9 @@ function register(ctx, deps) {
   function fleetParts(landed) {
     const key = `${seenVersion}:${landed}:${priceSettles}`;
     if (key === partsKey) return partsHeld;
-    partsKey = key;
     partsHeld = fleetPartsRead();
+    // Named only once the read answered: a read that threw is read again on the retry.
+    partsKey = key;
     return partsHeld;
   }
 
