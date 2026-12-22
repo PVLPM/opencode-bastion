@@ -133,6 +133,7 @@ function beamEnvelope(elapsed) {
  *   clear: () => void,
  *   setLanesVisible: (visible: boolean, deferSync?: boolean) => void,
  *   sync: () => void,
+ *   serial: () => number,
  *   dispose: () => void,
  * }>}
  */
@@ -146,6 +147,14 @@ function createFrameLoop(deps) {
   let running = false;
   let disposed = false;
   let laneVisible = true;
+  /**
+   * Moves whenever any transition or beam changes: a memo version can name this one number
+   * instead of a serialization of every animated value.
+   */
+  let serial = 0;
+  function moved() {
+    serial += 1;
+  }
 
   /** @returns {boolean} */
   function active() {
@@ -164,6 +173,7 @@ function createFrameLoop(deps) {
     expiries.clear();
     beams = [];
     transitions.clear();
+    moved();
   }
 
   /**
@@ -183,6 +193,7 @@ function createFrameLoop(deps) {
       const elapsed = transition.elapsed + milliseconds;
       if (elapsed >= transition.delay + transition.duration) transitions.delete(key);
       else transitions.set(key, { ...transition, elapsed });
+      moved();
     }
   }
 
@@ -276,6 +287,7 @@ function createFrameLoop(deps) {
     start(key, curve, duration, delay = 0) {
       if (disposed || !deps.visible() || deps.reduced() || !laneVisible) return false;
       transitions.set(key, { curve, duration, delay, elapsed: 0, from: undefined, to: undefined });
+      moved();
       arm();
       return true;
     },
@@ -292,6 +304,7 @@ function createFrameLoop(deps) {
         return false;
       }
       transitions.set(key, { curve, duration, delay: 0, elapsed: 0, from, to });
+      moved();
       arm();
       return true;
     },
@@ -329,9 +342,14 @@ function createFrameLoop(deps) {
     },
     /** @param {string} key @returns {void} */
     cancel(key) {
-      transitions.delete(key);
+      if (!transitions.delete(key)) return;
+      moved();
     },
     clear,
+    /** How many changes the animations have made: a memo version that follows every one. */
+    serial() {
+      return serial;
+    },
     /**
      * @param {boolean} visible
      * @param {boolean} [deferSync]

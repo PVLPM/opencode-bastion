@@ -246,9 +246,15 @@ function lanesMount(region, ui, view, lanes, now, width, height, active, i18n) {
 }
 
 /**
+ * A host memo version: one value, or a nested array of them (contract 1.22), compared exactly by
+ * the bounded gate.
+ *
+ * @typedef {string | number | boolean | null | undefined | readonly MemoVersion[]} MemoVersion
+ */
+/**
  * @param {View} view
  * @param {string} key
- * @param {string | number | boolean | null | undefined} version
+ * @param {MemoVersion} version
  * @param {() => UiNode} build
  * @returns {UiNode}
  */
@@ -265,7 +271,7 @@ function memoNode(view, key, version, build) {
  *
  * @typedef {Readonly<{
  *   key: string,
- *   version: string,
+ *   version: MemoVersion,
  *   member: FleetView["root"] | undefined,
  *   index: number,
  *   wire: import("../lib/fleet/connections.js").WireRow | undefined,
@@ -280,7 +286,7 @@ function memoNode(view, key, version, build) {
  *
  * @param {FleetView} fleet
  * @param {Readonly<{
- *   versions: ReadonlyMap<string, string>,
+ *   versions: ReadonlyMap<string, MemoVersion>,
  *   beams: readonly Readonly<{ id: string, sessionID: string, direction: "out" | "in", elapsed: number }>[],
  *   beamProgress: (id: string) => number | undefined,
  *   beamOpacity: (id: string) => number | undefined,
@@ -384,7 +390,7 @@ function cardRows(fleet, at) {
  *   width: number,
  *   view: View,
  *   motion: ReturnType<typeof createFrameLoop>,
- *   versions: ReadonlyMap<string, string>,
+ *   versions: ReadonlyMap<string, MemoVersion>,
  *   i18n: ClockI18n | undefined,
  *   openable: (sessionID: string) => boolean,
  *   open: (sessionID: string) => void,
@@ -431,7 +437,9 @@ function familyPanel(ui, fleet, lanesNode, at) {
     });
   }
   const identity = items.map((item) => item.key).join("\n");
-  const listVersion = JSON.stringify([
+  // The exact inputs of the virtual list, named one at a time: a member's bounded version is
+  // itself an array, so this stays a walk of short values, never a joined JSON string.
+  const listVersion = [
     at.width,
     at.dark,
     activeCount,
@@ -445,7 +453,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
     ]),
     at.view.reducedMotion,
     at.scrollTo,
-  ]);
+  ];
   const cards = memoNode(at.view, "fleet-card-list", listVersion, () => {
     /** @type {UiVirtualListProps} */
     const listProps = {
@@ -501,7 +509,16 @@ function familyPanel(ui, fleet, lanesNode, at) {
     if (at.scrollTo !== undefined) listProps.scrollToIndex = at.scrollTo;
     return ui.col(LIST_FRAME, [ui.virtualList(listProps)]);
   });
-  const head = memoNode(at.view, "fleet-header", JSON.stringify([fleet, at.width]), () =>
+  // What the header draws, and nothing else: the counts come from the members' statuses, the two
+  // figures from the fleet's totals. The whole fleet is not a version any more.
+  const headVersion = [
+    at.width,
+    fleet.totalTokens,
+    fleet.totalCost?.usd,
+    fleet.totalCost?.estimated,
+    rows.map((member) => member.status),
+  ];
+  const head = memoNode(at.view, "fleet-header", headVersion, () =>
     header(ui, fleet, at.width - PANEL_INSET, at.cycleWaiting),
   );
   const sections = [head, cards];
@@ -896,7 +913,7 @@ function register(ctx, deps) {
    *
    * @returns {Readonly<{ fleet: FleetView, lanes: LanesView }> | undefined}
    */
-  function fleetParts() {
+  function fleetPartsRead() {
     const family = live.fleet.family();
     if (family === undefined) return undefined;
     const pricedMembers = [family.root, ...family.children, ...family.descendants];
@@ -953,6 +970,27 @@ function register(ctx, deps) {
       fleet,
     );
     return { fleet, lanes };
+  }
+
+  /**
+   * The parts held from the last read that could see a change. Its key is exact: `seenVersion` is
+   * the store version every read below moves with, `landed` counts the awaited reads that settled
+   * (diffs, inboxes, catalogs), and `priceSettles` the price table's answers. A frame that changes
+   * none of them - a motion frame, a clock beat - draws the same family again for free.
+   */
+  let partsKey = "";
+  /** @type {Readonly<{ fleet: FleetView, lanes: LanesView }> | undefined} */
+  let partsHeld;
+  /**
+   * @param {number} landed
+   * @returns {Readonly<{ fleet: FleetView, lanes: LanesView }> | undefined}
+   */
+  function fleetParts(landed) {
+    const key = `${seenVersion}:${landed}:${priceSettles}`;
+    if (key === partsKey) return partsHeld;
+    partsKey = key;
+    partsHeld = fleetPartsRead();
+    return partsHeld;
   }
 
   /**
@@ -1033,15 +1071,18 @@ function register(ctx, deps) {
       return panelRecovery.guard(
         () => {
           seenVersion = live.fleet.changed.Version();
+          // Read once: it counts settled reads, so a second call would be the same number anyway,
+          // and the parts cache below keys on exactly what the frame version does.
+          const landed = live.fleet.landed();
           const dark = view.dark === true;
           const width = props.width;
           // Every input the frame reads is either in this version or read inside the build below.
           // Hidden renders never evaluate any of them afresh; showing takes one new version once.
-          const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${live.fleet.landed()}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
+          const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${landed}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
           seenFrame = version;
           return view.Memo(MEMO, version, () => {
             const now = nowMs;
-            const parts = fleetParts();
+            const parts = fleetParts(landed);
             const fleet = parts?.fleet;
             shownFleet = fleet;
             followClock(fleet);
@@ -1050,7 +1091,7 @@ function register(ctx, deps) {
               return emptyPanel(ui);
             }
             const rows = members(fleet);
-            /** @type {Map<string, string>} */
+            /** @type {Map<string, MemoVersion>} */
             const memberVersions = new Map();
             for (const member of rows) {
               memberVersions.set(

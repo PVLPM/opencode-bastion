@@ -286,17 +286,11 @@ function blockTip(lane, block, i18n) {
 }
 
 /**
- * @param {boolean} dark
- * @returns {string}
- */
-function scheme(dark) {
-  return dark ? "dark" : "light";
-}
-
-/**
  * Every field of one card, plus the second a live duration reads, the scheme its tokens resolve in,
  * and whether its details are open and have ever been opened. A finished card's version stays still
- * while a sibling's clock advances. Serializing the agent covers exactly what its subtree reads.
+ * while a sibling's clock advances. It names each field the card's subtree reads, one at a time, as
+ * a nested array the host compares exactly: the full task text is named only while the details
+ * block that draws it is open, so a long prompt does not make every version carry it.
  *
  * @param {AgentView} agent
  * @param {number} now
@@ -304,12 +298,49 @@ function scheme(dark) {
  * @param {number} width
  * @param {boolean} detailsOpen
  * @param {boolean} detailsRevealed
- * @returns {string}
+ * @returns {import("../memo-version.js").MemoVersion}
  */
 function memberVersion(agent, now, dark, width, detailsOpen, detailsRevealed) {
   const live = agent.status === "running" || agent.status === "waiting";
   const second = live ? Math.floor(now / 1000) : 0;
-  return `${JSON.stringify(agent)}:${second}:${scheme(dark)}:${width}:${detailsOpen ? 1 : 0}${detailsRevealed ? 1 : 0}`;
+  return [
+    agent.sessionID,
+    agent.agent,
+    agent.title,
+    agent.model?.providerID,
+    agent.model?.modelID,
+    agent.model?.providerName,
+    agent.model?.name,
+    agent.effort,
+    agent.status,
+    agent.statusDetail,
+    agent.activity,
+    agent.task,
+    detailsOpen ? agent.taskText : "",
+    agent.startedAt,
+    agent.endedAt,
+    agent.tokens?.input,
+    agent.tokens?.output,
+    agent.tokens?.reasoning,
+    agent.tokens?.cacheRead,
+    agent.tokens?.cacheWrite,
+    agent.tokens?.total,
+    agent.cost?.usd,
+    agent.cost?.estimated,
+    agent.context?.used,
+    agent.context?.limit,
+    agent.lines?.added,
+    agent.lines?.removed,
+    agent.lines?.files,
+    agent.lines?.truncated,
+    agent.errorKind,
+    agent.current,
+    second,
+    dark,
+    width,
+    detailsOpen,
+    detailsRevealed,
+  ];
 }
 
 module.exports = {

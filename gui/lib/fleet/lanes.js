@@ -43,6 +43,7 @@ const { tipHeightForRows, tipNode, tipPlacement, tipScrolls } = require("./tip.j
  */
 const versions = createVersionGate();
 
+/** @typedef {string | number | boolean | null | undefined | readonly MemoVersion[]} MemoVersion */
 /** @typedef {import("../model.bundle.js").BlockBox} BlockBox */
 /** @typedef {import("../model.bundle.js").LaneBox} LaneBox */
 /** @typedef {import("../model.bundle.js").LanesGeometry} LanesGeometry */
@@ -58,6 +59,7 @@ const versions = createVersionGate();
  *   start: (key: string, curve: "linear" | "standard" | "out" | "beam", duration: number, delay?: number) => boolean,
  *   clear: () => void,
  *   progress: (key: string) => number,
+ *   serial: () => number,
  * }>} FrameLoop
  */
 /**
@@ -130,6 +132,58 @@ function spansX(start, size, win) {
  */
 function spansY(top, size, win) {
   return top + size > win.top && top < win.bottom;
+}
+
+/** One chunk stays well inside the host's canvas caps (2,048 ops, 16,384 units, contract 1.22). */
+const CANVAS_CHUNK_OPS = 1_024;
+const CANVAS_CHUNK_UNITS = 8_192;
+
+/**
+ * The complexity units one canvas op spends, as the contract estimates them: a path
+ * `max(8, bytes / 8)`, an arc 32, a polygon or polyline its vertices, a rect 4, a line 2.
+ *
+ * @param {CanvasOp} op
+ * @returns {number}
+ */
+function canvasOpUnits(op) {
+  if (op.kind === "path") return Math.max(8, Math.floor((op.d ?? "").length / 8));
+  if (op.kind === "arc") return 32;
+  if (op.kind === "polygon" || op.kind === "polyline") return op.points?.length ?? 1;
+  if (op.kind === "rect") return 4;
+  if (op.kind === "line") return 2;
+  return 1;
+}
+
+/**
+ * Splits one layer's ops into canvases the host draws whole, each carrying the version values
+ * of its own entries so an unchanged chunk is not rebuilt. The host truncates a canvas past its
+ * caps; a big family in Fit scale can put every block and handoff in view at once.
+ *
+ * @param {readonly Readonly<{ op: CanvasOp, version: MemoVersion }>[]} entries
+ * @returns {readonly Readonly<{ ops: CanvasOp[], version: MemoVersion[] }>[]}
+ */
+function canvasChunks(entries) {
+  /** @type {Array<Readonly<{ ops: CanvasOp[], version: MemoVersion[] }>>} */
+  const chunks = [];
+  /** @type {CanvasOp[]} */
+  let ops = [];
+  /** @type {MemoVersion[]} */
+  let versions = [];
+  let units = 0;
+  for (const entry of entries) {
+    const cost = canvasOpUnits(entry.op);
+    if (ops.length > 0 && (ops.length >= CANVAS_CHUNK_OPS || units + cost > CANVAS_CHUNK_UNITS)) {
+      chunks.push({ ops, version: versions });
+      ops = [];
+      versions = [];
+      units = 0;
+    }
+    ops.push(entry.op);
+    versions.push(entry.version);
+    units += cost;
+  }
+  if (ops.length > 0) chunks.push({ ops, version: versions });
+  return chunks;
 }
 
 /**
@@ -327,14 +381,6 @@ function laneMetrics(index) {
 }
 
 /**
- * @param {LanesGeometry} geometry
- * @returns {string}
- */
-function geometryVersion(geometry) {
-  return JSON.stringify(geometry.lanes);
-}
-
-/**
  * @param {LaneBox} lane
  * @param {BlockBox} block
  * @returns {string | undefined}
@@ -355,7 +401,7 @@ function blockAccessibleLabel(lane, block) {
 /**
  * @param {View} view
  * @param {string} key
- * @param {string | number | boolean | null | undefined} version
+ * @param {MemoVersion} version
  * @param {() => UiNode} build
  * @returns {UiNode}
  */
@@ -406,6 +452,34 @@ function blockTone(status) {
 }
 
 /**
+ * One canvas layer: a chunk of ops as its own memo, so a big family's drawing is split across
+ * canvases instead of truncated by the host's caps. `version` is the exact version of this
+ * chunk's entries, so an unchanged chunk is not rebuilt.
+ *
+ * @param {UiLibrary} ui
+ * @param {View} view
+ * @param {Readonly<{ key: string, version: MemoVersion, ops: CanvasOp[], width: number, height: number, label?: string, opacity?: number }>} at
+ * @returns {UiNode}
+ */
+function canvasChunk(ui, view, at) {
+  return memoNode(view, at.key, at.version, () => {
+    /** @type {UiCanvasProps} */
+    const props = {
+      key: at.key,
+      role: at.label === undefined ? "none" : "img",
+      w: at.width,
+      h: at.height,
+      viewBox: [at.width, at.height],
+      pin: { left: 0, top: 0 },
+    };
+    if (at.label !== undefined) props.label = at.label;
+    if (at.opacity !== undefined) props.opacity = at.opacity;
+    props.shapes = at.ops;
+    return ui.canvas(props);
+  });
+}
+
+/**
  * One region per panel mount. Host data stays in `lanes`; everything held here is presentation
  * state or derived geometry, never a second session/status cache.
  *
@@ -441,7 +515,19 @@ function createLanesRegion(deps) {
   let familyID;
   /** @type {ClockI18n | undefined} */
   let activeI18n;
-  let cachedKey = "";
+  /** The inputs the held geometry was built from; identity is content for the frozen family lists. */
+  /** @type {LanesView | undefined} */
+  let cachedLanes;
+  let cachedViewport = 0;
+  /** @type {LaneScale | undefined} */
+  let cachedScale;
+  let cachedZoom = 0;
+  let cachedNow = 0;
+  /**
+   * Moves only when the geometry is rebuilt. Every version that described the geometry by
+   * serializing it names this serial instead, so an unchanged drawing costs one number.
+   */
+  let geometrySerial = 0;
   /** @type {LanesGeometry | undefined} */
   let cachedGeometry;
   /** @type {Map<string, number>} */
@@ -547,6 +633,27 @@ function createLanesRegion(deps) {
   }
 
   /**
+   * Whether the geometry of this view reads `now` at all: a live block extends to it, and the now
+   * marker is placed at it. Every other block is placed from its own timestamps, so a frame that
+   * only advances the clock must not rebuild the geometry.
+   *
+   * @param {LanesView} lanes
+   * @returns {boolean}
+   */
+  function readsNow(lanes) {
+    for (const lane of lanes.lanes) {
+      for (const block of lane.blocks) {
+        if (block.end === undefined) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The geometry for this frame, rebuilt only when one of its real inputs changed. The family
+   * view is a frozen value: one identity is one content, so identity is exact here. `now` is
+   * compared only when the geometry reads it, and the serial it returns moves only on a rebuild.
+   *
    * @param {LanesView} lanes
    * @param {number} now
    * @param {number} viewport
@@ -554,11 +661,23 @@ function createLanesRegion(deps) {
    */
   function geometryFor(lanes, now, viewport) {
     if (!open) return cachedGeometry;
-    const key = JSON.stringify([lanes, now, viewport, scale, zoom]);
-    if (key !== cachedKey) {
-      cachedKey = key;
-      cachedGeometry = laneGeometry(lanes, now, viewport, scale, zoom);
+    if (
+      cachedGeometry !== undefined &&
+      lanes === cachedLanes &&
+      viewport === cachedViewport &&
+      scale === cachedScale &&
+      zoom === cachedZoom &&
+      (!readsNow(lanes) || now === cachedNow)
+    ) {
+      return cachedGeometry;
     }
+    cachedLanes = lanes;
+    cachedViewport = viewport;
+    cachedScale = scale;
+    cachedZoom = zoom;
+    cachedNow = now;
+    cachedGeometry = laneGeometry(lanes, now, viewport, scale, zoom);
+    geometrySerial += 1;
     return cachedGeometry;
   }
 
@@ -794,7 +913,8 @@ function createLanesRegion(deps) {
   function hide() {
     activeGeometry = undefined;
     cachedGeometry = undefined;
-    cachedKey = "";
+    cachedLanes = undefined;
+    cachedScale = undefined;
     positions = new Map();
     seenBlocks = new Set();
     seenConnectors = new Set();
@@ -871,50 +991,23 @@ function createLanesRegion(deps) {
       scrollY = Math.min(limits.maxY, Math.max(0, scrollY));
     }
 
-    /** @returns {string} */
-    function animationVersion() {
-      if (geometry === undefined) return "";
-      /** @type {unknown[]} */
-      const values = [];
-      for (const lane of geometry.lanes) {
-        for (const block of lane.blocks) {
-          values.push([
-            block.id,
-            position(`x:${block.id}`, block.x),
-            position(`w:${block.id}`, block.width),
-            deps.motion.progress(`enter:${block.id}`),
-            deps.motion.progress(`label:${block.id}`),
-          ]);
-        }
-      }
-      for (const link of geometry.connectors) {
-        values.push([link.id, deps.motion.progress(`draw:${link.id}`)]);
-      }
-      return JSON.stringify(values);
-    }
-
-    const trackInput =
+    // Everything the track draws, named one input at a time: the geometry by its serial (it only
+    // moves when the geometry is rebuilt), the animated values by the motion's serial, and the
+    // region's own state. Nothing here serializes the family, so a frame costs a handful of
+    // numbers however long the session is.
+    const trackVersion =
       geometry === undefined
-        ? ""
-        : JSON.stringify([
-            geometryVersion(geometry),
-            geometry.connectors,
-            geometry.ticks,
-            geometry.width,
-            geometry.height,
-            geometry.nowX,
+        ? undefined
+        : versions.version("lanes-track", [
+            geometrySerial,
+            deps.motion.serial(),
             scrollX,
             scrollY,
             scale,
             inspected,
             open,
             active,
-            animationVersion(),
           ]);
-    // The token, not the string: the track's own memo takes it, and the plot embeds it instead of
-    // the whole geometry, so the big string is built once and handed to the host nowhere.
-    const trackVersion =
-      trackInput === "" ? undefined : versions.version("lanes-track", trackInput);
 
     /**
      * @param {LanesGeometry} measured
@@ -930,19 +1023,15 @@ function createLanesRegion(deps) {
       const blocks = [];
       /** @type {UiNode[]} */
       const labels = [];
-      /** @type {CanvasOp[]} */
+      /** @type {Array<Readonly<{ op: CanvasOp, version: MemoVersion }>>} */
       const edgeOps = [];
-      /** @type {CanvasOp[]} */
+      /** @type {Array<Readonly<{ op: CanvasOp, version: MemoVersion }>>} */
       const unknownOps = [];
-      /** @type {unknown[]} */
-      const edgeVersion = [];
-      /** @type {unknown[]} */
-      const unknownVersion = [];
       for (const tick of measured.ticks) {
         const x = position(`tick:${tick.key}`, tick.x);
         if (!spansX(x, 1, win)) continue;
         grid.push(
-          memoNode(view, `lane-grid:${tick.key}`, JSON.stringify([x, measured.height]), () =>
+          memoNode(view, `lane-grid:${tick.key}`, [x, measured.height], () =>
             ui.box({
               key: `lane-grid:${tick.key}`,
               role: "none",
@@ -980,7 +1069,7 @@ function createLanesRegion(deps) {
           // its vertical band is too.
           if (!spansX(x, w, win)) continue;
           const tone = blockTone(block.status);
-          const common = JSON.stringify([
+          const common = [
             x,
             y,
             w,
@@ -989,8 +1078,8 @@ function createLanesRegion(deps) {
             active,
             blockAccessibleLabel(lane, block),
             lane.agent,
-          ]);
-          const visualCommon = JSON.stringify([x, y, visualWidth, block.status, open, active]);
+          ];
+          const visualCommon = [x, y, visualWidth, block.status, open, active];
           /** @type {UiNode[]} */
           const visuals = [];
           if (block.status !== "unknown") {
@@ -1033,7 +1122,7 @@ function createLanesRegion(deps) {
             }
           }
           blocks.push(
-            memoNode(view, `lane-block:${block.id}`, `${common}:${enter}`, () =>
+            memoNode(view, `lane-block:${block.id}`, [...common, enter], () =>
               ui.box(
                 {
                   key: `lane-block:${block.id}`,
@@ -1063,7 +1152,7 @@ function createLanesRegion(deps) {
               memoNode(
                 view,
                 `lane-block-label:${block.id}`,
-                JSON.stringify([x, y, labelWidth, opacity, tone.text, text]),
+                [x, y, labelWidth, opacity, tone.text, text],
                 () =>
                   ui.text(text, {
                     key: `lane-block-label:${block.id}`,
@@ -1085,26 +1174,31 @@ function createLanesRegion(deps) {
           }
           if (visualWidth <= 0) continue;
           if (block.status === "unknown") {
-            unknownVersion.push([block.id, x, y, visualWidth]);
             unknownOps.push({
-              kind: "rect",
-              rect: [x, y, visualWidth, LANE_BLOCK_HEIGHT],
-              radius: LANE_BLOCK_RADIUS,
-              stroke: "border-strong",
-              strokeWidth: 1,
-              dash: [2, 2],
+              op: {
+                kind: "rect",
+                rect: [x, y, visualWidth, LANE_BLOCK_HEIGHT],
+                radius: LANE_BLOCK_RADIUS,
+                stroke: "border-strong",
+                strokeWidth: 1,
+                dash: [2, 2],
+              },
+              version: [block.id, x, y, visualWidth],
             });
             continue;
           }
           if (block.status === "done") continue;
-          edgeVersion.push([block.id, x, y, visualWidth, block.status]);
+          const version = [block.id, x, y, visualWidth, block.status];
           const right = x + visualWidth;
           if (block.status === "running") {
             const edgeWidth = Math.min(2, visualWidth);
             edgeOps.push({
-              kind: "rect",
-              rect: [right - edgeWidth, y, edgeWidth, LANE_BLOCK_HEIGHT],
-              fill: tone.fill,
+              op: {
+                kind: "rect",
+                rect: [right - edgeWidth, y, edgeWidth, LANE_BLOCK_HEIGHT],
+                fill: tone.fill,
+              },
+              version,
             });
             continue;
           }
@@ -1138,49 +1232,40 @@ function createLanesRegion(deps) {
                 [0.34, 0.5],
               ];
           edgeOps.push({
-            kind: "polygon",
-            points: normalized.map(([px, py]) => [
-              left + (px ?? 0) * edgeWidth,
-              top + (py ?? 0) * edgeHeight,
-            ]),
-            fill: tone.fill,
+            op: {
+              kind: "polygon",
+              points: normalized.map(([px, py]) => [
+                left + (px ?? 0) * edgeWidth,
+                top + (py ?? 0) * edgeHeight,
+              ]),
+              fill: tone.fill,
+            },
+            version,
           });
         }
       }
 
       /** @type {UiNode[]} */
       const children = [...grid, ...rows, ...blocks];
-      if (edgeOps.length > 0) {
+      for (const [index, chunk] of canvasChunks(edgeOps).entries()) {
         children.push(
-          memoNode(view, "lanes-block-edges", JSON.stringify(edgeVersion), () => {
-            /** @type {UiCanvasProps} */
-            const props = {
-              key: "lanes-block-edges",
-              role: "none",
-              w: measured.width,
-              h: measured.height,
-              viewBox: [measured.width, measured.height],
-              pin: { left: 0, top: 0 },
-            };
-            props.shapes = edgeOps;
-            return ui.canvas(props);
+          canvasChunk(ui, view, {
+            key: index === 0 ? "lanes-block-edges" : `lanes-block-edges:${index}`,
+            version: chunk.version,
+            ops: chunk.ops,
+            width: measured.width,
+            height: measured.height,
           }),
         );
       }
-      if (unknownOps.length > 0) {
+      for (const [index, chunk] of canvasChunks(unknownOps).entries()) {
         children.push(
-          memoNode(view, "lanes-unknown-blocks", JSON.stringify(unknownVersion), () => {
-            /** @type {UiCanvasProps} */
-            const props = {
-              key: "lanes-unknown-blocks",
-              role: "none",
-              w: measured.width,
-              h: measured.height,
-              viewBox: [measured.width, measured.height],
-              pin: { left: 0, top: 0 },
-            };
-            props.shapes = unknownOps;
-            return ui.canvas(props);
+          canvasChunk(ui, view, {
+            key: index === 0 ? "lanes-unknown-blocks" : `lanes-unknown-blocks:${index}`,
+            version: chunk.version,
+            ops: chunk.ops,
+            width: measured.width,
+            height: measured.height,
           }),
         );
       }
@@ -1203,26 +1288,31 @@ function createLanesRegion(deps) {
       for (const accent of [false, true]) {
         const layer = connectorLayer(accent);
         const key = accent ? "lanes-connectors-accent" : "lanes-connectors-quiet";
-        const version = JSON.stringify([keptLinks, related, [...drawing]]);
-        children.push(
-          memoNode(view, key, version, () => {
-            /** @type {UiCanvasProps} */
-            const props = {
-              key,
-              role: "img",
+        // The exact inputs of both layers' ops, named one at a time: the links the window keeps,
+        // the inspected block, and each draw-on progress. No family-sized string is built.
+        const version = [
+          keptLinks.map((link) => [link.id, link.from, link.to, link.kind, link.live, link.d]),
+          related,
+          [...drawing].map(([id, at]) => [id, at]),
+        ];
+        const ops = connectorOps(measured, accent, related, drawing, (link) =>
+          keptIDs.has(link.id),
+        );
+        for (const [index, chunk] of canvasChunks(
+          ops.map((op) => ({ op, version: [op.kind, op.points?.length ?? 0] })),
+        ).entries()) {
+          children.push(
+            canvasChunk(ui, view, {
+              key: index === 0 ? key : `${key}:${index}`,
+              version: [version, index, chunk.ops.length],
+              ops: chunk.ops,
+              width: measured.width,
+              height: measured.height,
               label: layer.label,
               opacity: layer.opacity,
-              w: measured.width,
-              h: measured.height,
-              viewBox: [measured.width, measured.height],
-              pin: { left: 0, top: 0 },
-            };
-            props.shapes = connectorOps(measured, accent, related, drawing, (link) =>
-              keptIDs.has(link.id),
-            );
-            return ui.canvas(props);
-          }),
-        );
+            }),
+          );
+        }
       }
       children.push(...labels);
       if (measured.nowX !== undefined) {
@@ -1322,7 +1412,7 @@ function createLanesRegion(deps) {
         const x = position(`tick:${tick.key}`, tick.x);
         if (!spansX(x, 1, win)) continue;
         ticks.push(
-          memoNode(view, `lane-tick:${tick.key}`, JSON.stringify([x, tick.label]), () =>
+          memoNode(view, `lane-tick:${tick.key}`, [x, tick.label], () =>
             ui.text(tick.label, {
               key: `lane-tick:${tick.key}`,
               role: "none",
@@ -1384,20 +1474,23 @@ function createLanesRegion(deps) {
      */
     function buildPlot(measured, trackNode, plotHeight, plotLimits) {
       const win = trackWindow(plotHeight);
-      const labelsVersion = JSON.stringify([
+      const labelsVersion = [
         measured.lanes.map((lane) => [lane.sessionID, lane.agent, lane.title, lane.root]),
         scrollY,
-        win,
-      ]);
+        win.left,
+        win.right,
+        win.top,
+        win.bottom,
+      ];
       const labels = memoNode(view, "lanes-labels", labelsVersion, () =>
         buildLabels(measured, win),
       );
-      const axisVersion = JSON.stringify([
-        measured.ticks,
+      const axisVersion = [
+        measured.ticks.map((tick) => [tick.key, tick.x, tick.label]),
         measured.nowX,
         scrollX,
         measured.ticks.map((tick) => position(`tick:${tick.key}`, tick.x)),
-      ]);
+      ];
       const axisTicks = memoNode(view, "lanes-axis-ticks", axisVersion, () =>
         buildAxisTicks(measured, win),
       );
@@ -1464,7 +1557,7 @@ function createLanesRegion(deps) {
         : memoNode(
             view,
             "lanes-plot",
-            JSON.stringify([display, trackVersion, regionViewport(width), open, active]),
+            [display, trackVersion, regionViewport(width), open, active],
             () => buildPlot(geometry, track, display, limits),
           );
 
@@ -1629,17 +1722,12 @@ function createLanesRegion(deps) {
     }
 
     const handle = open
-      ? memoNode(
-          view,
-          "lanes-height",
-          JSON.stringify([height, panelHeight, drag !== undefined]),
-          buildHandle,
-        )
+      ? memoNode(view, "lanes-height", [height, panelHeight, drag !== undefined], buildHandle)
       : undefined;
     const bar = memoNode(
       view,
       "lanes-bar",
-      JSON.stringify([open, scale, zoom, geometry?.span, height, panelHeight]),
+      [open, scale, zoom, geometry?.span, height, panelHeight],
       () => buildBar(geometry),
     );
     /** @type {UiNode[]} */
@@ -1743,7 +1831,6 @@ module.exports = {
   connectorInWindow,
   createLanesRegion,
   followOffset,
-  geometryVersion,
   heightBounds,
   heightLabel,
   keyboardHeight,

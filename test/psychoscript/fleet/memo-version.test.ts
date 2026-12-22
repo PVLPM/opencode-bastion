@@ -41,6 +41,23 @@ describe("the bounded memo version gate", () => {
     expect(one).not.toBe(two);
   });
 
+  it("compares a nested array version element by element", () => {
+    const gate = createVersionGate();
+    const first = gate.version("key", ["a", 1, [true, null]]);
+    expect(gate.version("key", ["a", 1, [true, null]])).toBe(first);
+    // One nested element changed: a new token.
+    expect(gate.version("key", ["a", 1, [true, false]])).not.toBe(first);
+    // An array is not its joined text: the same elements in another grouping differ.
+    expect(gate.version("key", ["a1"])).not.toBe(gate.version("key", ["a", 1]));
+    // A missing tail is a different version, not an equal prefix.
+    expect(gate.version("key", ["a", 1, [true, null], undefined])).not.toBe(first);
+    // A long string inside an array is still compared by value, never by a hash.
+    const long = "x".repeat(20_000);
+    const held = gate.version("text", [long, 1]);
+    expect(gate.version("text", [long, 1])).toBe(held);
+    expect(gate.version("text", [`${long}y`, 1])).not.toBe(held);
+  });
+
   it("keeps keys apart and forgets the oldest past its bound", () => {
     const gate = createVersionGate(2);
     const a = gate.version("a", "same");

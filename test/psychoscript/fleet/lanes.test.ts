@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import {
   type BlockBox,
   type LaneBox,
-  type LanesGeometry,
   handoffPath,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
 import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
@@ -66,6 +65,7 @@ interface Motion {
   readonly cancel: (key: string) => void;
   readonly setLanesVisible: (visible: boolean) => void;
   readonly sync: () => void;
+  readonly serial: () => number;
   readonly dispose: () => void;
 }
 interface RegionDeps {
@@ -139,7 +139,6 @@ interface LanesModule {
   readonly laneMetrics: (
     index: number,
   ) => Readonly<{ laneTop: number; blockTop: number; centerY: number }>;
-  readonly geometryVersion: (geometry: LanesGeometry) => string;
   readonly segmentHitsWindow: (
     a: readonly number[],
     b: readonly number[],
@@ -395,6 +394,7 @@ function fakeMotion(): Motion {
     cancel: () => {},
     setLanesVisible: () => {},
     sync: () => {},
+    serial: () => 0,
     dispose: () => {},
   };
 }
@@ -460,20 +460,24 @@ interface MountedRegion {
   readonly mount: (now: number, lanes?: LanesView) => Node;
 }
 
-function mountRegion(lanes: LanesView = LANES_VIEW): MountedRegion {
+function mountRegion(
+  lanes: LanesView = LANES_VIEW,
+  motion: Motion = fakeMotion(),
+  regionHeight: number = REGION_HEIGHT,
+): MountedRegion {
   const ui = recordingUi();
   const view = memoView();
   const tip = fakeTip();
   const region = lanesModule.createLanesRegion({
     state: storeValue<Readonly<{ open: boolean; height: number }>>({
       open: true,
-      height: REGION_HEIGHT,
+      height: regionHeight,
     }),
     zoom: storeValue(ZOOM),
     announce: () => {},
     focus: () => {},
     invalidate: () => {},
-    motion: fakeMotion(),
+    motion,
     tip,
     tipText: () => [{ label: "Task", value: "Child task" }],
   });
@@ -788,6 +792,113 @@ describe("the mounted lanes region", () => {
     expect(accentOps).toContainEqual(
       expect.objectContaining({ kind: "polyline", color: "accent" }),
     );
+  });
+
+  it("rebuilds the track for a motion frame and for a clock frame only while something live reads it", () => {
+    let serial = 0;
+    const motion: Motion = { ...fakeMotion(), serial: () => serial };
+    const mounted = mountRegion(LANES_VIEW, motion);
+    // LANES_VIEW has live blocks (no end), so `now` is a geometry input.
+    mounted.mount(T0 + 120_000);
+    expect(mounted.view.builds("lanes-track")).toBe(1);
+    // The same frame again: nothing moved, no host memo is asked to build.
+    mounted.mount(T0 + 120_000);
+    expect(mounted.view.builds("lanes-track")).toBe(1);
+    // One animation step moves the motion serial: the track follows it.
+    serial += 1;
+    mounted.mount(T0 + 120_000);
+    expect(mounted.view.builds("lanes-track")).toBe(2);
+    // A live block extends to now, so a clock frame is a real change.
+    mounted.mount(T0 + 121_000);
+    expect(mounted.view.builds("lanes-track")).toBe(3);
+
+    // With every block closed, `now` is not an input: the geometry is kept and the track with it.
+    const closed: LanesView = {
+      ...LANES_VIEW,
+      lanes: LANES_VIEW.lanes.map((lane) => ({
+        ...lane,
+        blocks: lane.blocks.map((block) => ({ ...block, end: block.end ?? T0 + 60_000 })),
+      })),
+    };
+    const still = mountRegion(closed, motion);
+    still.mount(T0 + 120_000);
+    expect(still.view.builds("lanes-track")).toBe(1);
+    still.mount(T0 + 125_000);
+    expect(still.view.builds("lanes-track")).toBe(1);
+  });
+
+  it("splits a big family's canvases so each stays inside the host's canvas caps", () => {
+    // Every lane and block in one short instant, so the whole family is in the window at once:
+    // the recording ui enforces the host's 2,048-op / 16,384-unit cap on every canvas it records,
+    // and a canvas over it would lose its tail. The region is tall enough to draw ten lanes.
+    const many: LanesView = {
+      from: T0,
+      handoffs: [],
+      lanes: Array.from({ length: 40 }, (_, lane) => ({
+        sessionID: `ses_many_${lane}`,
+        agent: `Agent ${lane}`,
+        title: undefined,
+        root: lane === 0,
+        blocks: Array.from({ length: 220 }, (_, run) => ({
+          id: `ses_many_${lane}:msg_${run}`,
+          start: T0 + run,
+          end: T0 + run + 1,
+          status: run % 2 === 0 ? ("unknown" as const) : ("running" as const),
+          label: undefined,
+          text: undefined,
+        })),
+      })),
+    };
+    const tree = mountRegion(many, undefined, 240).mount(T0 + 120_000);
+    // More than one canvas per layer, each within the caps (a split, not the host's truncation).
+    const unknownChunks = allKeys(tree).filter((key) => key.startsWith("lanes-unknown-blocks"));
+    const edgeChunks = allKeys(tree).filter((key) => key.startsWith("lanes-block-edges"));
+    expect(unknownChunks.length).toBeGreaterThan(1);
+    expect(edgeChunks.length).toBeGreaterThan(1);
+    expect(new Set(unknownChunks).size).toBe(unknownChunks.length);
+    expect(new Set(edgeChunks).size).toBe(edgeChunks.length);
+  });
+
+  it("splits a crowded connector layer too", () => {
+    const blocks = (lane: number) =>
+      Array.from({ length: 1_100 }, (_, run) => ({
+        id: `ses_link_${lane}:msg_${run}`,
+        start: T0 + run,
+        end: T0 + run + 1,
+        status: "done" as const,
+        label: undefined,
+        text: undefined,
+      }));
+    const linked: LanesView = {
+      from: T0,
+      handoffs: Array.from({ length: 1_100 }, (_, run) => ({
+        id: `handoff_${run}`,
+        childID: "ses_link_1",
+        at: T0 + run,
+        blockID: `ses_link_1:msg_${run}`,
+        kind: "delegate" as const,
+      })),
+      lanes: [
+        {
+          sessionID: "ses_link_0",
+          agent: "Orchestrator",
+          title: undefined,
+          root: true,
+          blocks: blocks(0),
+        },
+        {
+          sessionID: "ses_link_1",
+          agent: "Fixer",
+          title: undefined,
+          root: false,
+          blocks: blocks(1),
+        },
+      ],
+    };
+    const tree = mountRegion(linked, undefined, 240).mount(T0 + 120_000);
+    const quiet = allKeys(tree).filter((key) => key.startsWith("lanes-connectors-quiet"));
+    expect(quiet.length).toBeGreaterThan(1);
+    expect(new Set(quiet).size).toBe(quiet.length);
   });
 });
 
