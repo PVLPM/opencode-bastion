@@ -101,35 +101,34 @@ describe("card-wire beams", () => {
   it.each([
     { direction: "out", start: [8, -8.5], end: [19.5, 35] },
     { direction: "in", start: [19.5, 35], end: [8, -8.5] },
-  ] as const)(
-    "travels $direction from the matching root and card endpoints",
-    ({ direction, start, end }) => {
-      const ui = recordingUi();
-      const layout = connections.wireLayout(MEMBERS, 1);
-      const row = required(layout.rows[0], "row a");
-      const beam: Beam = { id: `${direction}:a`, sessionID: "a", direction };
-      let progress = 0;
-      const clock = motion(beam, () => progress);
-      let node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
-      const id = `card-beam:${beam.id}`;
+  ] as const)("travels $direction from the matching root and card endpoints", ({
+    direction,
+    start,
+    end,
+  }) => {
+    const ui = recordingUi();
+    const layout = connections.wireLayout(MEMBERS, 1);
+    const row = required(layout.rows[0], "row a");
+    const beam: Beam = { id: `${direction}:a`, sessionID: "a", direction };
+    let progress = 0;
+    const clock = motion(beam, () => progress);
+    let node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
+    const id = `card-beam:${beam.id}`;
 
-      expect(required(keyed(node, id), id).props).toMatchObject({
-        w: 5,
-        h: 5,
-        radius: 3,
-        fill: "accent",
-        pin: { left: start[0], top: start[1] },
-        opacity: 1,
-      });
-      expect(required(keyed(node, `card-beam-glow:${beam.id}`), "glow").props["opacity"]).toBe(
-        0.22,
-      );
+    expect(required(keyed(node, id), id).props).toMatchObject({
+      w: 5,
+      h: 5,
+      radius: 3,
+      fill: "accent",
+      pin: { left: start[0], top: start[1] },
+      opacity: 1,
+    });
+    expect(required(keyed(node, `card-beam-glow:${beam.id}`), "glow").props["opacity"]).toBe(0.22);
 
-      progress = 1;
-      node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
-      expect(required(keyed(node, id), id).props["pin"]).toEqual({ left: end[0], top: end[1] });
-    },
-  );
+    progress = 1;
+    node = connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, clock, false);
+    expect(required(keyed(node, id), id).props["pin"]).toEqual({ left: end[0], top: end[1] });
+  });
 
   it("applies the opacity envelope to dot and glow and renders nothing under reduced motion", () => {
     const ui = recordingUi();
