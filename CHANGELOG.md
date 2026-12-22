@@ -19,8 +19,15 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   history in memory for the family on screen, released when its last window
   closes. This is the GUI's only exception to reading the host store.
 
+- **CPU and RAM popup.** Hovering the readout previews the charts and groups;
+  clicking it, or pressing Enter on it, opens the popup whose groups expand. In
+  0.2.2 hover opened the popup itself.
+- **Agent Lanes scrolling.** The wheel, trackpad and keys scroll the lanes; the
+  0.2.2 scrollbars and touch dragging are gone.
+
 ### Compatibility
 
+- OpenCode Desktop asks once whether to enable the plugin.
 - OpenCode Desktop 2.6.4 and later, and the TUI; `@opencode/plugin` peer range
   `>=2.6.4`.
 - On an older Desktop, pin the previous release: `opencode-bastion@0.2`.

@@ -11,6 +11,10 @@ session, in Desktop and the TUI.
 opencode plugin add opencode-bastion
 ```
 
+The next time OpenCode Desktop starts, it asks once whether to enable Bastion.
+Press **Enable**; the one capability it requests lets the GUI read Bastion's own
+server part. The TUI does not ask.
+
 ## OpenCode 2.6.4 and later
 
 Bastion 0.3.x serves OpenCode Desktop 2.6.4 or later, on plugin contract 1.22:
@@ -42,8 +46,9 @@ opencode plugin add opencode-bastion@0.2
 
 ### Resource Monitor
 
-- **Desktop.** A CPU and RAM line in the session header. Hover or focus to open
-  two 60-second charts and the group breakdown.
+- **Desktop.** A CPU and RAM line in the session header. Hover to preview
+  two 60-second charts and the group breakdown; click to open them and expand the
+  groups.
 - **TUI.** A CPU and RAM line in the prompt footer. `Bastion: Resource Monitor
   details` opens the same charts as text and the breakdown.
 - **Groups.** OpenCode, Agent harnesses, MCP servers, Shared services and
