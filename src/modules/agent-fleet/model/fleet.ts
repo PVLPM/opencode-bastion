@@ -7,7 +7,8 @@ import type {
 
 import { deriveActivity, firstLine } from "./activity";
 import { delegations } from "./delegations";
-import { priceSession, usageRecords, type SessionPrice } from "./pricing";
+import { memoPastOverlay } from "./memo";
+import { priceSession, usageRecords, type SessionPrice, type UsageRecord } from "./pricing";
 import { promptText } from "./prompt";
 import { deriveStatus, latestAssistant, liveStatus } from "./status";
 import type { AgentView, FleetView, LineStats, ModelLabel, Money, TokenStats } from "./types";
@@ -38,6 +39,12 @@ export interface FleetInput {
     tokens: TokenUsageInfo,
     aggregated: boolean,
   ): number | undefined;
+  /**
+   * Identity of what `price` answers from, the price table itself: a member's price is
+   * remembered while this, its records, its reported cost and its token counts hold. Absent
+   * means the price inputs are not identified, and nothing is remembered.
+   */
+  readonly priceKey?: object | undefined;
   /** Exact reported cost for the whole family, as the store already sums it. */
   familyCost: number;
   /** False until the family index and every member's info have loaded. */
@@ -46,14 +53,46 @@ export interface FleetInput {
   connected: boolean;
 }
 
+/**
+ * Each member's last price, by the records it was made from, kept only while the reported cost,
+ * the token counts and the price inputs are the same. A frozen transcript answers the same
+ * records array for as long as it holds, so a rebuild reuses the price; the TUI's mutable lists
+ * answer a new array every time, so they never hit it.
+ */
+const memberPrices = new WeakMap<
+  readonly UsageRecord[],
+  {
+    readonly base: number;
+    readonly tokens: TokenUsageInfo;
+    readonly key: object | undefined;
+    readonly price: SessionPrice;
+  }
+>();
+
 /** A decided cost and the estimated share the store's cumulative cost omits. */
 function memberCost(input: FleetInput, snapshot: SessionSnapshot): SessionPrice {
-  return priceSession({
-    base: snapshot.info.cost,
-    tokens: snapshot.info.tokens,
-    records: usageRecords(snapshot.messages),
-    price: (ref, tokens, aggregated) => input.price(snapshot.info, ref, tokens, aggregated),
+  const records = usageRecords(snapshot.messages);
+  const base = snapshot.info.cost;
+  const tokens = snapshot.info.tokens;
+  const key = input.priceKey;
+  const held = memberPrices.get(records);
+  if (
+    key !== undefined &&
+    held !== undefined &&
+    held.base === base &&
+    held.tokens === tokens &&
+    held.key === key
+  ) {
+    return held.price;
+  }
+  const price = priceSession({
+    base,
+    tokens,
+    records,
+    price: (ref, usage, aggregated) => input.price(snapshot.info, ref, usage, aggregated),
   });
+  if (key !== undefined) memberPrices.set(records, { base, tokens, key, price });
+  return price;
 }
 
 /**
@@ -129,15 +168,17 @@ interface UserPrompt {
 }
 
 /** The orchestrator's task is the latest prompt, never the session title. */
-function latestUserPrompt(messages: readonly SessionMessageInfo[]): UserPrompt | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.type !== "user") continue;
-    const taskText = promptText(message);
-    return { task: firstLine(taskText), taskText };
-  }
-  return undefined;
-}
+const latestUserPrompt = memoPastOverlay(
+  (messages: readonly SessionMessageInfo[]): UserPrompt | undefined => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.type !== "user") continue;
+      const taskText = promptText(message);
+      return { task: firstLine(taskText), taskText };
+    }
+    return undefined;
+  },
+);
 
 function descriptionText(description: string | undefined): string | undefined {
   const trimmed = description?.trim();

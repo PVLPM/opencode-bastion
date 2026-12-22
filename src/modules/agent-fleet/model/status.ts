@@ -6,6 +6,7 @@ import type {
   SessionStructuredError,
 } from "@opencode/client/promise";
 
+import { memoPastOverlay } from "./memo";
 import type { AgentStatus, ErrorKind } from "./types";
 
 export type StatusInfo =
@@ -54,13 +55,16 @@ export function latestAssistant(
   return undefined;
 }
 
-function latestIdle(messages: readonly SessionMessageInfo[]): SessionMessageIdle | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.type === "idle") return message;
-  }
-  return undefined;
-}
+/** The newest idle marker; an overlay never adds or removes one, so a merged list answers the read's. */
+const latestIdle = memoPastOverlay(
+  (messages: readonly SessionMessageInfo[]): SessionMessageIdle | undefined => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.type === "idle") return message;
+    }
+    return undefined;
+  },
+);
 
 /**
  * Execution boundary is the latest assistant start, or the record error's timestamp when no

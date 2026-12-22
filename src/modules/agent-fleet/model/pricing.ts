@@ -6,6 +6,7 @@ import type {
   TokenUsageInfo,
 } from "@opencode/client/promise";
 
+import { memoPastOverlay } from "./memo";
 import type { Money } from "./types";
 import { tokenTotal } from "./usage";
 
@@ -399,31 +400,36 @@ export interface UsageRecord {
  * appears once: the host filters loaded pages against the window but not
  * duplicates inside one fetched batch, so the last payload of a repeated id
  * wins.
+ *
+ * The answer is remembered per frozen list: an overlay only touches open
+ * messages, which carry no final usage, so a merged list answers the read's.
  */
-export function usageRecords(messages: readonly SessionMessageInfo[]): UsageRecord[] {
-  const records = new Map<string, UsageRecord>();
-  for (const message of messages) {
-    if (message.type === "assistant") {
-      if (message.time.completed === undefined || message.tokens === undefined) continue;
+export const usageRecords = memoPastOverlay(
+  (messages: readonly SessionMessageInfo[]): UsageRecord[] => {
+    const records = new Map<string, UsageRecord>();
+    for (const message of messages) {
+      if (message.type === "assistant") {
+        if (message.time.completed === undefined || message.tokens === undefined) continue;
+        records.set(message.id, {
+          tokens: message.tokens,
+          cost: message.cost,
+          model: message.model,
+          aggregated: false,
+        });
+        continue;
+      }
+      if (message.type !== "compaction" || message.status === "running") continue;
+      if (message.tokens === undefined) continue;
       records.set(message.id, {
         tokens: message.tokens,
         cost: message.cost,
-        model: message.model,
-        aggregated: false,
+        model: "model" in message ? message.model : undefined,
+        aggregated: true,
       });
-      continue;
     }
-    if (message.type !== "compaction" || message.status === "running") continue;
-    if (message.tokens === undefined) continue;
-    records.set(message.id, {
-      tokens: message.tokens,
-      cost: message.cost,
-      model: "model" in message ? message.model : undefined,
-      aggregated: true,
-    });
-  }
-  return [...records.values()];
-}
+    return [...records.values()];
+  },
+);
 
 export interface SessionPrice {
   readonly money: Money | undefined;

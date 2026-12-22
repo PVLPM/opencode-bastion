@@ -1,6 +1,7 @@
 import type { SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client/promise";
 
 import { jsonText } from "./activity";
+import { memoByList } from "./memo";
 import type { Beam } from "./types";
 
 export interface Delegation {
@@ -19,29 +20,35 @@ export interface DelegationCall {
   readonly at: number | undefined;
 }
 
-/** Every confirmed subagent call by tool id, first-seen order; repeated rows collapse. */
-export function delegationCalls(rootMessages: readonly SessionMessageInfo[]): DelegationCall[] {
-  const calls = new Map<string, DelegationCall>();
-  for (const message of rootMessages) {
-    if (message.type !== "assistant") continue;
-    for (const part of message.content) {
-      if (part.type !== "tool" || part.name !== "subagent") continue;
-      if (part.state.status === "streaming") continue;
-      const childID = jsonText(part.state.metadata?.sessionID);
-      if (childID === undefined) continue;
-      const ran = part.time.ran;
-      const at = ran !== undefined && Number.isFinite(ran) ? ran : part.time.created;
-      calls.set(part.id, {
-        toolID: part.id,
-        childID,
-        agent: jsonText(part.state.input.agent) ?? "subagent",
-        description: jsonText(part.state.input.description),
-        at: Number.isFinite(at) ? at : undefined,
-      });
+/**
+ * Every confirmed subagent call by tool id, first-seen order; repeated rows collapse.
+ * Remembered per frozen list: an overlay can add a call, so it is keyed by the list
+ * itself, never by the read under it.
+ */
+export const delegationCalls = memoByList(
+  (rootMessages: readonly SessionMessageInfo[]): DelegationCall[] => {
+    const calls = new Map<string, DelegationCall>();
+    for (const message of rootMessages) {
+      if (message.type !== "assistant") continue;
+      for (const part of message.content) {
+        if (part.type !== "tool" || part.name !== "subagent") continue;
+        if (part.state.status === "streaming") continue;
+        const childID = jsonText(part.state.metadata?.sessionID);
+        if (childID === undefined) continue;
+        const ran = part.time.ran;
+        const at = ran !== undefined && Number.isFinite(ran) ? ran : part.time.created;
+        calls.set(part.id, {
+          toolID: part.id,
+          childID,
+          agent: jsonText(part.state.input.agent) ?? "subagent",
+          description: jsonText(part.state.input.description),
+          at: Number.isFinite(at) ? at : undefined,
+        });
+      }
     }
-  }
-  return [...calls.values()];
-}
+    return [...calls.values()];
+  },
+);
 
 export function delegations(rootMessages: readonly SessionMessageInfo[]): Map<string, Delegation> {
   const found = new Map<string, Delegation>();
@@ -61,22 +68,25 @@ export interface SubagentCall {
   readonly status: SessionMessageAssistantTool["state"]["status"];
 }
 
-/** Every subagent tool part of the root transcript, keyed by tool id, latest state wins. */
-export function subagentCalls(
-  rootMessages: readonly SessionMessageInfo[],
-): Map<string, SubagentCall> {
-  const found = new Map<string, SubagentCall>();
-  for (const message of rootMessages) {
-    if (message.type !== "assistant") continue;
-    for (const part of message.content) {
-      if (part.type !== "tool" || part.name !== "subagent") continue;
-      const childID =
-        part.state.status === "streaming" ? undefined : jsonText(part.state.metadata?.sessionID);
-      found.set(part.id, { toolID: part.id, childID, status: part.state.status });
+/**
+ * Every subagent tool part of the root transcript, keyed by tool id, latest state wins.
+ * Remembered per frozen list, as `delegationCalls` is: the overlay is part of the answer.
+ */
+export const subagentCalls = memoByList(
+  (rootMessages: readonly SessionMessageInfo[]): Map<string, SubagentCall> => {
+    const found = new Map<string, SubagentCall>();
+    for (const message of rootMessages) {
+      if (message.type !== "assistant") continue;
+      for (const part of message.content) {
+        if (part.type !== "tool" || part.name !== "subagent") continue;
+        const childID =
+          part.state.status === "streaming" ? undefined : jsonText(part.state.metadata?.sessionID);
+        found.set(part.id, { toolID: part.id, childID, status: part.state.status });
+      }
     }
-  }
-  return found;
-}
+    return found;
+  },
+);
 
 let inBeamSequence = 0;
 

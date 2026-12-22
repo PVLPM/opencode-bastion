@@ -1,5 +1,6 @@
 import type { FileDiffInfo, SessionMessageInfo } from "@opencode/client/promise";
 
+import { memoPastOverlay } from "./memo";
 import type { LineStats } from "./types";
 
 /** The user-message ids the host's session.diff accepts as a range. */
@@ -16,10 +17,7 @@ export interface LineRange {
  * completed is not the range's end yet. `first` overrides the oldest loaded
  * prompt when the store holds only a page of history.
  */
-export function latestLineRange(
-  messages: readonly SessionMessageInfo[],
-  first?: string,
-): LineRange | undefined {
+function rangeOf(messages: readonly SessionMessageInfo[], first?: string): LineRange | undefined {
   let from = first;
   let to: string | undefined;
   let at: number | undefined;
@@ -37,6 +35,22 @@ export function latestLineRange(
   }
   if (from === undefined || to === undefined || at === undefined) return undefined;
   return { from, to, at };
+}
+
+/** The range of a whole frozen list, remembered: an overlay cannot move a completed turn. */
+const wholeRange = memoPastOverlay(rangeOf);
+
+/**
+ * The first and newest user messages of the session's completed turns, with
+ * `first` overriding the oldest loaded prompt when the window holds a page of
+ * history. Only the whole-list read is remembered; a caller naming `first` reads
+ * its own range.
+ */
+export function latestLineRange(
+  messages: readonly SessionMessageInfo[],
+  first?: string,
+): LineRange | undefined {
+  return first === undefined ? wholeRange(messages) : rangeOf(messages, first);
 }
 
 export function sumLines(files: readonly FileDiffInfo[]): LineStats {
