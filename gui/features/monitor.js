@@ -251,7 +251,7 @@ function register(ctx, deps) {
     storedGroups.Set([...ids]);
     expansion.Fire();
   }
-  // The current value, not the event's: an echo of an earlier press must not undo a later one.
+  // Read with `Get`: the host fires a stored value's `Changed` with null.
   storedGroups.Changed.Connect(() => {
     expanded = new Set(storedGroups.Get());
     expansion.Fire();

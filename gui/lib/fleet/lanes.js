@@ -112,19 +112,6 @@ function clampHeight(value, panelHeight) {
 }
 
 /**
- * Dragging up grows the region: the pointer delta is subtracted, as agent-lanes.tsx:434 does.
- *
- * @param {number} startHeight
- * @param {number} startY
- * @param {number} currentY
- * @param {number} panelHeight
- * @returns {number}
- */
-function dragHeight(startHeight, startY, currentY, panelHeight) {
-  return clampHeight(startHeight + startY - currentY, panelHeight);
-}
-
-/**
  * @param {string} key
  * @param {number} current
  * @param {number} panelHeight
@@ -316,7 +303,7 @@ function createLanesRegion(deps) {
   let pinned = true;
   let scrollX = 0;
   let scrollY = 0;
-  /** @type {{ y: number, height: number } | undefined} */
+  /** The height a drag started from. @type {number | undefined} */
   let drag;
   let ready = false;
   let disposed = false;
@@ -340,8 +327,10 @@ function createLanesRegion(deps) {
   /** @type {Connection[]} */
   const connections = [];
 
+  // The stores are read with `Get`: the host fires a stored value's `Changed` with null.
   connections.push(
-    deps.state.Changed.Connect((next) => {
+    deps.state.Changed.Connect(() => {
+      const next = deps.state.Get();
       if (next.open === open && next.height === height) return;
       open = next.open;
       height = next.height;
@@ -355,8 +344,8 @@ function createLanesRegion(deps) {
     }),
   );
   connections.push(
-    deps.zoom.Changed.Connect((value) => {
-      const next = validZoom(value);
+    deps.zoom.Changed.Connect(() => {
+      const next = validZoom(deps.zoom.Get());
       if (next === zoom) return;
       zoom = next;
       pinned = true;
@@ -1251,11 +1240,13 @@ function createLanesRegion(deps) {
           focusable: open && active,
           disabled: !open || !active,
           onScroll: (event) => {
-            const dy = event.dy ?? 0;
+            // The host's deltas move the content, as a wheel turned up reads +100; offsets go the
+            // other way.
+            const dy = -(event.dy ?? 0);
             const shift = event.shift === true;
             // Shift (or a trackpad's own dx) scrolls time; a plain wheel scrolls the lanes,
             // and the timeline when there are no more lanes than the plot shows.
-            const dx = (event.dx ?? 0) + (shift || plotLimits.maxY === 0 ? dy : 0);
+            const dx = -(event.dx ?? 0) + (shift || plotLimits.maxY === 0 ? dy : 0);
             applyScroll(
               dx,
               shift || plotLimits.maxY === 0 ? 0 : dy,
@@ -1320,8 +1311,9 @@ function createLanesRegion(deps) {
           cursor: "row-resize",
           onDrag: (event) => {
             if (event.phase === "down") {
-              if (event.button !== "left" || event.y === undefined) return;
-              drag = { y: event.y, height };
+              // The host leaves a drag's button out; it starts one with the left button only.
+              if ((event.button ?? "left") !== "left") return;
+              drag = height;
               deps.motion.cancel("height");
               deps.invalidate();
               return;
@@ -1331,8 +1323,10 @@ function createLanesRegion(deps) {
               deps.invalidate();
               return;
             }
-            if (event.phase === "move" && drag !== undefined && event.y !== undefined) {
-              resize(dragHeight(drag.height, drag.y, event.y, panelHeight), false, true);
+            // Dragging up grows the region. `dy` is the whole distance from the press. `y` is measured from the handle, which moves
+            // with the height it sets.
+            if (event.phase === "move" && drag !== undefined && event.dy !== undefined) {
+              resize(clampHeight(drag - event.dy, panelHeight), false, true);
             }
           },
         },
@@ -1564,7 +1558,6 @@ module.exports = {
   blockTone,
   clampHeight,
   createLanesRegion,
-  dragHeight,
   followOffset,
   geometryVersion,
   heightBounds,

@@ -171,7 +171,8 @@ interface StoreValue<T> {
   readonly Get: () => T;
   readonly Set: (value: T) => void;
   readonly Version: () => number;
-  readonly Changed: StubSignal<T>;
+  /** The host fires a stored value's change with null, not with the new value. */
+  readonly Changed: StubSignal<T | null>;
 }
 
 interface StoreService {
@@ -564,13 +565,13 @@ function harness(options: HarnessOptions = {}): Harness {
     IsOpen: (id) => id === "resource-monitor" && popoverOpen,
   };
   let storedGroups: readonly string[] | undefined = options.groups;
-  const groupChanges = stubSignal<readonly string[]>();
+  const groupChanges = stubSignal<readonly string[] | null>();
   const store: StoreService = {
     Value: (_name, initial) => ({
       Get: () => storedGroups ?? initial,
       Set: (next) => {
         storedGroups = next;
-        groupChanges.fire(next);
+        groupChanges.fire(null);
       },
       Version: () => 0,
       Changed: groupChanges,
@@ -1000,7 +1001,7 @@ describe("the session header slot", () => {
               Get: () => initial,
               Set: () => undefined,
               Version: () => 0,
-              Changed: stubSignal<readonly string[]>(),
+              Changed: stubSignal<readonly string[] | null>(),
             }),
           };
         }

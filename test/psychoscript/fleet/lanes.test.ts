@@ -21,7 +21,7 @@ interface StoreValue<T> {
   readonly Set: (value: T) => void;
   readonly Version: () => number;
   readonly Changed: {
-    readonly Connect: (callback: (value: T) => void) => { readonly Disconnect: () => void };
+    readonly Connect: (callback: (value: T | null) => void) => { readonly Disconnect: () => void };
   };
 }
 interface Placement {
@@ -114,12 +114,6 @@ interface LanesModule {
   readonly LANE_BAR_HEIGHT: number;
   readonly heightBounds: (panelHeight: number) => Readonly<{ min: number; max: number }>;
   readonly clampHeight: (value: number, panelHeight: number) => number;
-  readonly dragHeight: (
-    startHeight: number,
-    startY: number,
-    currentY: number,
-    panelHeight: number,
-  ) => number;
   readonly keyboardHeight: (
     key: string,
     current: number,
@@ -178,16 +172,12 @@ const LANE: LaneBox = {
 };
 
 describe("lane measurements and height state", () => {
-  it("clamps at 96 and max(96, panel minus 160), rounding drag deltas", () => {
+  it("clamps at 96 and max(96, panel minus 160), rounding", () => {
     expect(lanesModule.heightBounds(800)).toEqual({ min: 96, max: 640 });
     expect(lanesModule.heightBounds(100)).toEqual({ min: 96, max: 96 });
     expect(lanesModule.clampHeight(20, 800)).toBe(96);
     expect(lanesModule.clampHeight(999, 800)).toBe(640);
     expect(lanesModule.clampHeight(176.4, 800)).toBe(176);
-    expect(lanesModule.dragHeight(176, 300, 250, 800)).toBe(226);
-    expect(lanesModule.dragHeight(176, 300, 350, 800)).toBe(126);
-    expect(lanesModule.dragHeight(176, 300, 250.4, 800)).toBe(226);
-    expect(lanesModule.dragHeight(176, 300, -500, 800)).toBe(640);
   });
 
   it("maps resize keys and announces the value and bounds in the handle label", () => {
@@ -365,15 +355,23 @@ function maxXAt(now: number): number {
   return widthAt(now) - lanesModule.regionViewport(PANEL_WIDTH);
 }
 
+/** A stored value as the host keeps one: its `Changed` fires with null, not with the new value. */
 function storeValue<T>(initial: T): StoreValue<T> {
   let value = initial;
+  const callbacks = new Set<(value: T | null) => void>();
   return {
     Get: () => value,
     Set: (next) => {
       value = next;
+      for (const callback of callbacks) callback(null);
     },
     Version: () => 0,
-    Changed: { Connect: () => ({ Disconnect: () => {} }) },
+    Changed: {
+      Connect: (callback) => {
+        callbacks.add(callback);
+        return { Disconnect: () => callbacks.delete(callback) };
+      },
+    },
   };
 }
 
@@ -545,24 +543,25 @@ describe("the mounted lanes region", () => {
     tree = mounted.mount(T0 + 130_000);
     expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - maxXAt(T0 + 130_000));
 
+    // The host's deltas move the content: a positive one brings earlier time into view.
     // A user scroll leaves the end; later growth no longer moves the view.
-    wheel()({ kind: "scroll", dx: -100 });
+    wheel()({ kind: "scroll", dx: 100 });
     tree = mounted.mount(T0 + 130_000);
     expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - (maxXAt(T0 + 130_000) - 100));
 
     // Coming back to the end re-pins it.
-    wheel()({ kind: "scroll", dx: 100 });
+    wheel()({ kind: "scroll", dx: -100 });
     tree = mounted.mount(T0 + 140_000);
     expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - maxXAt(T0 + 140_000));
 
     // Vertical wheel scrolls the lanes, and the sticky labels follow by the same offset.
-    wheel()({ kind: "scroll", dy: 40 });
+    wheel()({ kind: "scroll", dy: -40 });
     tree = mounted.mount(T0 + 140_000);
     expect(findKey(tree, "lanes-labels")?.props["pin"]).toEqual({ left: 0, top: 22 - 10 });
 
     // Shift maps the vertical wheel onto time.
     const before = pinLeft(findKey(tree, "lanes-track"));
-    wheel()({ kind: "scroll", dy: -20, shift: true });
+    wheel()({ kind: "scroll", dy: 20, shift: true });
     tree = mounted.mount(T0 + 140_000);
     expect(pinLeft(findKey(tree, "lanes-track"))).toBe(before + 20);
   });
@@ -595,6 +594,46 @@ describe("the mounted lanes region", () => {
     expect(findKey(tree, "lanes-plot")?.props["h"]).toBe(REGION_HEIGHT + 24);
   });
 
+  it("resizes by a drag's whole distance and keeps the height the drag set", () => {
+    const mounted = mountRegion();
+    const height = () => findKey(mounted.mount(T0 + 120_000), "lanes-plot")?.props["h"];
+    const handle = findKey(mounted.mount(T0 + 120_000), "lanes-height");
+    // SAFETY: the handle declares this drag handler; the events repeat the fields the host sends,
+    // which leave the button out and measure `y` from the handle.
+    const drag = handle?.props["onDrag"] as unknown as (event: {
+      phase: string;
+      y?: number;
+      dy?: number;
+    }) => void;
+
+    drag({ phase: "down", y: 4 });
+    drag({ phase: "move", y: -6, dy: -10 });
+    drag({ phase: "move", y: 4, dy: -30 });
+    expect(height()).toBe(REGION_HEIGHT + 30);
+    drag({ phase: "up" });
+    drag({ phase: "move", y: 4, dy: 20 });
+    expect(height()).toBe(REGION_HEIGHT + 30);
+  });
+
+  it("zooms one step per press", () => {
+    const mounted = mountRegion();
+    const press = () => {
+      // SAFETY: the zoom button declares this press handler, which takes no arguments.
+      const zoomIn = findKey(mounted.mount(T0 + 120_000), "lanes-zoom-in")?.props[
+        "onPress"
+      ] as unknown as () => void;
+      zoomIn();
+    };
+    const trackWidth = () => findKey(mounted.mount(T0 + 120_000), "lanes-track")?.props["w"];
+    const widths = [trackWidth()];
+    press();
+    widths.push(trackWidth());
+    press();
+    widths.push(trackWidth());
+    expect(widths).toEqual([...widths].sort((left, right) => Number(left) - Number(right)));
+    expect(new Set(widths).size).toBe(3);
+  });
+
   it("makes the blocks pressable again when the lanes reopen on unchanged data", () => {
     const mounted = mountRegion();
     const toggle = (tree: Node) => {
@@ -608,7 +647,8 @@ describe("the mounted lanes region", () => {
     expect(block(opened)?.["focusable"]).toBe(true);
     // Closing also drops an open tip, so the closed track differs from the one last drawn.
     // SAFETY: the block declares this press handler; the region reads none of the event's fields.
-    (block(opened)?.["onPress"] as unknown as (event: object) => void)({});
+    const press = block(opened)?.["onPress"] as unknown as () => void;
+    press();
 
     const closed = toggle(mounted.mount(T0 + 120_000));
     expect(findKey(closed, "lanes-toggle")?.props["label"]).toMatch(/collapsed$/);
