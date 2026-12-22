@@ -8,6 +8,7 @@ const { easeBezier } = require("../model.bundle.js");
 /**
  * @typedef {Readonly<{
  *   wait: () => Promise<number>,
+ *   now: () => number,
  *   spawn: (run: () => Promise<void>) => unknown,
  *   defer: (run: () => void) => unknown,
  *   fire: () => void,
@@ -190,10 +191,16 @@ function createFrameLoop(deps) {
     try {
       // AGENTS.md's "no other background loops" is satisfied: this is the one approved, transient,
       // demand-driven loop, only while work is active and the panel/window is visible.
+      let at = deps.now();
       while (!disposed && deps.visible() && !deps.reduced() && active()) {
         const seconds = await deps.wait();
         if (disposed || !deps.visible() || deps.reduced() || !active()) break;
-        advance(seconds * 1000);
+        const now = deps.now();
+        // A frame's own number can be the work it did rather than the time that passed (the host
+        // reports a few milliseconds even between scarce frames), so a transition's duration is
+        // measured on the wall clock, and the frame's number only fills in when it is longer.
+        advance(Math.max(seconds * 1000, now - at));
+        at = now;
         deps.fire();
       }
     } finally {

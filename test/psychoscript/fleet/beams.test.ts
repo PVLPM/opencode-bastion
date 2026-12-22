@@ -40,6 +40,7 @@ interface BeamsModule {
   readonly transitionEase: (progress: number, curve: Curve) => number;
   readonly createFrameLoop: (deps: {
     readonly wait: () => Promise<number>;
+    readonly now: () => number;
     readonly spawn: (run: () => Promise<void>) => void;
     readonly defer: (run: () => void) => void;
     readonly fire: () => void;
@@ -62,6 +63,7 @@ interface Harness {
   readonly promises: Array<Promise<void>>;
   readonly setVisible: (value: boolean) => void;
   readonly setReduced: (value: boolean) => void;
+  readonly setNow: (value: number) => void;
   readonly runNext: () => Promise<void>;
   readonly resolveNext: (seconds: number) => Promise<void>;
   readonly runDeferred: () => void;
@@ -82,11 +84,13 @@ function harness(visible = true, reduced = false): Harness {
   let nextExpiry = 1;
   let shown = visible;
   let reduce = reduced;
+  let nowMs = 0;
   const loop = motion.createFrameLoop({
     wait: () =>
       new Promise<number>((resolve) => {
         waits.push(resolve);
       }),
+    now: () => nowMs,
     spawn: (run) => {
       runs.push(run);
     },
@@ -118,6 +122,9 @@ function harness(visible = true, reduced = false): Harness {
     },
     setReduced: (value) => {
       reduce = value;
+    },
+    setNow: (value) => {
+      nowMs = value;
     },
     runNext: async () => {
       const run = runs.shift();
@@ -212,6 +219,18 @@ describe("the one shared frame loop", () => {
     expect(host.fire).toHaveBeenCalledTimes(1);
     expect(host.loop.addBeam(OUT)).toBe(false);
     expect(host.runs).toHaveLength(0);
+  });
+
+  it("expires a transition after its real duration even when frames report little time", async () => {
+    const host = harness();
+    host.loop.start("block", "standard", motion.BLOCK_MS);
+    host.runDeferred();
+    await host.runNext();
+    // A scarce frame: the host reports 5 ms of work, but 400 ms of wall time passed.
+    host.setNow(400);
+    await host.resolveNext(0.005);
+    expect(host.loop.progress("block")).toBe(1);
+    expect(host.loop.active()).toBe(false);
   });
 
   it("keeps card beams running while collapsed but freezes lane transitions", async () => {

@@ -563,6 +563,7 @@ function register(ctx, deps) {
   let reduced = App.ReducedMotion();
   const motion = createFrameLoop({
     wait: () => task.wait(),
+    now: () => System.Now(),
     spawn: (run) => {
       task.spawn(run);
     },
