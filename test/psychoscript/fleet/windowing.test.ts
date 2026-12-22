@@ -69,6 +69,23 @@ describe("the card row list", () => {
     expect(rows[rows.length - 1]?.key).toBe(CHILDREN[CHILDREN.length - 1]);
   });
 
+  it("moves the root's row version when the first subagent arrives", () => {
+    const alone = rowsOf({ root: { sessionID: ROOT }, active: [], inactive: [] });
+    const running = rowsOf({
+      root: { sessionID: ROOT },
+      active: [{ sessionID: "ses_live" }],
+      inactive: [],
+    });
+    const finished = rowsOf({
+      root: { sessionID: ROOT },
+      active: [],
+      inactive: [{ sessionID: "ses_done" }],
+    });
+    expect(running[0]?.version).not.toBe(alone[0]?.version);
+    // A finished-only subagent still counts: the dot stays once anything delegated.
+    expect(finished[0]?.version).not.toBe(alone[0]?.version);
+  });
+
   it("moves only the changed card's row version in a seventy-member family", () => {
     const family = {
       root: { sessionID: ROOT },

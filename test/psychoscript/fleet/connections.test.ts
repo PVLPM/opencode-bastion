@@ -42,7 +42,7 @@ interface ConnectionsModule {
     sessionID: string,
     direction: Beam["direction"],
   ) => number[][];
-  readonly rootRow: (ui: UiSurface, card: Node, live: boolean) => Node;
+  readonly rootRow: (ui: UiSurface, card: Node, live: boolean, hasChildren: boolean) => Node;
   readonly childRow: (
     ui: UiSurface,
     card: Node,
@@ -247,7 +247,7 @@ describe("card-wire alignment", () => {
   it("centres the filled dot, the spine and the elbow on one x", () => {
     const ui = recordingUi();
     const card = ui.ui.box({ key: "card" });
-    const root = connections.rootRow(ui.ui, card, true);
+    const root = connections.rootRow(ui.ui, card, true, true);
     const circle = required(keyed(root, "wire-node"), "wire-node");
     const dot = required(drawOps(circle)[0], "dot");
     // Every rail canvas starts at the gutter's left edge, so one local x is one shared x.
@@ -258,20 +258,23 @@ describe("card-wire alignment", () => {
     expect(dot.stroke).toBeUndefined();
     expect(circle.props["opacity"]).toBe(0.85);
 
-    // The opaque backing disc is the dot's size and is drawn before it.
-    const backing = required(keyed(root, "wire-node-fill"), "wire-node-fill");
-    expect(backing.props["opacity"]).toBeUndefined();
-    expect(required(drawOps(backing)[0], "backing").radius).toBe(dot.radius);
-    // The gutter comes after the card, so the dot paints over the card's bottom border.
-    expect(root.children.map((entry) => entry.props["key"])).toEqual(["card", "wire-root"]);
-    const gutter = required(keyed(root, "wire-root"), "wire-root");
-    expect(gutter.children.map((entry) => entry.props["key"])).toEqual([
-      "wire-node-fill",
-      "wire-node",
+    // The gutter comes first, then the opaque backing, then the card: the card covers the dot's
+    // upper half, so only the part below its bottom edge shows, joined to the wire below.
+    expect(root.children.map((entry) => entry.props["key"])).toEqual([
+      "wire-root",
+      "card-backing",
+      "card",
     ]);
+    const gutter = required(keyed(root, "wire-root"), "wire-root");
+    expect(gutter.children.map((entry) => entry.props["key"])).toEqual(["wire-node"]);
+    // The backing is the base a finished card's translucent fill composites over, so the dot
+    // cannot show through the card in either theme.
+    expect(required(keyed(root, "card-backing"), "card-backing").props["fill"]).toBe("bg-base");
 
     const quietDot = required(
-      drawOps(required(keyed(connections.rootRow(ui.ui, card, false), "wire-node"), "quiet"))[0],
+      drawOps(
+        required(keyed(connections.rootRow(ui.ui, card, false, true), "wire-node"), "quiet"),
+      )[0],
       "quiet dot",
     );
     expect(quietDot.fill).toBe("icon-weaker");
@@ -295,9 +298,18 @@ describe("card-wire alignment", () => {
     );
   });
 
+  it("draws no dot and no wire when the main agent has no subagents", () => {
+    const ui = recordingUi();
+    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true, false);
+
+    expect(keyed(root, "wire-root")).toBeUndefined();
+    expect(keyed(root, "wire-node")).toBeUndefined();
+    expect(root.children.map((entry) => entry.props["key"])).toEqual(["card-backing", "card"]);
+  });
+
   it("butts each piece against the next with no doubled stroke", () => {
     const ui = recordingUi();
-    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true);
+    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true, true);
     const dotRadius = required(drawOps(required(keyed(root, "wire-node"), "dot"))[0], "dot").radius;
     const seam = connections.CARD_GAP - required(dotRadius, "dot radius");
     const node = child("a");

@@ -203,15 +203,21 @@ function spineLine(ui, key, quiet, pin, height) {
 }
 
 /**
+ * The main agent's row. The dot hangs half below the card's bottom edge, and the paint order is
+ * gutter, backing, card: the card covers the dot's upper half, so only the part joined to the wire
+ * below shows, and the card's own border stays clean. The backing is the opaque base a finished
+ * card's translucent fill composites over, so the dot cannot show through it in either theme.
+ *
  * @param {UiLibrary} ui
  * @param {UiNode} card
  * @param {boolean} live
+ * @param {boolean} hasChildren whether the main agent has any subagent, finished ones included
  * @returns {UiNode}
  */
-function rootRow(ui, card, live) {
+function rootRow(ui, card, live, hasChildren) {
   const tone = wireTone(!live);
-  // The dot is 7.5 across; an 8-point box keeps its antialiased edge unclipped. Both canvases
-  // span the gutter at left 0, like every spine canvas, so all their boxes snap alike.
+  // The dot is 7.5 across; an 8-point box keeps its antialiased edge unclipped, and spans the
+  // gutter at left 0 like every spine canvas, so all their boxes snap alike.
   const size = 8;
   /**
    * @param {string} key
@@ -233,19 +239,39 @@ function rootRow(ui, card, live) {
     props.shapes = [{ kind: "circle", center: [SPINE_X, size / 2], radius: DOT_RADIUS, fill }];
     return ui.canvas(props);
   }
-  // The opaque disc goes first: the dot's 0.85 accent must not let the card's border show through.
-  const gutter = ui.frame(
-    {
-      key: "wire-root",
-      role: "none",
-      w: BRANCH_INDENT,
-      h: size,
-      pin: { left: 0, bottom: -size / 2 },
-    },
-    [disc("wire-node-fill", "bg-base"), disc("wire-node", tone.color, tone.opacity)],
+  /** @type {UiNode[]} */
+  const children = [];
+  // No subagent, no wire: the dot and its stub are the wire's start, so neither is drawn alone.
+  if (hasChildren) {
+    children.push(
+      ui.frame(
+        {
+          key: "wire-root",
+          role: "none",
+          w: BRANCH_INDENT,
+          h: size,
+          pin: { left: 0, bottom: -size / 2 },
+        },
+        [disc("wire-node", tone.color, tone.opacity)],
+      ),
+    );
+  }
+  // The backing takes exactly the card's box, its border included, and paints after the dot.
+  children.push(
+    ui.frame(
+      {
+        key: "card-backing",
+        role: "none",
+        w: "full",
+        radius: 8,
+        fill: "bg-base",
+        pin: { left: 0, top: 0, bottom: 0 },
+      },
+      [],
+    ),
   );
-  // The gutter comes after the card so the dot paints over the card's bottom border.
-  return ui.box({ key: "card-row-root", w: "full", layout: true }, [card, gutter]);
+  children.push(card);
+  return ui.box({ key: "card-row-root", w: "full", layout: true }, children);
 }
 
 /**

@@ -331,7 +331,7 @@ function cardRows(fleet, at) {
   if (root !== undefined) {
     items.push({
       key: "root",
-      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${at.openable(root.sessionID) ? 1 : 0}`,
+      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${activeCount + inactiveCount > 0}:${at.openable(root.sessionID) ? 1 : 0}`,
       member: root,
       index: 0,
       wire: undefined,
@@ -472,7 +472,8 @@ function familyPanel(ui, fleet, lanesNode, at) {
         }
         const member = item.member;
         if (member === undefined) throw new Error("card row is missing");
-        if (item.index === 0) return rootRow(ui, card(member, 0), activeCount > 0);
+        if (item.index === 0)
+          return rootRow(ui, card(member, 0), activeCount > 0, activeCount + inactiveCount > 0);
         const wire = item.wire;
         if (wire === undefined) throw new Error("card wire row is missing");
         return ui.box({ key: `card-slot-${member.sessionID}`, w: "full", pl: BRANCH_INDENT }, [
