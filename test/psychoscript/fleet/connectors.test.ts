@@ -52,4 +52,15 @@ describe("lane connector geometry", () => {
     expect(connectors.curvePoints("")).toEqual([]);
     expect(connectors.curvePoints("M 0 0 L 1 1")).toEqual([]);
   });
+
+  it("names the quiet and accent layers as 0.2.2 draws them", () => {
+    expect(connectors.connectorLayer(false)).toEqual({
+      opacity: 0.48,
+      label: "Handoff connectors",
+    });
+    expect(connectors.connectorLayer(true)).toEqual({
+      opacity: 1,
+      label: "Handoff connectors, related",
+    });
+  });
 });

@@ -246,16 +246,22 @@ const TIP_BOX = Object.freeze({
   pad: 0,
   gap: 0,
   radius: 8,
-  border: "border-weak",
+  border: "border-base",
   fill: "surface-1",
   shadow: "raised",
 });
-const TIP_LABEL = Object.freeze({ size: 11, color: "text-weak", lineHeight: 17, noWrap: true });
+const TIP_LABEL = Object.freeze({
+  size: 12,
+  color: "text-muted",
+  lineHeight: 17,
+  noWrap: true,
+});
 const TIP_VALUE = Object.freeze({
-  size: 11,
+  size: 12,
   color: "text-base",
   lineHeight: 17,
   wrap: true,
+  tabular: true,
   grow: 1,
   shrink: true,
 });
@@ -273,14 +279,8 @@ const TIP_VALUE = Object.freeze({
  */
 function tipNode(ui, placement, lines, at) {
   const rows = lines.map((row, index) => {
-    /** @type {UiFrameProps} */
+    /** @type {UiBoxProps} */
     const props = { key: `tip-row-${index}`, gap: 14, align: "start" };
-    if (index === 0) {
-      props.pb = 7;
-      props.mb = 4;
-      props.border = "border-weak";
-      props.borderSides = [0, 0, 1, 0];
-    }
     const value =
       index === 0
         ? ui.box(
@@ -295,7 +295,21 @@ function tipNode(ui, placement, lines, at) {
             [ui.text(row.value, TIP_VALUE, { key: `tip-value-${index}` })],
           )
         : ui.text(row.value, TIP_VALUE, { key: `tip-value-${index}` });
-    return ui.row(props, [ui.text(row.label, TIP_LABEL, { key: `tip-label-${index}` }), value]);
+    const children = [ui.text(row.label, TIP_LABEL, { key: `tip-label-${index}` }), value];
+    // Only a frame carries a border, so the first row (the one separated by a rule) is one.
+    return index === 0
+      ? ui.frame(
+          {
+            ...props,
+            direction: "row",
+            pb: 7,
+            mb: 4,
+            border: "border-weak",
+            borderSides: [0, 0, 1, 0],
+          },
+          children,
+        )
+      : ui.row(props, children);
   });
   return ui.frame(
     TIP_BOX,

@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 
 import { describe, expect, it } from "vitest";
 
-import { type Node, type UiSurface } from "./panel-harness";
+import { recordingUi, type Node, type UiSurface } from "./panel-harness";
 import type { BlockBox, LaneBox } from "../../../src/modules/agent-fleet/model/lane-geometry";
 
 // The lanes tip's placement arithmetic and its one 250 ms leave grace, proved on synthetic block
@@ -223,5 +223,75 @@ describe("the tip's grace", () => {
     expect(ticks.pending()).toBe(0);
     ticks.run();
     expect(ctrl.state().open).toBe(false);
+  });
+});
+
+describe("the tip's node", () => {
+  function findKey(node: Node | null, key: string): Node | undefined {
+    if (node === null) return undefined;
+    if (node.props["key"] === key) return node;
+    for (const child of node.children) {
+      const found = findKey(child, key);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+
+  const PLACEMENT: Placement = { left: 10, top: 20, above: true, w: 300, h: 120 };
+  const ROWS: readonly TipRow[] = [
+    { label: "Task", value: "Short task" },
+    { label: "Status", value: "Done" },
+  ];
+
+  it("pins at its placement and gives the task row the rule and the scroll", () => {
+    const recorded = recordingUi();
+    let hovered: boolean | undefined;
+    const node = tip.tipNode(recorded.ui, PLACEMENT, ROWS, {
+      scrolls: true,
+      onHover: (entered) => {
+        hovered = entered;
+      },
+    });
+
+    expect(node.props).toMatchObject({
+      key: "tip",
+      role: "region",
+      label: "Execution details",
+      pin: { left: 10, top: 20 },
+      w: 300,
+      h: 120,
+    });
+    // Only a frame carries a border, so the separated first row is one, laid out as a row.
+    expect(findKey(node, "tip-row-0")?.props).toMatchObject({
+      direction: "row",
+      pb: 7,
+      mb: 4,
+      border: "border-weak",
+      borderSides: [0, 0, 1, 0],
+    });
+    expect(findKey(node, "tip-row-1")?.props).not.toHaveProperty("border");
+    expect(findKey(node, "tip-value-scroll-0")?.props).toMatchObject({
+      scrollY: true,
+      focusable: true,
+    });
+    expect(findKey(node, "tip-label-0")?.content).toBe("Task");
+    expect(findKey(node, "tip-value-0")?.content).toBe("Short task");
+
+    // SAFETY: the tip frame declares this hover handler; the event is the one the host sends.
+    const onHover = node.props["onHover"] as unknown as (event: { entered: boolean }) => void;
+    onHover({ entered: true });
+    expect(hovered).toBe(true);
+  });
+
+  it("leaves a short task unscrollable and unfocusable", () => {
+    const recorded = recordingUi();
+    const node = tip.tipNode(recorded.ui, PLACEMENT, ROWS, {
+      scrolls: false,
+      onHover: () => {},
+    });
+    expect(findKey(node, "tip-value-scroll-0")?.props).toMatchObject({
+      scrollY: false,
+      focusable: false,
+    });
   });
 });

@@ -167,7 +167,7 @@ function connectorOps(geometry, accent, relatedID, progress) {
     ops.push({
       kind: "polyline",
       points: slicePoints(points, progress?.get(link.id) ?? 1),
-      color: accent ? "accent" : "text-weak",
+      color: accent ? "accent" : "text-muted",
       width: 1,
       cap: "round",
       join: "round",

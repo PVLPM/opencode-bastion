@@ -15,7 +15,6 @@ const {
   LANE_HEIGHT,
   LANE_KEY_STEP,
   LANE_LABEL_WIDTH,
-  LANE_PANEL_INSET,
   LANES_RESERVED,
   MIN_LANES_HEIGHT,
   formatDuration,
@@ -89,6 +88,11 @@ const SCALE_HINTS = {
   detail: "True time scale; scroll for earlier work",
 };
 
+/** One arrow key's scroll step, as a focused browser scroller moves. */
+const SCROLL_KEY_STEP = 40;
+/** Room the now label's short text takes, ending 4 pt before its line. */
+const NOW_LABEL_WIDTH = 26;
+
 /**
  * @param {number} panelHeight
  * @returns {Readonly<{ min: number, max: number }>}
@@ -145,17 +149,22 @@ function heightLabel(height, panelHeight) {
 }
 
 /**
+ * The one owner of the plot's offset is the region's own mirror: the host's
+ * scroll offset is only ever a side effect of the wheel, and its own `x` is
+ * ignored (the host opens at 0 while the plot opens at the newest end). A
+ * delta moves the mirror and reaching the maximum re-pins it.
+ *
  * @param {number} current
- * @param {number} [x]
- * @param {number} [maxX]
- * @param {number} [dx]
+ * @param {number} maxX
+ * @param {number} dx
  * @returns {Readonly<{ x: number, pinned: boolean }>}
  */
-function scrollState(current, x = Number.NaN, maxX = Number.NaN, dx = 0) {
+function scrollState(current, maxX, dx) {
   const maximum = Number.isFinite(maxX) ? Math.max(0, maxX) : 0;
-  const fallback = (Number.isFinite(current) ? current : 0) + (Number.isFinite(dx) ? dx : 0);
-  const offset = Number.isFinite(x) ? x : fallback;
-  const next = Math.min(maximum, Math.max(0, offset));
+  const next = Math.min(
+    maximum,
+    Math.max(0, (Number.isFinite(current) ? current : 0) + (Number.isFinite(dx) ? dx : 0)),
+  );
   return { x: next, pinned: next >= maximum - EDGE_SLACK };
 }
 
@@ -185,11 +194,15 @@ function scrollLimits(contentWidth, contentHeight, viewportWidth, viewportHeight
 }
 
 /**
+ * The panel pads its content by 12 pt a side, and the lanes region bleeds over it
+ * (`mx: -12`), so its own width is the panel's: the track takes what the label
+ * column leaves.
+ *
  * @param {number} panelWidth
  * @returns {number}
  */
 function regionViewport(panelWidth) {
-  return Math.max(1, panelWidth - LANE_PANEL_INSET - LANE_LABEL_WIDTH);
+  return Math.max(1, panelWidth - LANE_LABEL_WIDTH);
 }
 
 /**
@@ -549,26 +562,20 @@ function createLanesRegion(deps) {
   function placementFor(id) {
     const found = findBlock(id);
     if (found === undefined) return undefined;
-    const handle = open ? LANE_HANDLE_HEIGHT : 0;
     const block = {
       left: LANE_LABEL_WIDTH + found.x,
       top:
-        handle +
-        LANE_BAR_HEIGHT +
-        LANE_AXIS_HEIGHT +
-        found.index * LANE_HEIGHT +
-        LANE_BLOCK_INSET -
-        scrollY,
+        LANE_BAR_HEIGHT + LANE_AXIS_HEIGHT + found.index * LANE_HEIGHT + LANE_BLOCK_INSET - scrollY,
       width: found.w,
       height: LANE_BLOCK_HEIGHT,
     };
     const placement = tipPlacement(
       block,
       {
-        width: Math.max(1, panelWidth - LANE_PANEL_INSET),
-        height: handle + LANE_BAR_HEIGHT + displayHeight(),
+        width: Math.max(1, panelWidth),
+        height: LANE_BAR_HEIGHT + displayHeight(),
         labelRight: LANE_LABEL_WIDTH,
-        axisBottom: handle + LANE_BAR_HEIGHT + LANE_AXIS_HEIGHT,
+        axisBottom: LANE_BAR_HEIGHT + LANE_AXIS_HEIGHT,
       },
       tipHeightForRows(tipLines(id)),
       scrollX,
@@ -611,6 +618,45 @@ function createLanesRegion(deps) {
       return;
     }
     deps.tip.place(placement);
+  }
+
+  /**
+   * Moves the region's own offset by deltas and re-pins at the end. The host's
+   * scroll offset is never an input: the plot is a canvas, not a scroll
+   * container, so this mirror is the only owner.
+   *
+   * @param {number} dx
+   * @param {number} dy
+   * @param {number} maxX
+   * @param {number} maxY
+   * @returns {void}
+   */
+  function applyScroll(dx, dy, maxX, maxY) {
+    const horizontal = scrollState(scrollX, maxX, dx);
+    scrollX = horizontal.x;
+    pinned = horizontal.pinned;
+    scrollY = Math.min(Math.max(0, maxY), Math.max(0, scrollY + dy));
+    replaceTip();
+    deps.invalidate();
+  }
+
+  /**
+   * Arrow, Home and End on the focused plot, as a focused scroller answers them.
+   *
+   * @param {string} key
+   * @param {number} maxX
+   * @param {number} maxY
+   * @returns {boolean}
+   */
+  function scrollByKey(key, maxX, maxY) {
+    if (key === "Home") applyScroll(-scrollX, 0, maxX, maxY);
+    else if (key === "End") applyScroll(maxX - scrollX, 0, maxX, maxY);
+    else if (key === "ArrowLeft") applyScroll(-SCROLL_KEY_STEP, 0, maxX, maxY);
+    else if (key === "ArrowRight") applyScroll(SCROLL_KEY_STEP, 0, maxX, maxY);
+    else if (key === "ArrowUp") applyScroll(0, -SCROLL_KEY_STEP, maxX, maxY);
+    else if (key === "ArrowDown") applyScroll(0, SCROLL_KEY_STEP, maxX, maxY);
+    else return false;
+    return true;
   }
 
   /** Full removal, unlike collapse: no old-family work may survive into the next frame. */
@@ -1015,6 +1061,7 @@ function createLanesRegion(deps) {
               w: measured.width,
               h: measured.height,
               viewBox: [measured.width, measured.height],
+              pin: { left: 0, top: 0 },
             };
             props.shapes = connectorOps(measured, accent, related, drawing);
             return ui.canvas(props);
@@ -1081,7 +1128,7 @@ function createLanesRegion(deps) {
             lineHeight: LANE_HEIGHT,
             noWrap: true,
             truncate: true,
-            color: lane.root ? "text-strong" : "text-weak",
+            color: lane.root ? "text-chrome" : "text-muted",
             weight: lane.root ? 530 : 400,
             help: lane.title ?? lane.agent,
           }),
@@ -1128,25 +1175,27 @@ function createLanesRegion(deps) {
       }
       if (measured.nowX !== undefined) {
         const x = measured.nowX;
+        // As 0.2.2's now label: content-sized, right edge 4 pt left of the line, so it never
+        // covers the newest tick label (the model keeps those 64 pt clear of the line).
         ticks.push(
           ui.box({
             key: "lanes-now-label-bg",
             role: "none",
-            w: 64,
+            w: NOW_LABEL_WIDTH,
             h: LANE_AXIS_HEIGHT,
-            pin: { left: x - 64, top: 0 },
+            pin: { left: x - 4 - NOW_LABEL_WIDTH, top: 0 },
             fill: "bg-base",
           }),
           ui.text("now", {
             key: "lanes-now-label",
             role: "none",
-            w: 64,
+            w: NOW_LABEL_WIDTH,
             h: LANE_AXIS_HEIGHT,
-            pin: { left: x - 64, top: 0 },
-            pr: 4,
+            pin: { left: x - 4 - NOW_LABEL_WIDTH, top: 0 },
+            pl: 4,
             size: 11,
             lineHeight: LANE_AXIS_HEIGHT,
-            color: "text-weak",
+            color: "text-muted",
             tabular: true,
             noWrap: true,
             textAlign: "end",
@@ -1187,7 +1236,9 @@ function createLanesRegion(deps) {
       const axisTicks = memoNode(view, "lanes-axis-ticks", axisVersion, () =>
         buildAxisTicks(measured),
       );
-      return ui.box(
+      // A canvas, not a scroll container: its `onScroll` is the wheel itself, so the region's
+      // mirror stays the only owner of the offset (contract 1.22 has no scroll setter).
+      return ui.canvas(
         {
           key: "lanes-plot",
           role: "region",
@@ -1195,31 +1246,23 @@ function createLanesRegion(deps) {
           w: "full",
           h: plotHeight,
           clip: true,
-          scrollX: true,
-          scrollY: true,
           focusable: open && active,
           disabled: !open || !active,
           onScroll: (event) => {
-            const horizontal = scrollState(
-              scrollX,
-              event.x,
-              event.maxX ?? plotLimits.maxX,
-              event.dx,
+            const dy = event.dy ?? 0;
+            const shift = event.shift === true;
+            // Shift (or a trackpad's own dx) scrolls time; a plain wheel scrolls the lanes,
+            // and the timeline when there are no more lanes than the plot shows.
+            const dx = (event.dx ?? 0) + (shift || plotLimits.maxY === 0 ? dy : 0);
+            applyScroll(
+              dx,
+              shift || plotLimits.maxY === 0 ? 0 : dy,
+              plotLimits.maxX,
+              plotLimits.maxY,
             );
-            scrollX = horizontal.x;
-            pinned = horizontal.pinned;
-            const vertical = event.y ?? scrollY + (event.dy ?? 0);
-            scrollY = Math.min(event.maxY ?? plotLimits.maxY, Math.max(0, vertical));
-            replaceTip();
-            deps.invalidate();
           },
         },
         [
-          ui.box({
-            key: "lanes-extent",
-            w: LANE_LABEL_WIDTH + measured.width,
-            h: measured.height,
-          }),
           trackNode,
           labels,
           ui.frame({
@@ -1259,6 +1302,8 @@ function createLanesRegion(deps) {
 
     /** @returns {UiNode} */
     function buildHandle() {
+      // An overlay straddling the region's top border, as 0.2.2's absolutely positioned
+      // handle: it takes no layout height and the bar starts at the region's top.
       return ui.box(
         {
           key: "lanes-height",
@@ -1266,6 +1311,7 @@ function createLanesRegion(deps) {
           label: heightLabel(height, panelHeight),
           w: "full",
           h: LANE_HANDLE_HEIGHT,
+          pin: { left: 0, top: -5 },
           center: true,
           focusable: true,
           cursor: "row-resize",
@@ -1295,6 +1341,7 @@ function createLanesRegion(deps) {
             h: 3,
             radius: 1.5,
             fill: drag === undefined ? "border-strong" : "accent",
+            opacity: drag === undefined ? 0.32 : 0.7,
           }),
         ],
       );
@@ -1307,16 +1354,39 @@ function createLanesRegion(deps) {
     function buildBar(measured) {
       /** @type {UiNode[]} */
       const children = [
-        ui.button({
-          key: "lanes-toggle",
-          text: "Lanes",
-          icon: open ? "chevron-down" : "chevron-right",
-          variant: "ghost",
-          size: "small",
-          label: "Lanes, details on each block",
-          pressed: open,
-          onPress: () => setOpen(!open),
-        }),
+        // 0.2.2 draws the toggle as plain chrome: a chevron and "Lanes", not a button face.
+        ui.frame(
+          {
+            key: "lanes-toggle",
+            role: "button",
+            label: "Lanes, details on each block",
+            direction: "row",
+            align: "center",
+            gap: 4,
+            h: 24,
+            pl: 4,
+            pr: 6,
+            radius: 6,
+            focusable: true,
+            keys: ["Enter"],
+            onPress: () => setOpen(!open),
+            onKey: () => setOpen(!open),
+          },
+          [
+            ui.icon(open ? "chevron-down" : "chevron-right", {
+              key: "lanes-chevron",
+              size: 14,
+              color: "icon-weak",
+            }),
+            ui.text("Lanes", {
+              key: "lanes-title",
+              size: 11,
+              weight: 530,
+              color: "text-muted",
+              noWrap: true,
+            }),
+          ],
+        ),
       ];
       if (open) {
         children.push(
@@ -1380,7 +1450,10 @@ function createLanesRegion(deps) {
           }),
         );
       }
-      return ui.row({ key: "lanes-bar", h: LANE_BAR_HEIGHT, gap: 6, align: "center" }, children);
+      return ui.row(
+        { key: "lanes-bar", h: LANE_BAR_HEIGHT, gap: 8, align: "center", pl: 4, pr: 14 },
+        children,
+      );
     }
 
     const handle = open
@@ -1399,9 +1472,10 @@ function createLanesRegion(deps) {
     );
     /** @type {UiNode[]} */
     const sections = [];
-    if (handle !== undefined) sections.push(handle);
     sections.push(bar);
     if (plot !== undefined) sections.push(plot);
+    // The handle overlays the region's top border; the tip stays above it, as 0.2.2's z-order.
+    if (handle !== undefined) sections.push(handle);
     if (tipState.open && inspected !== undefined) {
       const placement = placementFor(inspected);
       if (placement === undefined) {
@@ -1425,17 +1499,26 @@ function createLanesRegion(deps) {
         key: "lanes",
         direction: "col",
         gap: 0,
+        // The panel pads 12 pt a side; the region bleeds back over it, top border included.
+        mx: -12,
+        border: "border-base",
+        borderSides: [1, 0, 0, 0],
         // Escape belongs to the lanes ancestor only while its tip is open: otherwise the host
         // keeps it for closing the panel or leaving.
         keys: tipState.open
-          ? ["ArrowUp", "ArrowDown", "Home", "End", "Escape"]
-          : ["ArrowUp", "ArrowDown", "Home", "End"],
+          ? ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Escape"]
+          : ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"],
         onKey: (event) => {
           if (event.keyName === "Escape") {
             if (deps.tip.state().open) dismiss();
             return;
           }
-          if (!open || event.key !== "lanes-height") return;
+          if (!open) return;
+          if (event.key === "lanes-plot") {
+            scrollByKey(event.keyName ?? "", limits.maxX, limits.maxY);
+            return;
+          }
+          if (event.key !== "lanes-height") return;
           const next = keyboardHeight(event.keyName ?? "", height, panelHeight);
           if (next !== undefined) resize(next, true, false);
         },

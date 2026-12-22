@@ -8,7 +8,7 @@ import {
   type LanesGeometry,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
 import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
-import { type Node, type UiSurface } from "./panel-harness";
+import { T0, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
 
 const require = createRequire(import.meta.url);
 
@@ -128,10 +128,8 @@ interface LanesModule {
   readonly heightLabel: (height: number, panelHeight: number) => string;
   readonly scrollState: (
     current: number,
-    x: number | undefined,
     maxX: number,
-    dx: number | undefined,
-    fx?: number,
+    dx: number,
   ) => Readonly<{ x: number; pinned: boolean }>;
   readonly followOffset: (pinned: boolean, scale: string, current: number, maxX: number) => number;
   readonly scrollLimits: (
@@ -203,18 +201,20 @@ describe("lane measurements and height state", () => {
 });
 
 describe("lane scrolling and controls", () => {
-  it("derives pinning from x, maxX and dx, never from fx", () => {
-    expect(lanesModule.scrollState(0, 100, 200, 0, 1)).toEqual({ x: 100, pinned: false });
-    expect(lanesModule.scrollState(0, 196, 200, 0, 0)).toEqual({ x: 196, pinned: true });
-    expect(lanesModule.scrollState(100, undefined, 200, 96, 0)).toEqual({
-      x: 196,
-      pinned: true,
-    });
-    expect(lanesModule.scrollState(200, undefined, 200, -20, 1)).toEqual({
-      x: 180,
-      pinned: false,
-    });
-    expect(lanesModule.scrollState(0, 500, 200, 0, 0)).toEqual({ x: 200, pinned: true });
+  it("moves the mirror by deltas and pins only at the maximum", () => {
+    expect(lanesModule.scrollState(0, 200, 100)).toEqual({ x: 100, pinned: false });
+    expect(lanesModule.scrollState(0, 200, 196)).toEqual({ x: 196, pinned: true });
+    expect(lanesModule.scrollState(200, 200, -20)).toEqual({ x: 180, pinned: false });
+    expect(lanesModule.scrollState(0, 200, 500)).toEqual({ x: 200, pinned: true });
+    expect(lanesModule.scrollState(100, 200, -500)).toEqual({ x: 0, pinned: false });
+    // No overflow at all (Fit) is always pinned.
+    expect(lanesModule.scrollState(0, 0, -10)).toEqual({ x: 0, pinned: true });
+  });
+
+  it("gives the track the whole panel minus the label column", () => {
+    expect(lanesModule.regionViewport(780)).toBe(688);
+    expect(lanesModule.regionViewport(320)).toBe(228);
+    expect(lanesModule.regionViewport(10)).toBe(1);
   });
 
   it("re-pins only in Detail and computes both scroll limits", () => {
@@ -240,5 +240,445 @@ describe("lane block contracts", () => {
         { ...BLOCK, label: undefined },
       ),
     ).toBe("Fixer: Execution, Done");
+  });
+});
+
+// The region mounted for real: the recording `ui` validates every node against the
+// vendored contract, and the wheel, key, press and hover handlers are the ones the
+// host would call. Nothing here renders a picture; it checks the tree that draws one.
+
+const PANEL_WIDTH = 400;
+const PANEL_HEIGHT = 400;
+const REGION_HEIGHT = 96;
+const ZOOM = 5;
+
+const LANES_VIEW: LanesView = {
+  from: T0,
+  handoffs: [
+    {
+      id: "handoff-1",
+      childID: "ses_child",
+      at: T0 + 20_000,
+      blockID: "child-running",
+      kind: "delegate",
+    },
+  ],
+  lanes: [
+    {
+      sessionID: "ses_root",
+      agent: "Orchestrator",
+      title: "Root work",
+      root: true,
+      blocks: [
+        {
+          id: "root-done",
+          start: T0,
+          end: T0 + 10_000,
+          status: "done",
+          label: "Plan",
+          text: "Plan the work",
+        },
+        {
+          id: "root-running",
+          start: T0 + 30_000,
+          end: undefined,
+          status: "running",
+          label: "Work",
+          text: "Work",
+        },
+      ],
+    },
+    {
+      sessionID: "ses_child",
+      agent: "Fixer",
+      title: "Child work",
+      root: false,
+      blocks: [
+        {
+          id: "child-done",
+          start: T0 + 5_000,
+          end: T0 + 15_000,
+          status: "done",
+          label: "Fix",
+          text: "Fix it",
+        },
+        {
+          id: "child-waiting",
+          start: T0 + 16_000,
+          end: T0 + 18_000,
+          status: "waiting",
+          label: "Ask",
+          text: "Ask",
+        },
+        {
+          id: "child-failed",
+          start: T0 + 19_000,
+          end: T0 + 21_000,
+          status: "failed",
+          label: "Break",
+          text: "Break",
+        },
+        {
+          id: "child-unknown",
+          start: T0 + 22_000,
+          end: T0 + 24_000,
+          status: "unknown",
+          label: "Lost",
+          text: "Lost",
+        },
+        {
+          id: "child-running",
+          start: T0 + 25_000,
+          end: undefined,
+          status: "running",
+          label: "Run",
+          text: "Run",
+        },
+      ],
+    },
+    {
+      sessionID: "ses_third",
+      agent: "Reviewer",
+      title: "Third work",
+      root: false,
+      blocks: [
+        {
+          id: "third-done",
+          start: T0 + 2_000,
+          end: T0 + 8_000,
+          status: "done",
+          label: "Read",
+          text: "Read",
+        },
+      ],
+    },
+  ],
+};
+
+/** The geometry's width for a now, as the model builds it at the default zoom in Detail. */
+function widthAt(now: number): number {
+  const viewport = lanesModule.regionViewport(PANEL_WIDTH);
+  return Math.max(viewport, ((now - T0) / 1000) * ZOOM + 32);
+}
+
+function maxXAt(now: number): number {
+  return widthAt(now) - lanesModule.regionViewport(PANEL_WIDTH);
+}
+
+function storeValue<T>(initial: T): StoreValue<T> {
+  let value = initial;
+  return {
+    Get: () => value,
+    Set: (next) => {
+      value = next;
+    },
+    Version: () => 0,
+    Changed: { Connect: () => ({ Disconnect: () => {} }) },
+  };
+}
+
+function fakeMotion(): Motion {
+  return {
+    start: () => true,
+    move: () => true,
+    progress: () => 1,
+    value: (_key, target) => target,
+    cancel: () => {},
+    setLanesVisible: () => {},
+    sync: () => {},
+    dispose: () => {},
+  };
+}
+
+function fakeTip(): Tip {
+  let placement: Placement | undefined;
+  let owner: "hover" | "focus" | undefined;
+  const show = (next: Placement, by: "hover" | "focus"): boolean => {
+    placement = next;
+    owner = by;
+    return true;
+  };
+  return {
+    enter: (next) => show(next, "hover"),
+    leave: () => {},
+    enterTip: () => {},
+    focus: (next) => show(next, "focus"),
+    releaseFocus: () => {
+      owner = undefined;
+      placement = undefined;
+    },
+    place: (next) => {
+      placement = next;
+    },
+    close: () => {
+      owner = undefined;
+      placement = undefined;
+    },
+    state: () => ({ open: placement !== undefined, placement, owner }),
+  };
+}
+
+function memoView(): View {
+  const versions = new Map<string, string | number | boolean | null | undefined>();
+  const kept = new Map<string, Node | null>();
+  return {
+    dark: true,
+    reducedMotion: false,
+    Memo: (key, version, build) => {
+      if (versions.has(key) && versions.get(key) === version) return kept.get(key) ?? null;
+      versions.set(key, version);
+      const node = build() ?? null;
+      kept.set(key, node);
+      return node;
+    },
+  };
+}
+
+interface MountedRegion {
+  readonly region: Region;
+  readonly tip: Tip;
+  readonly mount: (now: number) => Node;
+}
+
+function mountRegion(): MountedRegion {
+  const ui = recordingUi();
+  const view = memoView();
+  const tip = fakeTip();
+  const region = lanesModule.createLanesRegion({
+    state: storeValue<Readonly<{ open: boolean; height: number }>>({
+      open: true,
+      height: REGION_HEIGHT,
+    }),
+    zoom: storeValue(ZOOM),
+    announce: () => {},
+    focus: () => {},
+    invalidate: () => {},
+    motion: fakeMotion(),
+    tip,
+    tipText: () => [{ label: "Task", value: "Child task" }],
+  });
+  return {
+    region,
+    tip,
+    mount: (now) => {
+      const node = region.mount(
+        ui.ui,
+        view,
+        LANES_VIEW,
+        now,
+        PANEL_WIDTH,
+        PANEL_HEIGHT,
+        true,
+        undefined,
+      );
+      if (node === undefined) throw new Error("the lanes region did not mount");
+      return node;
+    },
+  };
+}
+
+/** The first node carrying a props key, depth first. */
+function findKey(node: Node | null | undefined, key: string): Node | undefined {
+  if (node === null || node === undefined) return undefined;
+  if (node.props["key"] === key) return node;
+  for (const child of node.children) {
+    const found = findKey(child, key);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** The canvas op fields these tests read; a canvas's ops are the contract's CanvasOp list. */
+interface CanvasOpView {
+  readonly kind?: string;
+  readonly fill?: string;
+  readonly stroke?: string;
+  readonly color?: string;
+  readonly dash?: number[];
+}
+
+function pinLeft(node: Node | undefined): number {
+  // SAFETY: a pinned node's pin is the host's UiPin record, which this test reads by field.
+  const pin = node?.props["pin"] as Readonly<Record<string, number>> | undefined;
+  return pin?.["left"] ?? Number.NaN;
+}
+
+interface WheelEvent {
+  readonly kind: string;
+  readonly x?: number;
+  readonly dx?: number;
+  readonly dy?: number;
+  readonly shift?: boolean;
+}
+
+/** The plot's wheel handler, as the host would call it. */
+function wheelHandler(node: Node): (event: WheelEvent) => void {
+  // SAFETY: the plot declares this wheel handler; the event repeats the shape the contract sends.
+  return node.props["onScroll"] as unknown as (event: WheelEvent) => void;
+}
+
+describe("the mounted lanes region", () => {
+  it("opens Detail at the newest end, follows growth, and stops until the user scrolls back", () => {
+    const mounted = mountRegion();
+    let tree = mounted.mount(T0 + 120_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - maxXAt(T0 + 120_000));
+
+    const plot = findKey(tree, "lanes-plot");
+    expect(plot?.kind).toBe("canvas");
+    // The host must not own an offset: no scroll container, only the canvas's wheel.
+    expect(plot?.props["scrollX"]).toBeUndefined();
+    expect(plot?.props["scrollY"]).toBeUndefined();
+
+    // Each render carries the wheel handler with the limits of its own frame.
+    const wheel = (): ((event: WheelEvent) => void) => {
+      const current = findKey(tree, "lanes-plot");
+      if (current === undefined) throw new Error("missing plot");
+      return wheelHandler(current);
+    };
+
+    // The host's own offset is always 0 at open; it is not an input, so it cannot unpin.
+    wheel()({ kind: "scroll", x: 0, dx: 0 });
+    tree = mounted.mount(T0 + 120_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - maxXAt(T0 + 120_000));
+
+    // Growth while pinned keeps the newest end in view.
+    tree = mounted.mount(T0 + 130_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - maxXAt(T0 + 130_000));
+
+    // A user scroll leaves the end; later growth no longer moves the view.
+    wheel()({ kind: "scroll", dx: -100 });
+    tree = mounted.mount(T0 + 130_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - (maxXAt(T0 + 130_000) - 100));
+
+    // Coming back to the end re-pins it.
+    wheel()({ kind: "scroll", dx: 100 });
+    tree = mounted.mount(T0 + 140_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - maxXAt(T0 + 140_000));
+
+    // Vertical wheel scrolls the lanes, and the sticky labels follow by the same offset.
+    wheel()({ kind: "scroll", dy: 40 });
+    tree = mounted.mount(T0 + 140_000);
+    expect(findKey(tree, "lanes-labels")?.props["pin"]).toEqual({ left: 0, top: 22 - 10 });
+
+    // Shift maps the vertical wheel onto time.
+    const before = pinLeft(findKey(tree, "lanes-track"));
+    wheel()({ kind: "scroll", dy: -20, shift: true });
+    tree = mounted.mount(T0 + 140_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(before + 20);
+  });
+
+  it("scrolls the focused plot with arrows, Home and End, and still resizes from the handle", () => {
+    const mounted = mountRegion();
+    let tree = mounted.mount(T0 + 120_000);
+    const frame = findKey(tree, "lanes");
+    if (frame === undefined) throw new Error("missing lanes frame");
+    // SAFETY: the lanes frame declares this key handler; the event is the one the host routes.
+    const onKey = frame.props["onKey"] as unknown as (event: {
+      key: string;
+      keyName: string;
+    }) => void;
+
+    onKey({ key: "lanes-plot", keyName: "ArrowLeft" });
+    tree = mounted.mount(T0 + 120_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - (maxXAt(T0 + 120_000) - 40));
+
+    onKey({ key: "lanes-plot", keyName: "End" });
+    tree = mounted.mount(T0 + 120_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92 - maxXAt(T0 + 120_000));
+
+    onKey({ key: "lanes-plot", keyName: "Home" });
+    tree = mounted.mount(T0 + 120_000);
+    expect(pinLeft(findKey(tree, "lanes-track"))).toBe(92);
+
+    onKey({ key: "lanes-height", keyName: "ArrowUp" });
+    tree = mounted.mount(T0 + 120_000);
+    expect(findKey(tree, "lanes-plot")?.props["h"]).toBe(REGION_HEIGHT + 24);
+  });
+
+  it("draws the block variants, the pinned connector layers and the tip", () => {
+    const mounted = mountRegion();
+    const tree = mounted.mount(T0 + 120_000);
+    const nowX = widthAt(T0 + 120_000) - 24;
+
+    const background = (id: string) => findKey(tree, `lane-block-bg:${id}`);
+    expect(background("root-done")?.props).toMatchObject({
+      fill: "surface-2",
+      border: "border-base",
+      borderWidth: 1,
+    });
+    expect(background("child-running")?.props).toMatchObject({ fill: "accent", opacity: 0.16 });
+    expect(background("child-waiting")?.props).toMatchObject({ fill: "status-warning" });
+    expect(background("child-failed")?.props).toMatchObject({ fill: "status-danger" });
+    // An interrupted execution is drawn by the dashed-unknown layer, not a filled box.
+    expect(background("child-unknown")).toBeUndefined();
+    expect(findKey(tree, "lane-block-border:child-running")?.props).toMatchObject({
+      border: "accent",
+      borderWidth: 1,
+      opacity: 0.42,
+    });
+
+    // SAFETY: a canvas's ops are the contract's CanvasOp list, read here by kind and paint.
+    const canvasOps = (key: string) =>
+      findKey(tree, key)?.props["shapes"] as unknown as ReadonlyArray<CanvasOpView>;
+    expect(canvasOps("lanes-block-edges")).toContainEqual(
+      expect.objectContaining({ kind: "rect", fill: "accent" }),
+    );
+    expect(canvasOps("lanes-block-edges")).toContainEqual(
+      expect.objectContaining({ kind: "polygon", fill: "status-warning" }),
+    );
+    expect(canvasOps("lanes-block-edges")).toContainEqual(
+      expect.objectContaining({ kind: "polygon", fill: "status-danger" }),
+    );
+    expect(canvasOps("lanes-unknown-blocks")).toContainEqual(
+      expect.objectContaining({ kind: "rect", stroke: "border-strong", dash: [2, 2] }),
+    );
+
+    // Connectors are pinned at the track's origin, above the rows and under the labels.
+    const quiet = findKey(tree, "lanes-connectors-quiet");
+    expect(quiet?.props["pin"]).toEqual({ left: 0, top: 0 });
+    expect(canvasOps("lanes-connectors-quiet")).toContainEqual(
+      expect.objectContaining({ kind: "polyline", color: "text-muted", dash: [2, 3] }),
+    );
+    const track = findKey(tree, "lanes-track");
+    const order = (track?.children ?? []).map((child) => child.props["key"]);
+    expect(order.indexOf("lanes-connectors-quiet")).toBeGreaterThan(
+      order.indexOf("lane-row:ses_root"),
+    );
+    expect(order.indexOf("lanes-connectors-quiet")).toBeGreaterThan(
+      order.indexOf("lane-block:root-done"),
+    );
+    expect(order.indexOf("lanes-connectors-quiet")).toBeLessThan(
+      order.indexOf("lane-block-label:root-done"),
+    );
+
+    // The axis tick labels keep their labels; the now label leaves the newest one its room.
+    expect(findKey(tree, "lane-tick:0")?.content).toBe("0");
+    const nowBackground = findKey(tree, "lanes-now-label-bg");
+    expect(nowBackground?.props).toMatchObject({ w: 26, pin: { left: nowX - 30, top: 0 } });
+    const tickNodes = (findKey(tree, "lanes-axis-ticks")?.children ?? []).filter(
+      (child) => child.kind === "text" && child.content !== "now",
+    );
+    expect(tickNodes.length).toBeGreaterThan(0);
+    const newest = Math.max(...tickNodes.map(pinLeft));
+    expect(newest).toBeLessThanOrEqual(nowX - 64);
+    expect(nowX - 30 - (newest + 4)).toBeGreaterThanOrEqual(26);
+
+    // Inspecting a block accents only its connectors and opens the tip with its rows.
+    const block = findKey(tree, "lane-block:child-running");
+    if (block === undefined) throw new Error("missing child block");
+    // SAFETY: the block's press handler is the contract under test.
+    const press = block.props["onPress"] as unknown as () => void;
+    press();
+    const inspected = mounted.mount(T0 + 120_000);
+    expect(texts(findKey(inspected, "tip") ?? null)).toEqual(
+      expect.arrayContaining(["Task", "Child task", "Delegated by", "Orchestrator"]),
+    );
+    // SAFETY: as above, the accent layer's ops.
+    const accentOps = findKey(inspected, "lanes-connectors-accent")?.props[
+      "shapes"
+    ] as unknown as ReadonlyArray<CanvasOpView>;
+    expect(accentOps).toContainEqual(
+      expect.objectContaining({ kind: "polyline", color: "accent" }),
+    );
   });
 });
