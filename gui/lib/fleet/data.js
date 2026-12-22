@@ -13,14 +13,18 @@
 //   legal on the first page only and never with a cursor, so nothing can ask for "the page below
 //   message X": what a session holds is described by `oldest`/`newest`/`count`/`complete`, and a
 //   resumed walk re-reads the pages it already holds instead of storing a position.
-// - **One shared entry per session.** `Store.Memory("fleet.history.v1.<server>|<session>")` holds
-//   `{list, oldest, newest, count, complete, revert, requested}`, `requested` being the instant the
-//   request the held copies came from was issued; every window of the app reads and writes the same
-//   one, `Changed` reports another window's write, and one complete page is written once and whole.
-//   The last window to leave a family releases its entries, and every registry write prunes the
-//   holders to the host's own count of open windows. There is no owner key, heartbeat, timer, TTL or
-//   size cap here: a walk ends at the gate, at the route or at the session's start, and an entry ends
-//   when the last window showing that family goes away.
+// - **One shared entry per session.** `Store.Memory("fleet.history.v2.<server>|<session>")` holds
+//   `{list, oldest, newest, count, complete, revert, requested, dropped, usage}`, `requested` being
+//   the instant the request the held copies came from was issued; every window of the app reads and
+//   writes the same one, `Changed` reports another window's write, and one page is written once and
+//   whole. The list is thinned: assistants no reader reaches are dropped, their ids stay in
+//   `dropped` for the paging filter and their usage in `usage` as flat columns, so the entry follows
+//   what the panel draws, not the transcript's length. A walk writes the head page and then once
+//   when it ends, merging the pages below it in one pass. The last window to leave a family releases
+//   its entries, and every registry write prunes the holders to the host's own count of open
+//   windows. There is no owner key, heartbeat, timer, TTL or size cap here: a walk ends at the gate,
+//   at the route or at the session's start, and an entry ends when the last window showing that
+//   family goes away.
 //
 // Read order (§3.4): the route is read from the host before any listener is attached, and the passes
 // start after them, so a `Sessions.Changed` that fires while the first page is on the wire re-reads
@@ -29,7 +33,7 @@
 // as one path.
 
 const { rootOf, rootWalk } = require("./root.js");
-const { slimMessage } = require("../model.bundle.js");
+const { EMPTY_LEDGER, thinMessages, withLedger, slimMessage } = require("../model.bundle.js");
 
 /**
  * The message route's page size. A raw page is parsed inside the plugin VM and one tool output
@@ -41,8 +45,8 @@ const PAGE = 50;
 /** The family list's page size: its own default is the newest 50, which is not every family. */
 const FAMILY_PAGE = 200;
 
-/** One key per session, never a fleet-wide aggregate (R2-M3). */
-const HISTORY = "fleet.history.v1.";
+/** One key per session, never a fleet-wide aggregate (R2-M3). v2: the entry is thinned and priced. */
+const HISTORY = "fleet.history.v2.";
 
 /** One registry of the windows showing each family (rule 5). */
 const HOLDERS = "fleet.holders.v1";
@@ -136,6 +140,10 @@ const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
  * `requested`: the instant the request its newest content came from was issued, which is the only
  * thing that orders two copies of one message.
  *
+ * `list` is thinned: the assistants no reader still reaches are gone from it, `dropped` keeps
+ * their ids (the paging filter must know them), and `usage` keeps their usage as flat columns,
+ * so the cost is still counted without an object per message.
+ *
  * @typedef {Readonly<{
  *   list: readonly Message[],
  *   oldest: Stamp | null,
@@ -144,6 +152,8 @@ const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
  *   complete: boolean,
  *   revert: RevertMark | null,
  *   requested: number,
+ *   dropped: readonly string[],
+ *   usage: import("../model.bundle.js").UsageLedger,
  * }>} HistoryEntry
  */
 
@@ -224,6 +234,8 @@ const EMPTY = Object.freeze({
   complete: false,
   revert: null,
   requested: 0,
+  dropped: Object.freeze([]),
+  usage: EMPTY_LEDGER,
 });
 
 /**
@@ -270,7 +282,7 @@ function stampOf(message) {
  */
 function frozenEntry(entry) {
   if (Object.isFrozen(entry.list)) return entry;
-  return { ...entry, list: Object.freeze([...entry.list]) };
+  return { ...entry, list: Object.freeze(withLedger([...entry.list], entry.usage)) };
 }
 
 /**
@@ -291,6 +303,7 @@ function sameEntry(a, b) {
     a.count === b.count &&
     a.complete === b.complete &&
     a.requested === b.requested &&
+    a.dropped.length === b.dropped.length &&
     sameMark(a.revert, b.revert)
   );
 }
@@ -523,9 +536,11 @@ function createFleetData(ctx, spawn, wait) {
 
   /**
    * Writes one page's worth of history: the whole value, once, with the ends, the count and the
-   * request stamp that describe it. A value the entry already holds writes nothing, because the host
-   * compares it. `fire` is the walk's: a long walk redraws for its first page and its last, not for
-   * every page between.
+   * request stamp that describe it. The list is thinned first (see `thinMessages`): the assistants
+   * no reader reaches leave it for `dropped` and `usage`, so the entry's size follows what is
+   * drawn, not the transcript's length. A value the entry already holds writes nothing, because
+   * the host compares it. `fire` is the walk's: a long walk redraws for its first page and its
+   * last, not for every page between.
    *
    * @param {string} sessionID
    * @param {readonly Message[]} list
@@ -533,21 +548,26 @@ function createFleetData(ctx, spawn, wait) {
    * @param {number} requested the instant the request this page came from was issued
    * @param {RevertMark | null} revert the member's mark at that same instant
    * @param {boolean} fire whether this write is one the panel redraws for
+   * @param {HistoryEntry} prior the entry this list was merged against
    * @returns {void}
    */
-  function write(sessionID, list, complete, requested, revert, fire) {
+  function write(sessionID, list, complete, requested, revert, fire, prior) {
+    const thinned = thinMessages(list, prior.dropped, prior.usage, PAGE);
+    const kept = Object.freeze(withLedger(thinned.kept, thinned.ledger));
     /** @type {HistoryEntry} */
     const entry = {
-      list: Object.freeze(list),
-      oldest: stampOf(list[0]),
-      newest: stampOf(list[list.length - 1]),
-      count: list.length,
+      list: kept,
+      oldest: stampOf(kept[0]),
+      newest: stampOf(kept[kept.length - 1]),
+      count: kept.length,
       complete,
       // The mark its own request was issued under, never the record's mark now: a revert that landed
       // while the page was on the wire did not rewrite what that page carries, so stamping it here
       // would file pre-revert content as post-revert and no later `validate` could drop it.
       revert,
       requested,
+      dropped: Object.freeze(thinned.dropped),
+      usage: thinned.ledger,
     };
     entries.set(sessionID, entry);
     wrote.add(sessionID);
@@ -1018,9 +1038,12 @@ function createFleetData(ctx, spawn, wait) {
   }
 
   /**
-   * One session's history, from the head down, writing a complete page at a time. The walk stops at
-   * the session's start, at the gate closing, at a route change, or when the shared entry moved past
-   * it; the instant a page's request was issued orders its copies, and it never schedules a read.
+   * One session's history, from the head down. The head page is merged and written at once, so
+   * the cards paint from the first read; the pages below it are gathered and merged in one pass
+   * when the walk ends, so neither the merge nor the store traffic grows with the pages already
+   * read, and the panel redraws for the first page and the last. The walk stops at the session's
+   * start, at the gate closing, at a route change, or when the shared entry moved past it; the
+   * instant a page's request was issued orders its copies, and it never schedules a read.
    *
    * @param {string} sessionID
    * @param {string} root
@@ -1029,10 +1052,16 @@ function createFleetData(ctx, spawn, wait) {
   async function walk(sessionID, root) {
     const prior = adopt(sessionID);
     let first = true;
-    /** Whether this walk has redrawn the panel yet: its first page does, and its last. */
-    let shown = false;
-    /** The oldest id this walk last wrote: where it stands, for the rule-4 comparison below. */
+    /** The oldest id the head write left, for the rule-4 comparison. */
     let written = "";
+    /** The request stamp and revert mark the held copies came from. */
+    let requested = 0;
+    /** @type {RevertMark | null} */
+    let revert = null;
+    /** The pages below the head, newest first, merged once when the walk ends. */
+    /** @type {Array<Readonly<{ items: readonly Message[], next: string | undefined,
+     *   at: number, revert: RevertMark | null }>>} */
+    const gathered = [];
     /** @type {string | null} */
     let cursor = null;
     for (;;) {
@@ -1042,21 +1071,55 @@ function createFleetData(ctx, spawn, wait) {
         return;
       }
       if (rootID !== root) return;
-      if (first) {
-        validate(sessionID, prior, page.items);
-        first = false;
-      } else {
-        // Rule 4: the entry moved past this pager while its page was on the wire, so another window
-        // is ahead. It stops and re-adopts rather than writing a value that would roll that back.
+      // A session this window stopped showing is not this walk's to write: `forget` dropped its
+      // record and its entry, so writing here would put back an entry nobody holds.
+      if (!entries.has(sessionID)) return;
+      if (!first) {
+        // Rule 4 against this window's mirror: the entry moved past this pager while a page was
+        // on the wire, so another window is ahead. It stops and re-adopts rather than writing a
+        // value that would roll that back.
         const ahead = entries.get(sessionID);
         if (ahead !== undefined && (ahead.oldest?.id ?? "") !== written) {
           denied.add(sessionID);
           return;
         }
+        gathered.push(page);
+        // A request issued before the held copies' own describes an earlier instant: its stamp
+        // is dropped, and the entry keeps the one it had (see the merge below).
+        if (page.at >= requested) {
+          requested = page.at;
+          revert = page.revert;
+        }
+        if (page.next !== undefined && gateOpen() && rootID === root) {
+          cursor = page.next;
+          continue;
+        }
+        // The session's start, the gate closing or the route leaving: what was gathered is
+        // merged and written once rather than lost, and redrawn.
+        const held = entryValue(sessionID).Get();
+        if ((held.oldest?.id ?? "") !== written) {
+          denied.add(sessionID);
+          return;
+        }
+        const ids = new Set(held.list.map((message) => message.id));
+        for (const id of held.dropped) ids.add(id);
+        /** The gathered messages the entry does not carry, newest first. */
+        /** @type {Message[]} */
+        const older = [];
+        for (const gatheredPage of gathered) {
+          for (const message of gatheredPage.items) {
+            if (ids.has(message.id)) continue;
+            ids.add(message.id);
+            older.push(message);
+          }
+        }
+        const list = [...older.toReversed(), ...held.list];
+        write(sessionID, list, page.next === undefined, requested, revert, true, held);
+        if (page.next === undefined) again.delete(sessionID);
+        return;
       }
-      // A session this window stopped showing is not this walk's to write: `forget` dropped its
-      // record and its entry, so writing here would put back an entry nobody holds.
-      if (!entries.has(sessionID)) return;
+      validate(sessionID, prior, page.items);
+      first = false;
       /**
        * The store's value at this instant, read the way `adopt` reads it, and not the mirror the
        * subscription fills: `Changed` is delivered asynchronously ("Fires with the new value", the
@@ -1066,6 +1129,7 @@ function createFleetData(ctx, spawn, wait) {
        */
       const held = entryValue(sessionID).Get();
       const ids = new Set(held.list.map((message) => message.id));
+      for (const id of held.dropped) ids.add(id);
       const newest = held.newest?.id;
       /** Where the entry's newest sits in this page, or -1 when the page is below it. */
       const anchor = newest === undefined ? -1 : page.items.findIndex((item) => item.id === newest);
@@ -1101,6 +1165,8 @@ function createFleetData(ctx, spawn, wait) {
       // nothing says which request saw the later host state, so the last write wins until a page
       // issued after both lands.
       const earlier = page.at < held.requested;
+      requested = earlier ? held.requested : page.at;
+      revert = earlier ? held.revert : page.revert;
       const carried = new Map(page.items.map((message) => [message.id, message]));
       const current = held.list.map((message) => {
         const copy = carried.get(message.id);
@@ -1108,20 +1174,9 @@ function createFleetData(ctx, spawn, wait) {
       });
       const list = [...older.toReversed(), ...current, ...newer];
       const reached = page.next === undefined;
-      const done = reached || complete;
-      // One redraw for the first page and one for the last: a walk of a long transcript is
-      // many pages, and every intermediate one would rebuild the whole panel.
-      write(
-        sessionID,
-        list,
-        complete || reached,
-        earlier ? held.requested : page.at,
-        earlier ? held.revert : page.revert,
-        !shown || done,
-      );
-      shown = true;
+      write(sessionID, list, complete || reached, requested, revert, true, held);
       written = list[0]?.id ?? "";
-      if (done) {
+      if (reached || complete) {
         again.delete(sessionID);
         return;
       }
@@ -1399,14 +1454,17 @@ function createFleetData(ctx, spawn, wait) {
     root: () => rootID,
     /**
      * How many awaited reads have landed: part of a memoized view's version. It asks again only for
-     * the reads still on their way, so a settled view costs no read.
+     * the reads still on their way, so a settled view costs no read, and every landing within one
+     * frame is one step: one rebuild per frame, not one per read.
      *
      * @returns {number}
      */
     landed() {
+      let settled = false;
       for (const [path, version] of [...awaited]) {
-        if (readAt(path, version).status !== "loading") landings += 1;
+        if (readAt(path, version).status !== "loading") settled = true;
       }
+      if (settled) landings += 1;
       return landings;
     },
     /**

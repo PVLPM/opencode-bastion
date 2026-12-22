@@ -250,9 +250,9 @@ function setup(options: Setup): Harness {
   };
 }
 
-/** The names the adapter wrote: `fleet.history.v1.<server>|<session>`, one per session. */
+/** The names the adapter wrote: `fleet.history.v2.<server>|<session>`, one per session. */
 function historyName(sessionID: string): string {
-  return `fleet.history.v1.${SERVER}|${sessionID}`;
+  return `fleet.history.v2.${SERVER}|${sessionID}`;
 }
 
 /**
@@ -266,6 +266,19 @@ const VERSION_B = 902_114_233_445_071;
 const LATER = 1_700_000_000_000;
 const EARLIER = LATER - 1_500;
 
+/** A ledger with no records: what an entry written before anything was thinned holds. */
+const NO_USAGE: Json = {
+  models: [],
+  model: [],
+  cost: [],
+  input: [],
+  output: [],
+  reasoning: [],
+  cacheRead: [],
+  cacheWrite: [],
+  aggregated: [],
+};
+
 /** The value an entry holds once its session is released: present, and describing nothing. */
 const EMPTIED: Json = {
   list: [],
@@ -275,6 +288,18 @@ const EMPTIED: Json = {
   complete: false,
   revert: null,
   requested: 0,
+  dropped: [],
+  usage: {
+    models: [],
+    model: [],
+    cost: [],
+    input: [],
+    output: [],
+    reasoning: [],
+    cacheRead: [],
+    cacheWrite: [],
+    aggregated: [],
+  },
 };
 
 /**
@@ -850,6 +875,8 @@ describe("the paged walk", () => {
       complete: true,
       revert: null,
       requested: EARLIER,
+      dropped: [],
+      usage: NO_USAGE,
     });
     // `msg0` is older than what the entry holds: a catch-up stops at `msg1` and never takes it.
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10), user("msg0", 5)], "older"));
@@ -874,6 +901,8 @@ describe("the paged walk", () => {
       complete: true,
       revert: null,
       requested: EARLIER,
+      dropped: [],
+      usage: NO_USAGE,
     });
     host.answer(HEAD, page([user("msg2", 30)], undefined));
     host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
@@ -922,6 +951,8 @@ describe("the paged walk", () => {
       complete: true,
       revert: { messageID: "msg1" },
       requested: EARLIER,
+      dropped: [],
+      usage: NO_USAGE,
     });
     const seeded = host.store(historyName(ROOT)).Version();
     host.answer(HEAD, page([user("msg2", 30)], undefined));
@@ -958,6 +989,8 @@ describe("the paged walk", () => {
         complete: true,
         revert: null,
         requested: LATER,
+        dropped: [],
+        usage: NO_USAGE,
       });
     });
     data.start();
@@ -980,6 +1013,8 @@ describe("the paged walk", () => {
       complete: true,
       revert: null,
       requested: EARLIER,
+      dropped: [],
+      usage: NO_USAGE,
     });
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "c1"));
     host.answer(
@@ -1031,6 +1066,8 @@ describe("the paged walk", () => {
       complete: true,
       revert: null,
       requested: EARLIER,
+      dropped: [],
+      usage: NO_USAGE,
     });
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "c1"));
     host.answer(
@@ -1192,6 +1229,8 @@ describe("the paged walk", () => {
           complete: true,
           revert: null,
           requested: LATER,
+          dropped: [],
+          usage: NO_USAGE,
         });
       });
       host.answer(HEAD, page([running], undefined));
@@ -1228,6 +1267,8 @@ describe("the paged walk", () => {
         complete: true,
         revert: null,
         requested: LATER,
+        dropped: [],
+        usage: NO_USAGE,
       });
       host.answer(HEAD, page([retried], undefined));
       data.start();
