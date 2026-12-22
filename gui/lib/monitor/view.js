@@ -54,6 +54,8 @@ const SURFACE_RADIUS = 6;
 /** The outer width both the hover preview and the pinned popover have. */
 const POPOVER_WIDTH = BODY_WIDTH + SURFACE_X * 2 + 2;
 const GRID_COLUMNS = Object.freeze([0.25, 0.5, 0.75]);
+/** The popover's own frame, which takes the focus when it opens so that Escape reaches it. */
+const POPOVER_KEY = "rm-popover";
 /** A capped rail keeps a deep wrapper chain from eating the label column. */
 const MAX_DEPTH = 6;
 /** The one activation key a pressable frame takes. */
