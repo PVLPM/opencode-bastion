@@ -139,7 +139,12 @@ function register(deps: FleetDeps): Registered {
   const panels: PanelSpec[] = [];
   const pills: PillSpec[] = [];
   const ctx: StubContext = {
-    CreateSignal: () => ({ Fire: () => undefined, Version: () => 0 }),
+    CreateSignal: () => ({
+      Fire: () => undefined,
+      Version: () => 0,
+      // The contract's signal is connectable even when nothing listens.
+      Connect: () => ({ Connected: true, Disconnect: () => undefined }),
+    }),
     GetService: (name: string) => {
       const connection = { Connected: true, Disconnect: () => undefined };
       const signal = { Connect: () => connection };

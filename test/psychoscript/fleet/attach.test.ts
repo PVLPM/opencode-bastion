@@ -21,6 +21,7 @@ interface SessionRecord {
 interface AttachOptions {
   readonly enabled: () => boolean;
   readonly panelId: string;
+  readonly root: () => string | null;
 }
 
 interface AttachModule {
@@ -99,6 +100,7 @@ function setup(options: {
   readonly enabled?: boolean;
   readonly rootOutcome?: string;
   readonly children?: ReadonlyArray<Json>;
+  readonly root?: () => string | null;
 }): Harness {
   const host = createStubHost({
     settings: { agentFleet: true, resourceMonitor: true },
@@ -113,6 +115,8 @@ function setup(options: {
   attach.attachPill(host.ctx, {
     enabled: () => options.enabled ?? true,
     panelId: "fleet",
+    // The family root the adapter resolves; these cases all sit in the one family.
+    root: options.root ?? (() => ROOT),
   });
   const pill = host.pill();
   if (pill?.show === undefined || pill.run === undefined)

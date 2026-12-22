@@ -721,12 +721,14 @@ function createFleetLive(ctx, data, defer, onBeam) {
   }
 
   /**
-   * The root of the family the route names now, or null when it names none: the adapter walks the
-   * routed session's own parent chain, so nothing here repeats what the adapter reads.
+   * The root of the family the route names now, or null when it names none: the adapter owns the
+   * resolved root, and its walk answers only while that root is still being resolved.
    *
    * @returns {string | null}
    */
   function routedRoot() {
+    const root = data.root();
+    if (root !== null) return root;
     const routed = Sessions.Routed();
     return routed === null || routed === undefined ? null : data.session.root(routed.id);
   }
@@ -823,6 +825,12 @@ function createFleetLive(ctx, data, defer, onBeam) {
     reset(routedRoot());
     subscription = Server.OnEvent(SESSION_EVENTS).Connect((event) => receive(event));
     Sessions.RoutedChanged.Connect(() => {
+      const root = routedRoot();
+      if (root !== familyRoot) reset(root);
+    });
+    // A root the adapter resolves from the server lands after the route event: the projection
+    // follows the adapter's answer, not the child it could not walk past.
+    data.changed.Connect(() => {
       const root = routedRoot();
       if (root !== familyRoot) reset(root);
     });

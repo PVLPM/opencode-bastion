@@ -670,7 +670,7 @@ function register(ctx, deps) {
     tip.close();
   });
 
-  attachPill(ctx, { enabled, panelId: PANEL_ID });
+  attachPill(ctx, { enabled, panelId: PANEL_ID, root: () => data.root() });
 
   return ctx.AddPanel({
     id: PANEL_ID,

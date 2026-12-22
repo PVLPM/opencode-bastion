@@ -10,7 +10,6 @@
 // read the same store.
 
 const { deriveStatus, liveStatus, pillView } = require("../model.bundle.js");
-const { rootOf } = require("./root.js");
 
 /**
  * @typedef {NonNullable<Parameters<typeof pillView>[0]>} FleetView
@@ -37,7 +36,8 @@ const { rootOf } = require("./root.js");
  *   time: Readonly<{ idle: number | undefined }>,
  * }>} OutcomeRecord
  *
- * @typedef {Readonly<{ enabled: () => boolean, panelId: string }>} PillOptions
+ * @typedef {Readonly<{ enabled: () => boolean, panelId: string,
+ *   root: () => string | null }>} PillOptions
  */
 
 /**
@@ -143,10 +143,9 @@ function attachPill(ctx, options) {
     // change moves nothing it draws, and refiring for every change would cost every window two
     // Server.Resource reads each time.
     if (session === null || session === undefined) return;
-    const routed = Sessions.Routed();
-    if (routed === null || routed === undefined) return;
-    const root = rootOf(routed, (id) => Sessions.Get(id));
-    if (session.id !== root.id && session.parentId !== root.id) return;
+    const root = options.root();
+    if (root === null) return;
+    if (session.id !== root && session.parentId !== root) return;
     familyVersion.Fire();
   });
 
@@ -165,16 +164,23 @@ function attachPill(ctx, options) {
 
   /**
    * The routed family as the pill reads it, or undefined until a subagent exists. The root is the
-   * routed session's own ancestor, walked up through the sessions this window holds.
+   * adapter's resolved one, so the pill names the family even when the store no longer loads the
+   * parent the route came from.
    *
    * @param {Session} routed
    * @param {boolean} connected
    * @returns {FleetView | undefined}
    */
   function pillFleet(routed, connected) {
-    const root = rootOf(routed, (id) => Sessions.Get(id));
-    const children = Sessions.List().filter((session) => session.parentId === root.id);
+    const rootID = options.root();
+    if (rootID === null) return undefined;
+    const children = Sessions.List().filter((session) => session.parentId === rootID);
     if (children.length === 0) return undefined;
+    // The root's record may have left the store once the route moved to a child: the list still
+    // names it, and a record with only its id reads as an unknown status, never a false one.
+    /** @type {SessionRecord} */
+    const root = Sessions.Get(rootID) ??
+      Sessions.List().find((session) => session.id === rootID) ?? { id: rootID, busy: false };
 
     /** @type {Map<string, OutcomeRecord>} */
     const outcomes = new Map();
@@ -192,7 +198,7 @@ function attachPill(ctx, options) {
     for (const item of page?.data ?? []) outcomes.set(item.id, item);
 
     /**
-     * @param {Session} session
+     * @param {SessionRecord} session
      * @returns {AgentView}
      */
     function viewOf(session) {

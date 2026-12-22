@@ -28,7 +28,7 @@
 // by a version; only the two paged walks use `Server.RequestAsync`, because a cursor cannot be spelled
 // as one path.
 
-const { rootOf } = require("./root.js");
+const { rootOf, rootWalk } = require("./root.js");
 
 /** The message route's page-size ceiling, which is what every page asks for (message.ts:25). */
 const PAGE = 200;
@@ -160,6 +160,7 @@ const SESSION_PREFIX = "/api/session";
  *   panel: (active: boolean) => void,
  *   refresh: (sessionID: string) => void,
  *   family: () => Family | undefined,
+ *   root: () => string | null,
  *   diff: (sessionID: string, range: DiffRange | undefined) => readonly ChangedFile[] | undefined,
  *   session: Readonly<{
  *     get: (sessionID: string) => Member | undefined,
@@ -179,8 +180,9 @@ const SESSION_PREFIX = "/api/session";
  * }>} FleetData
  */
 
-/** The redraw and version signal: a view memo keys its version on it. */
-/** @typedef {Readonly<{ Fire: () => void, Version: () => number }>} Redraw */
+/** The redraw and version signal: a view memo keys its version on it, and a listener follows it. */
+/** @typedef {Readonly<{ Fire: () => void, Version: () => number,
+ *   Connect: (callback: () => void) => Connection }>} Redraw */
 
 /** Runs one pass on the host's own scheduler: `features/fleet.js` hands in `task.spawn`. */
 /** @typedef {(run: () => Promise<void>) => void} Spawn */
@@ -1011,25 +1013,31 @@ function createFleetData(ctx, spawn) {
     step();
   }
 
+  /** The route generation: a parent read started for an older route never wins. */
+  let routeGeneration = 0;
+
   /**
-   * The route changed: leave the family the window showed and adopt the one it shows now. Both are the
-   * host's own reads, so this is the one part of `start` that runs before the listeners.
+   * Whether a session belongs to the family this window already holds: its root, a card, or a
+   * session below them. The held family is what keeps a member a member when the store no longer
+   * loads it.
    *
-   * @param {Session | null | undefined} session
+   * @param {string} sessionID
+   * @returns {boolean}
+   */
+  function held(sessionID) {
+    return rootID !== null && (sessionID === rootID || paged.includes(sessionID));
+  }
+
+  /**
+   * Shows one family: leaves the one on screen, clears what described it, adopts the new root and
+   * starts its read. The routed id is kept whatever the root is.
+   *
+   * @param {string | null} root
+   * @param {string} currentID
+   * @param {string} server
    * @returns {void}
    */
-  function route(session) {
-    const routed = session ?? Sessions.Routed();
-    const root =
-      routed === null || routed === undefined ? null : rootOf(routed, (id) => Sessions.Get(id)).id;
-    // Opening another member of the same family keeps the family: only the current id moves.
-    // Leaving and re-joining would release every held transcript and page them all again.
-    if (root === rootID) {
-      if ((routed?.id ?? "") === routedID) return;
-      routedID = routed?.id ?? "";
-      changed.Fire();
-      return;
-    }
+  function showFamily(root, currentID, server) {
     leave(rootID);
     meta.clear();
     entries.clear();
@@ -1040,8 +1048,8 @@ function createFleetData(ctx, spawn) {
     denied.clear();
     again.clear();
     rootID = root;
-    routedID = routed?.id ?? "";
-    serverID = routed?.serverId ?? "";
+    routedID = currentID;
+    serverID = server;
     if (root === null) {
       changed.Fire();
       return;
@@ -1049,6 +1057,95 @@ function createFleetData(ctx, spawn) {
     join(root);
     readFamilyOf(root);
     changed.Fire();
+  }
+
+  /**
+   * Resolves the ancestors the window's store cannot walk, by asking the get route for one session
+   * at a time. The answer is the family's root, or the furthest ancestor the store knew when a read
+   * fails. A route that changed while a read was on the wire makes its answer stale: it is dropped,
+   * never applied over the newer route.
+   *
+   * @param {string} start the routed session's id
+   * @param {string} furthest the furthest ancestor the store could reach
+   * @param {number} generation
+   * @returns {void}
+   */
+  function resolveAncestors(start, furthest, generation) {
+    spawn(async () => {
+      let root = furthest;
+      let id = start;
+      const seen = new Set();
+      for (;;) {
+        if (generation !== routeGeneration) return;
+        if (seen.has(id)) break;
+        seen.add(id);
+        const known = Sessions.Get(id);
+        if (known !== null && known !== undefined) {
+          root = known.id;
+          if (known.parentId === undefined) break;
+          id = known.parentId;
+          continue;
+        }
+        const answer = await Server.RequestAsync(
+          "GET",
+          SESSION_PREFIX + "/" + encodeURIComponent(id),
+        );
+        if (generation !== routeGeneration) return;
+        if (!answer.ok) break;
+        // SAFETY: the get route answers `{ data: Session.Info }` (protocol session.ts:279-300);
+        // only the record's id and its parent are read here, and a body without them ends the walk.
+        const body =
+          /** @type {Readonly<{ data?: Readonly<{ id?: string, parentID?: string }> }>} */ (
+            answer.json
+          );
+        const info = body?.data;
+        if (info === undefined || info.id === undefined) break;
+        root = info.id;
+        if (info.parentID === undefined) break;
+        id = info.parentID;
+      }
+      if (generation !== routeGeneration) return;
+      showFamily(root, routedID, serverID);
+    });
+  }
+
+  /**
+   * The route changed: follow the family it names. A member of the family this window holds keeps
+   * that family, so only the current id moves and no transcript is released or paged again. A
+   * session outside it is rooted by walking the store's parent chain; when a parent is not loaded,
+   * the get route names the ancestors before any family is shown. Reads are the host's own, so
+   * this is the one part of `start` that runs before the listeners.
+   *
+   * @param {Session | null | undefined} session
+   * @returns {void}
+   */
+  function route(session) {
+    const routed = session ?? Sessions.Routed();
+    routeGeneration += 1;
+    const generation = routeGeneration;
+    if (routed === null || routed === undefined) {
+      routedID = "";
+      if (rootID === null) changed.Fire();
+      else showFamily(null, "", "");
+      return;
+    }
+    // Opening another member of the held family keeps it: the family already knows its members,
+    // even when the store no longer loads their records.
+    if (held(routed.id)) {
+      if (routedID === routed.id) return;
+      routedID = routed.id;
+      changed.Fire();
+      return;
+    }
+    const walk = rootWalk(routed, (id) => Sessions.Get(id));
+    if (walk.pending === undefined) {
+      showFamily(walk.root.id, routed.id, routed.serverId ?? "");
+      return;
+    }
+    // The store cannot reach the family's root. Show no family until the server names it: the
+    // child alone is not the family, and adopting it would release the real one.
+    showFamily(null, routed.id, routed.serverId ?? "");
+    resolveAncestors(routed.id, walk.root.id, generation);
   }
 
   /**
@@ -1117,6 +1214,13 @@ function createFleetData(ctx, spawn) {
   return {
     start,
     changed,
+    /**
+     * The root of the family the route shows, or null while it names none or its ancestors are
+     * still being resolved: the one root the panel, the pill and the live layer read.
+     *
+     * @returns {string | null}
+     */
+    root: () => rootID,
     /**
      * The panel's own `PanelProps.active`: the tab is selected, which is one of the gate's two inputs.
      *
@@ -1193,15 +1297,16 @@ function createFleetData(ctx, spawn) {
        */
       get: (sessionID) => meta.get(sessionID),
       /**
-       * The root of the family a session belongs to, walked up through the sessions this window has
-       * loaded — the same walk the route's own root comes from, and the reason it answers for a
-       * session of another family too. A session the window has never loaded is its own root: the
-       * furthest ancestor it knows is all there is.
+       * The root of the family a session belongs to: the family on screen for any member of it,
+       * held or not loaded any more, and otherwise the furthest ancestor the window's store can
+       * walk. A session the window has never loaded is its own root: the furthest ancestor it
+       * knows is all there is.
        *
        * @param {string} sessionID
        * @returns {string}
        */
       root: (sessionID) => {
+        if (rootID !== null && held(sessionID)) return rootID;
         const session = Sessions.Get(sessionID);
         return session === null || session === undefined
           ? sessionID

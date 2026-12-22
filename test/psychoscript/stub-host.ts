@@ -200,6 +200,7 @@ type Service =
 interface ScriptSignal {
   readonly Fire: () => void;
   readonly Version: () => number;
+  readonly Connect: (callback: () => void) => Connection;
 }
 
 /** The one field a panel, pill, slot or settings page spec gives the stub. */
@@ -325,6 +326,12 @@ export interface StubOptions {
   readonly failReads?: boolean;
   /** The sessions this window's store holds; `Sessions.List()` answers exactly these. */
   readonly sessions?: ReadonlyArray<StubSession>;
+  /**
+   * Whether `Sessions.Get` answers only what the window has loaded, as the real host does: the
+   * routed session and the tabs opened through `Tabs.Open`. `Sessions.List()` still names every
+   * session, which is why a family can be listed while one of its records cannot be read.
+   */
+  readonly loadedOnly?: boolean;
   /** The session the window routes, by id. */
   readonly routed?: string;
   /** Whether the host window is visible, as `App.VisibilityChanged` last reported it. */
@@ -534,7 +541,12 @@ export function createStubHost(options: StubOptions): StubHost {
 
   function sessionRecord(sessionId: string | undefined): StubSession | null {
     if (sessionId === undefined) return null;
-    return sessions.get(sessionId) ?? null;
+    const session = sessions.get(sessionId);
+    if (session === undefined) return null;
+    if (options.loadedOnly === true && sessionId !== routed && !openedTabs.includes(sessionId)) {
+      return null;
+    }
+    return session;
   }
 
   /**
@@ -751,11 +763,23 @@ export function createStubHost(options: StubOptions): StubHost {
     },
     CreateSignal: () => {
       let version = 0;
+      const callbacks: Array<() => void> = [];
       return {
         Fire: () => {
           version += 1;
+          for (const callback of callbacks.slice()) callback();
         },
         Version: () => version,
+        Connect: (callback) => {
+          callbacks.push(callback);
+          return {
+            Connected: true,
+            Disconnect: () => {
+              const at = callbacks.indexOf(callback);
+              if (at >= 0) callbacks.splice(at, 1);
+            },
+          };
+        },
       };
     },
     Disposing: disposing,
