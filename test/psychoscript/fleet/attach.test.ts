@@ -252,6 +252,26 @@ describe("the pill contribution", () => {
     expect(narrow.show(ROOT)).toBeUndefined();
   });
 
+  it("reads a family again when the route returns to it", () => {
+    const { host, show } = setup({
+      sessions: [
+        session({ id: ROOT }),
+        session({ id: CHILD_A, parentId: ROOT }),
+        session({ id: "ses_other" }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A)],
+    });
+    const versions = () => new Set(host.resourceReads().map((read) => read.version));
+
+    show(ROOT);
+    const before = versions().size;
+    host.routeTo("ses_other");
+    host.routeTo(ROOT);
+    show(ROOT);
+    expect(versions().size).toBe(before + 1);
+  });
+
   it("lets the most actionable state win: waiting, then failed, then running", () => {
     const waiting = setup({
       sessions: [

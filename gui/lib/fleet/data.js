@@ -1129,15 +1129,16 @@ function createFleetData(ctx, spawn) {
       else showFamily(null, "", "");
       return;
     }
-    // Opening another member of the held family keeps it: the family already knows its members,
-    // even when the store no longer loads their records.
-    if (held(routed.id)) {
+    const walk = rootWalk(routed, (id) => Sessions.Get(id));
+    // Opening another member of the held family keeps it. The family knows its members even when
+    // the store no longer loads their records, and the store knows them before the family's own
+    // read has named any.
+    if (held(routed.id) || (walk.pending === undefined && walk.root.id === rootID)) {
       if (routedID === routed.id) return;
       routedID = routed.id;
       changed.Fire();
       return;
     }
-    const walk = rootWalk(routed, (id) => Sessions.Get(id));
     if (walk.pending === undefined) {
       showFamily(walk.root.id, routed.id, routed.serverId ?? "");
       return;

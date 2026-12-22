@@ -60,6 +60,7 @@ function seedFamily(host: StubHost, root: string, children: ReadonlyArray<string
 interface MountOptions {
   readonly sessions: ReadonlyArray<StubSession>;
   readonly routed?: string;
+  readonly loadedOnly?: boolean;
 }
 
 /** The real fleet module on a stub host whose `Get` only answers what the window has loaded. */
@@ -68,7 +69,7 @@ function mount(options: MountOptions): MountedPanel {
     settings: { agentFleet: true, resourceMonitor: true },
     sessions: options.sessions,
     routed: options.routed ?? ROOT,
-    loadedOnly: true,
+    loadedOnly: options.loadedOnly ?? true,
     now: T0,
   });
   seedCatalogs(host);
@@ -124,6 +125,20 @@ describe("the routed family's root", () => {
     expect(transcriptRequests(mounted.host, [ROOT, ...CHILDREN])).toEqual(asked);
     expect(mounted.host.store(`fleet.history.v1.local|${ROOT}`).Version()).toBe(rootEntry);
     expect(mounted.host.store(`fleet.history.v1.local|${CHILD_A}`).Version()).toBe(childEntry);
+  });
+
+  it("keeps the family when a child opens before the family's own read has answered", async () => {
+    const mounted = mount({
+      sessions: [session(ROOT, undefined), ...CHILDREN.map((id) => session(id, ROOT))],
+      loadedOnly: false,
+    });
+    const reads = () =>
+      mounted.host.requests().filter((path) => path === `/api/session?parentID=${ROOT}&limit=200`);
+
+    mounted.render();
+    mounted.host.routeTo(CHILD_A);
+    expect(cardCount(await draw(mounted))).toBe(5);
+    expect(reads()).toHaveLength(1);
   });
 
   it("resolves a cold start on a child from the server before showing any family", async () => {

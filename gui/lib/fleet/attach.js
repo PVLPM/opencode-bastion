@@ -148,6 +148,8 @@ function attachPill(ctx, options) {
     if (session.id !== root && session.parentId !== root) return;
     familyVersion.Fire();
   });
+  // A family's changes go unheard while another is routed, so coming back reads it again.
+  Sessions.RoutedChanged.Connect(() => familyVersion.Fire());
 
   /**
    * One cached family read, or nothing while it loads or the server refuses it. No version, no
