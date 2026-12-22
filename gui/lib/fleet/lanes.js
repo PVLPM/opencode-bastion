@@ -641,7 +641,7 @@ function createLanesRegion(deps) {
   }
 
   /**
-   * Arrow, Home and End on the focused plot, as a focused scroller answers them.
+   * Arrows on the focused plot scroll both ways; Home and End go to the oldest and newest time.
    *
    * @param {string} key
    * @param {number} maxX
@@ -776,6 +776,8 @@ function createLanesRegion(deps) {
             scrollY,
             scale,
             inspected,
+            open,
+            active,
             animationVersion(),
           ]);
 
@@ -1017,6 +1019,7 @@ function createLanesRegion(deps) {
               w: measured.width,
               h: measured.height,
               viewBox: [measured.width, measured.height],
+              pin: { left: 0, top: 0 },
             };
             props.shapes = edgeOps;
             return ui.canvas(props);
@@ -1033,6 +1036,7 @@ function createLanesRegion(deps) {
               w: measured.width,
               h: measured.height,
               viewBox: [measured.width, measured.height],
+              pin: { left: 0, top: 0 },
             };
             props.shapes = unknownOps;
             return ui.canvas(props);
@@ -1190,11 +1194,9 @@ function createLanesRegion(deps) {
             key: "lanes-now-label",
             role: "none",
             w: NOW_LABEL_WIDTH,
-            h: LANE_AXIS_HEIGHT,
-            pin: { left: x - 4 - NOW_LABEL_WIDTH, top: 0 },
+            pin: { left: x - 4 - NOW_LABEL_WIDTH, top: 3 },
             pl: 4,
             size: 11,
-            lineHeight: LANE_AXIS_HEIGHT,
             color: "text-muted",
             tabular: true,
             noWrap: true,
@@ -1275,6 +1277,8 @@ function createLanesRegion(deps) {
             border: "border-weak",
             borderSides: [0, 0, 1, 0],
           }),
+          axisTicks,
+          // Above the ticks, so a label scrolled past the agent names is hidden under it.
           ui.frame({
             key: "lanes-axis-corner",
             role: "none",
@@ -1285,7 +1289,6 @@ function createLanesRegion(deps) {
             border: "border-weak",
             borderSides: [0, 1, 1, 0],
           }),
-          axisTicks,
         ],
       );
     }
@@ -1359,7 +1362,8 @@ function createLanesRegion(deps) {
           {
             key: "lanes-toggle",
             role: "button",
-            label: "Lanes, details on each block",
+            // The state is in the name: a frame has no expanded state, and `selected` paints a fill.
+            label: `Lanes, details on each block, ${open ? "expanded" : "collapsed"}`,
             direction: "row",
             align: "center",
             gap: 4,

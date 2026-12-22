@@ -595,6 +595,31 @@ describe("the mounted lanes region", () => {
     expect(findKey(tree, "lanes-plot")?.props["h"]).toBe(REGION_HEIGHT + 24);
   });
 
+  it("makes the blocks pressable again when the lanes reopen on unchanged data", () => {
+    const mounted = mountRegion();
+    const toggle = (tree: Node) => {
+      // SAFETY: the toggle declares this press handler, which takes no arguments.
+      const press = findKey(tree, "lanes-toggle")?.props["onPress"] as unknown as () => void;
+      press();
+      return mounted.mount(T0 + 120_000);
+    };
+    const block = (tree: Node) => findKey(tree, "lane-block:root-done")?.props;
+    const opened = mounted.mount(T0 + 120_000);
+    expect(block(opened)?.["focusable"]).toBe(true);
+
+    const closed = toggle(opened);
+    expect(findKey(closed, "lanes-toggle")?.props["label"]).toMatch(/collapsed$/);
+    const reopened = toggle(closed);
+    expect(findKey(reopened, "lanes-toggle")?.props["label"]).toMatch(/expanded$/);
+    expect(block(reopened)).toMatchObject({ focusable: true, disabled: false });
+  });
+
+  it("hides axis labels scrolled past the agent names under the corner", () => {
+    const plot = findKey(mountRegion().mount(T0 + 120_000), "lanes-plot");
+    const keys = plot?.children.map((child) => child.props["key"]) ?? [];
+    expect(keys.indexOf("lanes-axis-corner")).toBeGreaterThan(keys.indexOf("lanes-axis-ticks"));
+  });
+
   it("draws the block variants, the pinned connector layers and the tip", () => {
     const mounted = mountRegion();
     const tree = mounted.mount(T0 + 120_000);
@@ -632,6 +657,11 @@ describe("the mounted lanes region", () => {
     expect(canvasOps("lanes-unknown-blocks")).toContainEqual(
       expect.objectContaining({ kind: "rect", stroke: "border-strong", dash: [2, 2] }),
     );
+
+    // Every full-track canvas sits at the track's origin: in flow, one would push the next below it.
+    for (const key of ["lanes-block-edges", "lanes-unknown-blocks"]) {
+      expect(findKey(tree, key)?.props["pin"]).toEqual({ left: 0, top: 0 });
+    }
 
     // Connectors are pinned at the track's origin, above the rows and under the labels.
     const quiet = findKey(tree, "lanes-connectors-quiet");
