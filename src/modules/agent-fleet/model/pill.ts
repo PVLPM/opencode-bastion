@@ -14,13 +14,12 @@ function countStatus(agents: readonly AgentView[], status: AgentStatus): number 
 }
 
 /**
- * The composer pill's one line. Nothing shows until the orchestrator delegates,
- * and the most actionable state wins: waiting, then failure, then running.
+ * The composer pill's one line. It shows for the routed session's main agent alone too, and the
+ * most actionable state wins: waiting, then failure, then running. A status that is not known yet
+ * reads as the neutral count, never as an invented state.
  */
 export function pillView(fleet: FleetView | undefined): PillView | undefined {
   if (fleet === undefined) return undefined;
-  const subagents = fleet.active.length + fleet.inactive.length;
-  if (subagents === 0) return undefined;
 
   const members: AgentView[] = [fleet.root];
   for (const agent of fleet.active) members.push(agent);

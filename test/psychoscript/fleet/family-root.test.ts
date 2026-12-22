@@ -192,11 +192,12 @@ describe("the routed family's root", () => {
     mounted.host.refuse(`/api/session/${ROOT}`);
     const drawn = await draw(mounted);
 
-    // It asked, was refused, and kept the child as the truthful furthest ancestor.
+    // It asked, was refused, and kept the child as the truthful furthest ancestor: the pill
+    // names that family of one, neutral because nothing is known about its state.
     expect(mounted.host.requests()).toContain(`/api/session/${ROOT}`);
     expect(cardOf(drawn, CHILD_A)).toBeDefined();
     expect(cardOf(drawn, ROOT)).toBeUndefined();
-    expect(mounted.pill.show({ sessionId: CHILD_A })).toBeUndefined();
+    expect(mounted.pill.show({ sessionId: CHILD_A })?.label).toBe("1 agent");
   });
 
   it("drops the answer of a parent read the route overtook", async () => {

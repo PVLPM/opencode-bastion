@@ -232,11 +232,13 @@ to Unknown until the connection returns. Recorded cost, tokens, task and timelin
 stay visible. A lane block that was live closes at the last observed assistant
 activity with status Unknown, and no end is invented at disconnect time.
 
-The composer pill appears only after the orchestrator delegates. It shows the
-agent count and the most actionable state: waiting (`warning`), then failed
-(`danger`), then running; once everything is done it is `success` with a check,
-and an unknown member keeps it neutral with the stack icon. It never shows
-before there is a subagent.
+The composer pill shows above the routed session's composer whenever the module
+is on and the window is wide enough, from the main agent alone on: a session
+that has not delegated yet reads `1 agent`. It shows the agent count and the
+most actionable state: waiting (`warning`), then failed (`danger`), then
+running; once everything is done it is `success` with a check, and an unknown
+member keeps it neutral with the stack icon. A brand-new session whose status is
+not known yet gets that neutral line, never an invented state.
 
 ## Elevation means live
 

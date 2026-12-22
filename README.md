@@ -29,9 +29,9 @@ opencode plugin add opencode-bastion@0.2
 
 ### Agent Fleet
 
-- **Agent Status pill.** It appears above the composer once the session has
-  subagents. It shows the agent count and the most actionable state (needs you,
-  failed, running). Clicking it opens the fleet.
+- **Agent Status pill.** It sits above the composer for the routed session,
+  from the main agent alone on. It shows the agent count and the most actionable
+  state (needs you, failed, running). Clicking it opens the fleet.
 - **Fleet panel.** The routed session's orchestrator and direct subagents appear
   as cards with status, live activity, duration, cost, context and changed
   lines. The card body opens the session; the disclosure shows the full task,

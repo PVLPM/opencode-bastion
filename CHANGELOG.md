@@ -22,6 +22,9 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
 - **CPU and RAM popup.** Hovering the readout previews the charts and groups;
   clicking it, or pressing Enter on it, opens the popup whose groups expand. In
   0.2.2 hover opened the popup itself.
+- **Agent Status pill, always in reach.** It shows for the routed session from
+  the main agent alone on, not only once it has subagents: `1 agent` before
+  anything is delegated, then the same count and most actionable state.
 - **Agent Lanes scrolling.** The wheel, trackpad and keys scroll the lanes; the
   0.2.2 scrollbars and touch dragging are gone.
 

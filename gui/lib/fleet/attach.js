@@ -165,9 +165,10 @@ function attachPill(ctx, options) {
   }
 
   /**
-   * The routed family as the pill reads it, or undefined until a subagent exists. The root is the
-   * adapter's resolved one, so the pill names the family even when the store no longer loads the
-   * parent the route came from.
+   * The routed family as the pill reads it. The root alone is a family: the pill shows for the
+   * main agent before it delegates, and grows as subagents appear. The root is the adapter's
+   * resolved one, so the pill names the family even when the store no longer loads the parent the
+   * route came from.
    *
    * @param {Session} routed
    * @param {boolean} connected
@@ -177,7 +178,6 @@ function attachPill(ctx, options) {
     const rootID = options.root();
     if (rootID === null) return undefined;
     const children = Sessions.List().filter((session) => session.parentId === rootID);
-    if (children.length === 0) return undefined;
     // The root's record may have left the store once the route moved to a child: the list still
     // names it, and a record with only its id reads as an unknown status, never a false one.
     /** @type {SessionRecord} */

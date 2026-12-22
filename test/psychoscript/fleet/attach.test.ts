@@ -213,13 +213,17 @@ describe("the pill's record-level status", () => {
 });
 
 describe("the pill contribution", () => {
-  it("shows nothing before the orchestrator delegates, and reads no message page doing it", () => {
+  it("shows the main agent alone before it delegates, and reads no message page doing it", () => {
     const { host, show } = setup({
       sessions: [session({ id: ROOT, status: "busy", busy: true })],
       routed: ROOT,
     });
 
-    expect(show(ROOT)).toBeUndefined();
+    expect(show(ROOT)).toStrictEqual({
+      label: "1 agent · 1 running",
+      icon: "sessions-stack",
+      title: "Agent Status",
+    });
     expect(host.requests().filter((path) => path.includes("/message"))).toEqual([]);
     expect(
       host
@@ -227,6 +231,19 @@ describe("the pill contribution", () => {
         .map((read) => read.path)
         .filter((path) => path.includes("/message")),
     ).toEqual([]);
+  });
+
+  it("reads a brand-new session's unknown status as a neutral count", () => {
+    const { show } = setup({
+      sessions: [session({ id: ROOT, status: "idle" })],
+      routed: ROOT,
+    });
+
+    expect(show(ROOT)).toStrictEqual({
+      label: "1 agent",
+      icon: "sessions-stack",
+      title: "Agent Status",
+    });
   });
 
   it("shows nothing above another session's composer, while the module is off, or in a narrow window", () => {
@@ -343,6 +360,20 @@ describe("the pill contribution", () => {
     host.change(CHILD_A);
     show(ROOT);
     expect(reads()).toBeGreaterThan(baseline);
+  });
+
+  it("re-reads a lone root's family when the root starts or stops", () => {
+    const { host, show } = setup({
+      sessions: [session({ id: ROOT, status: "idle" })],
+      routed: ROOT,
+    });
+
+    expect(show(ROOT)?.label).toBe("1 agent");
+    const baseline = host.resourceReads().length;
+
+    host.change(ROOT);
+    show(ROOT);
+    expect(host.resourceReads().length).toBeGreaterThan(baseline);
   });
 
   it("stops presenting a live family while disconnected, and repaints on reconnect", () => {

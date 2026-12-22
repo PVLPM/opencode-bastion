@@ -64,9 +64,19 @@ const cases: readonly Case[] = [
     expected: undefined,
   },
   {
-    name: "returns nothing without subagents",
+    name: "shows the main agent alone before it delegates",
     fleet: fleetOf(ROOT, []),
-    expected: undefined,
+    expected: { label: "1 agent · 1 running", icon: "sessions-stack" },
+  },
+  {
+    name: "reads a brand-new session's unknown status as a neutral count",
+    fleet: fleetOf(agent({ sessionID: "ses_root", status: "unknown" }), []),
+    expected: { label: "1 agent", icon: "sessions-stack" },
+  },
+  {
+    name: "settles a finished main agent alone to done",
+    fleet: fleetOf(agent({ sessionID: "ses_root", status: "done", endedAt: 2 }), []),
+    expected: { label: "1 agent", icon: "check-small", tone: "success" },
   },
   {
     name: "reports running subagents",
