@@ -1,0 +1,267 @@
+import type { SessionMessageInfo, TokenUsageInfo } from "@opencode/client/promise";
+import { describe, expect, it } from "vitest";
+
+import {
+  type FleetReadData,
+  buildFleetRead,
+  buildLanesRead,
+} from "../../../../src/modules/agent-fleet/data/read";
+import { slimMessage } from "../../../../src/modules/agent-fleet/model/transcript";
+import {
+  makeAgent,
+  makeAssistant,
+  makeCompactionCompleted,
+  makeCompactionRunning,
+  makeError,
+  makeIdle,
+  makeModel,
+  makeProvider,
+  makeSession,
+  makeSynthetic,
+  makeTokens,
+  makeTool,
+  makeUser,
+} from "../fixtures";
+
+// The history entry holds what the model reads of each message and nothing else. These tests
+// prove both halves of that: the views the model derives are unchanged, and the heavy payload a
+// real transcript carries (tool output, reasoning, response text, provider error text) is gone.
+
+const ROOT = "ses-root";
+const CHILD = "ses-child";
+
+const BIG = "synthetic payload ".repeat(50);
+
+function tokens(input: number): TokenUsageInfo {
+  return makeTokens({ input, output: 5, reasoning: 2, cacheRead: 3, cacheWrite: 1 });
+}
+
+/** One family's raw transcripts: a root with a busy transcript and one child. */
+function family(): ReadonlyMap<string, readonly SessionMessageInfo[]> {
+  const root: SessionMessageInfo[] = [
+    makeUser(10, "Port the view @src/a.ts", { displayText: "Port the view" }),
+    makeSynthetic({ created: 15, text: BIG }),
+    makeAssistant({
+      id: "msg-root-1",
+      created: 20,
+      completed: 30,
+      tokens: tokens(100),
+      cost: 0,
+      content: [
+        makeTool({
+          id: "call-1",
+          name: "subagent",
+          status: "completed",
+          input: { agent: "designer", description: "Draw it" },
+          metadata: { sessionID: CHILD },
+          text: BIG,
+        }),
+        makeTool({ id: "call-2", name: "read", status: "completed", input: { filePath: "a" } }),
+      ],
+    }),
+    makeCompactionCompleted({ created: 35, tokens: tokens(7), cost: 0.5 }),
+    makeIdle("succeeded", undefined, 40),
+    makeAssistant({
+      id: "msg-root-2",
+      created: 50,
+      tokens: tokens(20),
+      error: makeError(BIG, "rate", 429),
+      retry: { attempt: 2, at: 55, error: makeError(BIG, "rate", 429) },
+      content: [
+        { type: "text", text: BIG },
+        { type: "reasoning", text: BIG, time: { created: 51, completed: 52 } },
+        makeTool({
+          id: "call-3",
+          name: "shell",
+          status: "running",
+          input: {
+            command: "pnpm test",
+            description: "Run the tests",
+            filePath: "src/a.ts",
+            url: "https://example.com/page",
+            name: "the-skill",
+            agent: "build",
+            subagent_type: "explore",
+          },
+          metadata: { sessionID: CHILD, other: BIG },
+        }),
+        makeTool({ id: "call-4", name: "webfetch", status: "streaming", text: BIG }),
+      ],
+    }),
+  ];
+  const child: SessionMessageInfo[] = [
+    makeUser(60, "Do the part"),
+    makeAssistant({
+      id: "msg-child-1",
+      created: 70,
+      completed: 80,
+      tokens: tokens(30),
+      cost: 0.25,
+      content: [
+        makeTool({ id: "call-5", name: "read", status: "error", text: BIG }),
+        { type: "text", text: BIG },
+      ],
+    }),
+    makeCompactionRunning(85),
+    makeIdle("failed", makeError(BIG, "boom", 500), 90),
+  ];
+  return new Map([
+    [ROOT, root],
+    [CHILD, child],
+  ]);
+}
+
+/** One read adapter over a family's transcripts, every catalog at one folder. */
+function readData(transcripts: ReadonlyMap<string, readonly SessionMessageInfo[]>): FleetReadData {
+  const sessions = new Map([
+    [ROOT, makeSession({ id: ROOT, title: "Root", agent: "build", created: 1 })],
+    [
+      CHILD,
+      makeSession({ id: CHILD, parentID: ROOT, title: "Child", agent: "explore", created: 2 }),
+    ],
+  ]);
+  return {
+    session: {
+      get: (id) => sessions.get(id),
+      root: () => ROOT,
+      family: () => [ROOT, CHILD],
+      cost: (id) => sessions.get(id)?.cost ?? 0,
+      status: (id) => (id === ROOT ? "running" : "idle"),
+      message: { list: (id) => transcripts.get(id) ?? [] },
+      permission: { list: () => [] },
+      form: { list: () => [] },
+    },
+    location: {
+      agent: {
+        list: () => [
+          makeAgent({ id: "build", name: "Build" }),
+          makeAgent({ id: "explore", name: "Explore" }),
+        ],
+      },
+      model: {
+        list: () => [makeModel({ id: "claude", providerID: "anthropic", contextLimit: 100_000 })],
+      },
+      provider: { list: () => [makeProvider({ id: "anthropic", name: "Anthropic" })] },
+    },
+  };
+}
+
+const prices = { anthropic: { models: { claude: { cost: { input: 3, output: 15 } } } } };
+
+function views(transcripts: ReadonlyMap<string, readonly SessionMessageInfo[]>) {
+  const data = readData(transcripts);
+  const root = data.session.get(ROOT);
+  const child = data.session.get(CHILD);
+  if (root === undefined || child === undefined) throw new Error("the fixture lost a session");
+  const fleet = buildFleetRead({
+    data,
+    root,
+    children: [child],
+    descendants: [],
+    currentID: ROOT,
+    connected: true,
+    complete: true,
+    lines: () => undefined,
+    prices,
+  });
+  const lanes = buildLanesRead({ data, root, children: [child] }, fleet);
+  return { fleet, lanes };
+}
+
+describe("slimMessage", () => {
+  it("derives the same fleet and lanes as the whole messages do", () => {
+    const whole = family();
+    const slimmed = new Map(
+      [...whole].map(([id, list]) => [id, list.map((message) => slimMessage(message))]),
+    );
+
+    expect(views(slimmed)).toEqual(views(whole));
+  });
+
+  it("keeps no tool output, reasoning, response or provider error text", () => {
+    const slimmed = [...family().values()].flat().map((message) => slimMessage(message));
+    const kept = JSON.stringify(slimmed);
+    expect(kept).not.toContain("synthetic payload");
+    // Nothing is dropped either: every id and type survives, so the paging still anchors.
+    const whole = [...family().values()].flat();
+    expect(slimmed.map((message) => [message.id, message.type])).toEqual(
+      whole.map((message) => [message.id, message.type]),
+    );
+  });
+
+  it("keeps the prompt a user message shows, attachments already folded in", () => {
+    const slimmed = slimMessage(
+      makeUser(10, "Port the view @src/a.ts", { displayText: "Port the view" }),
+    );
+    expect(slimmed).toStrictEqual({
+      id: "msg-user-10",
+      type: "user",
+      time: { created: 10 },
+      text: "Port the view",
+    });
+  });
+
+  it("keeps an open message's parts in order and a completed message's last one", () => {
+    const open = slimMessage(
+      makeAssistant({
+        id: "msg-open",
+        created: 1,
+        content: [
+          { type: "text", text: BIG },
+          { type: "reasoning", text: BIG, time: { created: 2, completed: 3 } },
+          makeTool({ id: "tool-a", name: "read", text: BIG }),
+        ],
+      }),
+    );
+    if (open.type !== "assistant") throw new Error("the fixture is not an assistant");
+    expect(open.content.map((part) => (part.type === "tool" ? part.id : part.type))).toEqual([
+      "text",
+      "reasoning",
+      "tool-a",
+    ]);
+
+    const done = slimMessage(
+      makeAssistant({
+        id: "msg-done",
+        created: 1,
+        completed: 2,
+        content: [
+          makeTool({ id: "tool-b", name: "read" }),
+          makeTool({ id: "tool-c", name: "subagent", metadata: { sessionID: CHILD } }),
+          { type: "text", text: BIG },
+        ],
+      }),
+    );
+    if (done.type !== "assistant") throw new Error("the fixture is not an assistant");
+    // The subagent call draws the handoff, the last part words the activity line: the plain
+    // tool in between is read by nothing once the message is complete.
+    expect(done.content.map((part) => (part.type === "tool" ? part.id : part.type))).toEqual([
+      "tool-c",
+      "text",
+    ]);
+  });
+
+  it("keeps a completed tool state's own fields but not its content", () => {
+    const raw = makeTool({
+      id: "tool-d",
+      name: "read",
+      status: "completed",
+      input: { filePath: "src/a.ts", query: BIG },
+      metadata: { sessionID: CHILD, other: BIG },
+      text: BIG,
+    });
+    const slimmed = slimMessage(
+      makeAssistant({ id: "msg-done", created: 1, completed: 2, content: [raw] }),
+    );
+    if (slimmed.type !== "assistant") throw new Error("the fixture is not an assistant");
+    const part = slimmed.content[0];
+    if (part === undefined || part.type !== "tool") throw new Error("the tool was dropped");
+    expect(part.state.status).toBe("completed");
+    if (part.state.status !== "completed") throw new Error("the state was widened");
+    // A settled part keeps no command words (only a running one is worded) and no content.
+    expect(part.state.input).toEqual({});
+    expect(part.state.metadata).toEqual({ sessionID: CHILD });
+    expect(part.state.content).toHaveLength(1);
+    expect(JSON.stringify(part.state)).not.toContain("synthetic payload");
+  });
+});

@@ -16,6 +16,7 @@ export * from "./model/format";
 export * from "./model/lane-geometry";
 export * from "./model/lanes";
 export * from "./model/lines";
+export * from "./model/memo";
 export * from "./model/pill";
 export * from "./model/pricing";
 export * from "./model/prompt";
@@ -23,6 +24,7 @@ export * from "./model/provider-mark";
 export * from "./model/status";
 export * from "./model/status-words";
 export * from "./model/tool-state";
+export * from "./model/transcript";
 export * from "./model/usage";
 export * from "./data/read";
 
