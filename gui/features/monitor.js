@@ -60,9 +60,16 @@ const GRACE_SECONDS = 0.25;
 const READOUT_KEYS = ["Enter"];
 
 // The readout's measurements: 8 points between the CPU and memory figures, 4 between a figure and
-// its name, and the button's own padding (DESIGN.md:443-447).
+// its name, the button's own padding and 0.2.2's 4 pt corner radius (styles.css `.bn-rm__button`).
 // A frame stacks its children vertically unless it names a direction.
-const READOUT = Object.freeze({ direction: "row", gap: 8, align: "center", px: 6, py: 6 });
+const READOUT = Object.freeze({
+  direction: "row",
+  gap: 8,
+  align: "center",
+  px: 6,
+  py: 6,
+  radius: 4,
+});
 const METRIC = Object.freeze({ gap: 4, align: "center" });
 const MARK = Object.freeze({ size: 12, color: "icon-weak" });
 const FIGURE = Object.freeze({ size: 13, weight: 530, color: "text-chrome", tabular: true });

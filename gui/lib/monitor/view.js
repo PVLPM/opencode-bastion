@@ -442,6 +442,8 @@ function groupNode(ui, group, tree) {
       gap: COLUMN_GAP,
       h: 22,
       px: 2,
+      // 0.2.2's `.bn-rm__group` corner radius, so the hover and open fills are rounded.
+      radius: 4,
       hover: "surface-hover",
       press: "surface-press",
       selected: open,
