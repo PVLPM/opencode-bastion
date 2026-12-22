@@ -82,14 +82,24 @@ export function seriesPeak(values: readonly (number | undefined)[]): number {
   return peak;
 }
 
+/** The CPU peak's value alone, for a scale that labels only the number. */
+export function peakValue(values: readonly (number | undefined)[]): string {
+  return formatCpu(seriesPeak(values));
+}
+
 /** The CPU scale caption both UIs show; a zero peak says so instead of inventing a range. */
 export function peakLabel(values: readonly (number | undefined)[]): string {
-  return `peak ${formatCpu(seriesPeak(values))}`;
+  return `peak ${peakValue(values)}`;
+}
+
+/** The RAM peak's value alone; bytes are formatted like every other memory value. */
+export function memoryPeakValue(values: readonly (number | undefined)[]): string {
+  return formatMemory(seriesPeak(values));
 }
 
 /** The RAM scale caption; bytes are formatted like every other memory value. */
 export function memoryPeakLabel(values: readonly (number | undefined)[]): string {
-  return `peak ${formatMemory(seriesPeak(values))}`;
+  return `peak ${memoryPeakValue(values)}`;
 }
 
 /** One SVG path per run of known values; an unknown sample breaks the line. */

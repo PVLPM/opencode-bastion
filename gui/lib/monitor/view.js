@@ -18,8 +18,10 @@ const {
   chartSegments,
   formatSystem,
   memoryPeakLabel,
+  memoryPeakValue,
   memorySeries,
   peakLabel,
+  peakValue,
   splitPid,
   windowSeries,
 } = monitor;
@@ -88,7 +90,7 @@ const COLUMN_GAP = 6;
 /**
  * How much room one character of the scale takes at 11 pt. The contract offers no text
  * measurement, so the column is derived from the longest label's length; 6.4 over-reserves
- * rather than clipping a peak like `peak 1.2 GB`.
+ * rather than clipping a value like `1.2 GB`.
  */
 const SCALE_CHAR = 6.4;
 
@@ -196,17 +198,18 @@ function scaleWidth(labels) {
  * one path per run draws exactly one polyline per run.
  *
  * The scale is its own column on the 34 pt plot row only, as 0.2.2's `grid-row: 2` had it; the
- * title sits above the plot, not beside the scale.
+ * title sits above the plot, not beside the scale. The scale shows the value alone; `label` is
+ * the canvas's accessible name, and it keeps the word "peak".
  *
  * @param {UiLibrary} ui
  * @param {string} title
  * @param {readonly (number | undefined)[]} values
- * @param {string} peak
+ * @param {string} scaleText the peak's value, as the scale draws it
  * @param {string} label
  * @param {number} scale
  * @returns {UiNode}
  */
-function plot(ui, title, values, peak, label, scale) {
+function plot(ui, title, values, scaleText, label, scale) {
   /** @type {CanvasOp[]} */
   const ops = [
     // Inset by one point: a rule on the canvas edge loses half its width to the clip. The grid is
@@ -255,7 +258,7 @@ function plot(ui, title, values, peak, label, scale) {
     ]),
     ui.row({ key: `graph-${title}`, gap: COLUMN_GAP, align: "stretch" }, [
       ui.col({ key: `scale-${title}`, w: scale, h: HEIGHT, justify: "between" }, [
-        ui.text(peak, SCALE, { key: "peak" }),
+        ui.text(scaleText, SCALE, { key: "peak" }),
         ui.text("0", SCALE, { key: "zero" }),
       ]),
       ui.canvas(drawing),
@@ -503,7 +506,7 @@ function buildView(ui, state) {
   };
   const cpu = windowSeries(state.history);
   const ram = memorySeries(state.history);
-  const scale = scaleWidth([peakLabel(cpu), memoryPeakLabel(ram), "0"]);
+  const scale = scaleWidth([peakValue(cpu), memoryPeakValue(ram), "0"]);
   const allOpen = everyGroupExpanded(groups, state.expanded);
   const allLabel = allOpen ? "Collapse all groups" : "Expand all groups";
   return ui.box(
@@ -522,7 +525,7 @@ function buildView(ui, state) {
             ui,
             "CPU",
             cpu,
-            peakLabel(cpu),
+            peakValue(cpu),
             `CPU over the last 60 seconds, ${peakLabel(cpu)}`,
             scale,
           ),
@@ -531,7 +534,7 @@ function buildView(ui, state) {
               ui,
               "RAM",
               ram,
-              memoryPeakLabel(ram),
+              memoryPeakValue(ram),
               `RAM over the last 60 seconds, ${memoryPeakLabel(ram)}`,
               scale,
             ),
