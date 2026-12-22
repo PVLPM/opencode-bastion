@@ -1396,6 +1396,30 @@ describe("the versioned reads", () => {
   });
 });
 
+describe("the location catalogs", () => {
+  it.each([
+    "model",
+    "agent",
+    "provider",
+  ] as const)("re-reads the %s catalog a starting server answered empty, once it is announced", async (catalog) => {
+    const path = `/api/${catalog}?location[directory]=%2Fwork`;
+    const { host, data, settle } = setup({
+      ...grandchildFamily(),
+      seed: (stub) => stub.answer(path, { data: [] }),
+    });
+    data.start();
+    await settle();
+    const list = () => data.location[catalog].list({ directory: "/work" });
+    expect(list()).toEqual([]);
+
+    const filled = [{ id: "one", name: "One" }];
+    host.answer(path, { data: filled });
+    expect(list()).toEqual([]);
+    host.emit(`${catalog}.updated`);
+    expect(list()).toEqual(filled);
+  });
+});
+
 describe("the records the model reads", () => {
   it("hands the bundle the raw token counts, and sums nothing itself", async () => {
     const tokens = { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } };

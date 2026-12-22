@@ -406,6 +406,8 @@ export interface StubHost {
   readonly answer: (path: string, json: Json) => void;
   /** Makes one path refuse its read, as a rejected range or an unknown session does. */
   readonly refuse: (path: string) => void;
+  /** Leaves new `Server.Resource` reads loading, each still carrying its path's last answer. */
+  readonly holdResources: (on: boolean) => void;
   /** Every `Server.RequestAsync` path, in order. */
   readonly requests: () => ReadonlyArray<string>;
   /**
@@ -512,6 +514,8 @@ export function createStubHost(options: StubOptions): StubHost {
   const stored2 = new Map<string, { value: Json; version: number; signal: StubSignal<Json> }>();
   /** The host caches a read until its version moves, so a second identical read costs nothing. */
   const cached = new Map<string, StubResource>();
+  const lastAnswers = new Map<string, Json | undefined>();
+  let holdingResources = false;
   let shown = options.visible ?? true;
   let reducedMotion = options.reducedMotion ?? false;
   let windows = options.hostWindows ?? 1;
@@ -681,6 +685,7 @@ export function createStubHost(options: StubOptions): StubHost {
       const key = `${path}|${String(version)}`;
       const known = cached.get(key);
       if (known !== undefined) return known;
+      if (holdingResources) return { status: "loading", json: lastAnswers.get(path) };
       readLog.push({ path, version });
       // A resource read is a GET of its path, and a cache hit made no request at all.
       askedMethods.push("GET");
@@ -693,6 +698,7 @@ export function createStubHost(options: StubOptions): StubHost {
             return { status: "error", json: undefined };
           })();
       cached.set(key, answer);
+      lastAnswers.set(path, answer.json);
       return answer;
     },
     Invalidate: (prefix) => {
@@ -889,6 +895,9 @@ export function createStubHost(options: StubOptions): StubHost {
       emit(SETTINGS_CHANGED, settings);
     },
     emit,
+    holdResources: (on) => {
+      holdingResources = on;
+    },
     subscriptions: () => listeners.map((listener) => ({ prefix: listener.prefix })),
     answer: (path, json) => {
       answers.set(path, json);

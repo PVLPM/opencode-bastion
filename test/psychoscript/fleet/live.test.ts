@@ -354,6 +354,11 @@ function lastPart(harness: Harness): SessionMessageAssistant["content"][number] 
   return content[content.length - 1];
 }
 
+/** How many listeners the live layer holds; the data adapter has its own, for the catalogs. */
+function sessionSubscriptions(harness: Harness): number {
+  return harness.host.subscriptions().filter((entry) => entry.prefix === "session.").length;
+}
+
 describe("the live layer", () => {
   it("carries the part the activity line reads, through started, called and success", async () => {
     const harness = await started({
@@ -790,13 +795,13 @@ describe("the live layer", () => {
     harness.host.connected.fire(false);
     expect(subagentCalls(messages(harness)).size).toBe(0);
     // A gap invalidates state, not wiring (§3.4.4): the one listener is still there.
-    expect(harness.host.subscriptions().map((entry) => entry.prefix)).toStrictEqual(["session."]);
+    expect(sessionSubscriptions(harness)).toBe(1);
 
     harness.host.connected.fire(true);
     harness.deliver([startedEvent()]);
     // After a reconnect the first delivery is a batch even when it carries one event.
     expect(harness.beams).toStrictEqual([]);
-    expect(harness.host.subscriptions().length).toBe(1);
+    expect(sessionSubscriptions(harness)).toBe(1);
   });
 
   it("drops the projection when the route names another family", async () => {
@@ -824,7 +829,7 @@ describe("the live layer", () => {
     expect(contentOf(harness)).toStrictEqual([]);
 
     // One subscription, whatever the route did.
-    expect(harness.host.subscriptions().length).toBe(1);
+    expect(sessionSubscriptions(harness)).toBe(1);
   });
 
   it("adds no value of its own: with no event, the seam is the adapter's own view", async () => {

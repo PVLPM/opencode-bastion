@@ -46,6 +46,12 @@ const HOLDERS = "fleet.holders.v1";
 const SESSION_PREFIX = "/api/session";
 
 /**
+ * The server's own word that a location's catalog changed. A server that is still starting answers
+ * every catalog empty and announces each once filled, and `Models.Changed` speaks for the models only.
+ */
+const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
+
+/**
  * @typedef {Readonly<{ directory: string }>} PublicLocation
  * @typedef {Readonly<{ id: string, providerID: string, variant: string | undefined }>} ModelRef
  * @typedef {Readonly<{ input: number, output: number, reasoning: number,
@@ -159,6 +165,7 @@ const SESSION_PREFIX = "/api/session";
  *   changed: Redraw,
  *   panel: (active: boolean) => void,
  *   refresh: (sessionID: string) => void,
+ *   landed: () => number,
  *   family: () => Family | undefined,
  *   root: () => string | null,
  *   diff: (sessionID: string, range: DiffRange | undefined) => readonly ChangedFile[] | undefined,
@@ -301,6 +308,16 @@ function createFleetData(ctx, spawn) {
   /** Versions folded into every resource key: a reconnect and a catalog change move them (§3.3). */
   let epoch = 0;
   let catalogVersion = 0;
+
+  /**
+   * The cached reads whose answer was still on its way when a build asked, path to version, and how
+   * many have landed since. The host redraws the window when one lands but moves no version of ours,
+   * so a memoized view would keep what it drew without the answer.
+   *
+   * @type {Map<string, MemoVersion>}
+   */
+  const awaited = new Map();
+  let landings = 0;
 
   /** The gate's own two inputs, and the connection the reads need (rule 1). */
   let panelActive = false;
@@ -628,6 +645,20 @@ function createFleetData(ctx, spawn) {
   }
 
   /**
+   * One cached read, remembered while its answer is on its way (see `awaited`).
+   *
+   * @param {string} path
+   * @param {MemoVersion} version
+   * @returns {Resource}
+   */
+  function readAt(path, version) {
+    const answer = Server.Resource(path, version);
+    if (answer.status === "loading") awaited.set(path, version);
+    else awaited.delete(path);
+    return answer;
+  }
+
+  /**
    * One `{data: [...]}` read keyed by a version, or undefined while it loads or when the server
    * refused it. No version, no call: a read without one would be cached for the window's life.
    *
@@ -638,11 +669,10 @@ function createFleetData(ctx, spawn) {
    */
   function listAt(path, version) {
     if (version === undefined || version === null) return undefined;
-    const answer = Server.Resource(path, version);
+    const answer = readAt(path, version);
     if (answer.status !== "ready") return undefined;
     // SAFETY: every list route read through here answers `{ data: [...] }`: permissions
-    // (permission.ts:118-121), forms (session.ts:901-904), diffs (session.ts:683-697) and the
-    // location-scoped catalogs (location.ts:34-36).
+    // (permission.ts:118-121), forms (session.ts:901-904) and diffs (session.ts:683-697).
     /** @type {Readonly<{ data: readonly T[] }> | undefined} */
     const body = answer.json;
     return body === undefined ? undefined : body.data;
@@ -667,7 +697,7 @@ function createFleetData(ctx, spawn) {
     const path =
       SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/message?limit=1&order=desc";
     const held = entries.get(sessionID);
-    const answer = Server.Resource(path, epoch + ":" + (held?.newest?.id ?? ""));
+    const answer = readAt(path, epoch + ":" + (held?.newest?.id ?? ""));
     if (answer.status !== "ready") return undefined;
     // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`, newest first
     // (protocol message.ts:29-31, 105-115).
@@ -680,7 +710,8 @@ function createFleetData(ctx, spawn) {
   /**
    * One location-scoped catalog read, keyed by the catalog's own version. Those groups answer
    * `{location, data}` and select the location through the query, which is the one selector the
-   * contract's resource options do not carry (§3.2).
+   * contract's resource options do not carry (§3.2). While a newer answer is on its way the host still
+   * carries the last one, and a name it gave stays better than the raw id.
    *
    * @template T
    * @param {string} path
@@ -693,7 +724,12 @@ function createFleetData(ctx, spawn) {
     const directory = directoryOf(location);
     if (directory === undefined) return undefined;
     const query = "?location[directory]=" + encodeURIComponent(directory);
-    return listAt(path + query, epoch + ":catalog:" + catalogVersion);
+    const answer = readAt(path + query, epoch + ":catalog:" + catalogVersion);
+    if (answer.status === "error") return undefined;
+    // SAFETY: the location-scoped catalogs answer `{ data: [...] }` (location.ts:34-36).
+    /** @type {Readonly<{ data: readonly T[] }> | undefined} */
+    const body = answer.json;
+    return body?.data;
   }
 
   /**
@@ -1189,10 +1225,12 @@ function createFleetData(ctx, spawn) {
       if (rootID !== null) readFamilyOf(rootID);
       pump();
     });
-    Models.Changed.Connect(() => {
+    const recatalog = () => {
       catalogVersion += 1;
       changed.Fire();
-    });
+    };
+    Models.Changed.Connect(recatalog);
+    for (const type of CATALOG_EVENTS) Server.OnEvent(type).Connect(recatalog);
     Server.Connected.Connect((up) => reconnect(up));
     App.VisibilityChanged.Connect((shown) => {
       visible = shown;
@@ -1207,6 +1245,7 @@ function createFleetData(ctx, spawn) {
       nested = new Map();
       meta.clear();
       entries.clear();
+      awaited.clear();
     });
     route(routed);
     pump();
@@ -1222,6 +1261,18 @@ function createFleetData(ctx, spawn) {
      * @returns {string | null}
      */
     root: () => rootID,
+    /**
+     * How many awaited reads have landed: part of a memoized view's version. It asks again only for
+     * the reads still on their way, so a settled view costs no read.
+     *
+     * @returns {number}
+     */
+    landed() {
+      for (const [path, version] of [...awaited]) {
+        if (readAt(path, version).status !== "loading") landings += 1;
+      }
+      return landings;
+    },
     /**
      * The panel's own `PanelProps.active`: the tab is selected, which is one of the gate's two inputs.
      *

@@ -724,7 +724,7 @@ function register(ctx, deps) {
       const width = props.width;
       // Every input the frame reads is either in this version or read inside the build below.
       // Hidden renders never evaluate any of them afresh; showing takes one new version once.
-      const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
+      const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${live.fleet.landed()}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
       seenFrame = version;
       return view.Memo(MEMO, version, () => {
         const now = System.Now();

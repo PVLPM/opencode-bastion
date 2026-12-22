@@ -77,7 +77,8 @@ code navigation. Each worktree keeps its own local index:
   1.22, whose `SessionsService` offers only Get/List/Routed/Open and no message
   store (opencode.d.ts:12252-12273): `gui/lib/fleet/live.js` subscribes once with
   `Server.OnEvent` to project the session events the host sends, and
-  `gui/lib/fleet/data.js` pages each transcript with `Server.RequestAsync`,
+  `gui/lib/fleet/data.js` re-reads a location catalog when the server announces
+  it changed and pages each transcript with `Server.RequestAsync`,
   keeping the pages in `Store.Memory("fleet.history.v1.<server>|<session>")`.
   That entry copies nothing the store syncs, because no messages are synced. It
   has no TTL, timer, polling loop or size cap: a walk ends at the gate, the route

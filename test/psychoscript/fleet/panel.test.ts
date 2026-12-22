@@ -254,6 +254,36 @@ describe("the Agent Fleet panel", () => {
     expect(keys).toEqual(expect.arrayContaining(rows));
   });
 
+  it("draws the model's name when its catalog lands after the first frame", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      seedDetailsFamily,
+    );
+    const { host } = mounted;
+    host.holdResources(true);
+    await draw(mounted);
+    expect(texts(mounted.render())).toContain("claude");
+
+    // The host redraws the window when the answer lands, and nothing else changes with it.
+    host.holdResources(false);
+    expect(texts(mounted.render())).toContain("Claude");
+    const settled = host.resourceReads().length;
+    const builds = mounted.panelBuilds();
+    mounted.render();
+    expect(host.resourceReads().length).toBe(settled);
+    expect(mounted.panelBuilds()).toBe(builds);
+
+    // A refresh keeps the name while its answer is on the way.
+    host.holdResources(true);
+    host.emit("model.updated");
+    expect(texts(mounted.render())).toContain("Claude");
+  });
+
   it("carries the active time scale's hint on the scale control", async () => {
     const mounted = start(
       {
