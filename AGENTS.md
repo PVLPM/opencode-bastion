@@ -129,6 +129,12 @@ code navigation. Each worktree keeps its own local index:
   it carries no stylesheet and no `bn-` classes. Do not patch host components or
   global selectors. The 0.2.2 Solid GUI's `bn-` CSS rules live on
   `legacy-0.2.x` (tag `v0.2.2`) and are not current code.
+- A long family costs what is in view, not its length: the card list is the
+  host's `ui.virtualList`, built from the rows in view, and the Lanes region
+  builds only the lanes, blocks, ticks and connector segments its plot window
+  can show. A virtual list is never returned as a `view.Memo` root: the memo
+  assigns its root node its own key, which loses the host's `scrollToIndex`
+  tracking, so wrap it in a container.
 - Timing is demand-driven: Agent Fleet's one-second clock runs only while a
   member is running or waiting, and file diffs refresh from a session's latest
   completed turn unless it explicitly reports no changed files. Resource Monitor
