@@ -145,6 +145,19 @@ function nameable(providerID) {
 }
 
 /**
+ * One member's wanted ids, remembered while its records, model and location are the same. A walk
+ * re-pages one session at a time, so the other members' answers cannot have changed.
+ *
+ * @typedef {Readonly<{
+ *   records: readonly unknown[],
+ *   modelID: string | undefined,
+ *   providerID: string | undefined,
+ *   directory: string,
+ *   ids: readonly string[],
+ * }>} WantedMemo
+ */
+
+/**
  * The ids one family is asked for: for every member, exactly the providers its tariff resolution may
  * read (`tariffProviders`) — its own, and the canonical one a billing alias or a gateway's model
  * resolves to — plus the same for the model each usage record names, because the estimate prices a
@@ -155,32 +168,55 @@ function nameable(providerID) {
  * RPC could not name, and models.dev publishes no such id, so a whole table has no entry for it
  * either and that route prices exactly as it did from that table.
  *
+ * `remembered` is the caller's per-member memo: with it, a member whose records, model and location
+ * hold keeps its answer instead of walking every record again.
+ *
  * @param {FleetReadData} data
  * @param {Members} members
+ * @param {Map<string, WantedMemo>} [remembered]
  * @returns {string[]}
  */
-function wantedProviders(data, members) {
+function wantedProviders(data, members, remembered) {
   if (!needsEstimate(data, members)) return [];
   /** This call's route lookups: each location's catalog is read once, not once per record. */
   const route = modelRoutes(data);
   /** @type {Set<string>} */
   const wanted = new Set();
-  /**
-   * Every id `resolveTariff` may read for one route at `location`, when the RPC would name it.
-   *
-   * @param {Parameters<typeof route>[0]} location
-   * @param {Parameters<typeof route>[1]} ref
-   */
-  function want(location, ref) {
-    for (const providerID of tariffProviders(ref, route(location, ref))) {
-      if (nameable(providerID)) wanted.add(providerID);
-    }
-  }
   for (const member of members) {
+    const records = usageRecords(data.session.message.list(member.id));
+    const modelID = member.model?.id;
+    const providerID = member.model?.providerID;
+    const directory = member.location.directory;
+    const held = remembered?.get(member.id);
+    if (
+      held !== undefined &&
+      held.records === records &&
+      held.modelID === modelID &&
+      held.providerID === providerID &&
+      held.directory === directory
+    ) {
+      for (const id of held.ids) wanted.add(id);
+      continue;
+    }
+    /** @type {Set<string>} */
+    const own = new Set();
+    /**
+     * Every id `resolveTariff` may read for one route at `location`, when the RPC would name it.
+     *
+     * @param {Parameters<typeof route>[0]} location
+     * @param {Parameters<typeof route>[1]} ref
+     */
+    function want(location, ref) {
+      for (const entry of tariffProviders(ref, route(location, ref))) {
+        if (nameable(entry)) own.add(entry);
+      }
+    }
     if (member.model !== undefined) want(member.location, member.model);
-    for (const record of usageRecords(data.session.message.list(member.id))) {
+    for (const record of records) {
       if (record.model !== undefined) want(member.location, record.model);
     }
+    for (const id of own) wanted.add(id);
+    remembered?.set(member.id, { records, modelID, providerID, directory, ids: [...own] });
   }
   return [...wanted].sort();
 }
@@ -265,6 +301,9 @@ function createFleetPrices(options) {
    * @type {PriceTable}
    */
   const local = {};
+  /** Each member's wanted provider ids, while its records, model and location hold. */
+  /** @type {Map<string, WantedMemo>} */
+  const wants = new Map();
 
   /**
    * Files one call's answer: every provider its body answered takes an entry here and in the shared
@@ -307,7 +346,7 @@ function createFleetPrices(options) {
      * @returns {PriceTable | undefined}
      */
     prices(data, members) {
-      const wanted = wantedProviders(data, members);
+      const wanted = wantedProviders(data, members, wants);
       // The RPC refuses a list shorter than one id, and a family with nothing to price has no id to
       // name: it is never asked, and nothing is recorded for it. The one id `wantedProviders` drops —
       // one the RPC could not name — is not wanted at all, so it neither blocks a table nor prices.
