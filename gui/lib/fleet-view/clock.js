@@ -4,7 +4,7 @@
 //
 // Everything is injected — the scheduler, its cancel and the redraw — so a plain Node test drives it
 // with a fake `task` and `features/fleet.js` binds it to `task.delay` / `task.cancel`. Nothing here
-// reads the wall clock: the redraw reads `System.Now()` itself.
+// reads the wall clock: the redraw's fire reads `System.Now()` itself, outside the render.
 
 /**
  * The four conditions of the wake, as the panel's render reads them: the module on, the panel's

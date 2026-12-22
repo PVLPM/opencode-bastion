@@ -390,6 +390,10 @@ export interface StubHost {
   readonly rpcCalls: () => ReadonlyArray<Readonly<{ method: string; input: Json | undefined }>>;
   /** Moves `System.Now()` to `ms`: the test's own passage of time. */
   readonly setNow: (ms: number) => void;
+  /** The instant `System.Now()` answers now, without reading it. */
+  readonly now: () => number;
+  /** How many times the script has read `System.Now()`. */
+  readonly nowReads: () => number;
   /** Sets what `Layout.Narrow()` answers from now on. */
   readonly setNarrow: (on: boolean) => void;
   /** How many `settings.get` calls reached the server. */
@@ -472,6 +476,8 @@ export function createStubHost(options: StubOptions): StubHost {
   const platform: Platform = options.platform ?? "linux";
   let narrow = options.narrow ?? false;
   let nowMs = options.now ?? Date.now();
+  /** How many times the script read `System.Now()`: the host's clock is a reactive read. */
+  let nowReads = 0;
   const openedTabs: string[] = [];
   const openedPanels: Array<Readonly<{ panelId: string; sessionId: string | undefined }>> = [];
   const focusedKeys: string[] = [];
@@ -728,7 +734,10 @@ export function createStubHost(options: StubOptions): StubHost {
       serial += 1;
       return `token-${serial}`;
     },
-    Now: () => nowMs,
+    Now: () => {
+      nowReads += 1;
+      return nowMs;
+    },
   };
 
   const TabsService: TabsService = {
@@ -858,6 +867,8 @@ export function createStubHost(options: StubOptions): StubHost {
     setNow: (ms) => {
       nowMs = ms;
     },
+    now: () => nowMs,
+    nowReads: () => nowReads,
     setNarrow: (on) => {
       narrow = on;
     },

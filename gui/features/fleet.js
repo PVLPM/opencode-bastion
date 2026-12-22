@@ -25,7 +25,13 @@ const { splitDeps } = require("../lib/deps");
 const { attachPill } = require("../lib/fleet/attach");
 const { createFrameLoop } = require("../lib/fleet/beams");
 const { buildCard } = require("../lib/fleet/card");
-const { childRow, groupRow, rootRow, wireLayout } = require("../lib/fleet/connections");
+const {
+  CARD_HEIGHT,
+  childRow,
+  groupRow,
+  rootRow,
+  wireLayout,
+} = require("../lib/fleet/connections");
 const { createFleetData } = require("../lib/fleet/data");
 const { createFleetLive } = require("../lib/fleet/live");
 const { createFleetPrices } = require("../lib/fleet/prices");
@@ -69,6 +75,13 @@ const {
 const PANEL_ID = "fleet";
 const MEMO = "fleet-panel";
 
+/**
+ * The price table's stand-in while none is known. An absent table is a state too: every member's
+ * price is remembered while the table stays absent and recomputed the build it arrives, so a
+ * family with no estimate yet does not re-price itself on every redraw.
+ */
+const NO_PRICE_TABLE = Object.freeze({});
+
 /** The card list's bleed back to the panel's edges: the panel pads 12, the list re-adds it. */
 const LIST_BLEED = 12;
 /** What a card's content loses from the pane's width: the panel's padding and the card's own. */
@@ -82,6 +95,13 @@ const DETAILS = "fleet.details";
 // Frozen node styles: the host decodes a frozen props object once and copies the node after that
 // (api.md UiLayoutProps), so every node that shares a style shares this object.
 const PANEL = Object.freeze({ h: "full", gap: 0, px: 12, pt: 6, pb: 0 });
+/**
+ * The card list's frame. The list must not be the root of its `view.Memo`: the host assigns a
+ * memo's root node its own key, and `ui.virtualList` tracks `scrollToIndex` per key, so a list
+ * returned as the root never scrolls. The host wraps its own list in a col for the same reason,
+ * and this col is what the memo's key lands on.
+ */
+const LIST_FRAME = Object.freeze({ w: "full", grow: 1, minH: 0, shrink: false });
 const EMPTY = Object.freeze({ size: 12, color: "text-muted", px: 2, pt: 6 });
 const HEAD = Object.freeze({
   direction: "row",
@@ -108,16 +128,6 @@ const NEEDS = Object.freeze({
 });
 const NEEDS_DOT = Object.freeze({ w: 7, h: 7, radius: 3.5, fill: "status-warning" });
 const NEEDS_TEXT = Object.freeze({ size: 12, weight: 530, color: "status-warning" });
-const LIST = Object.freeze({
-  gap: 6,
-  mx: -LIST_BLEED,
-  px: LIST_BLEED,
-  py: 2,
-  pb: 12,
-  grow: 1,
-  scrollY: true,
-});
-const BRANCH = Object.freeze({ gap: 6, pl: BRANCH_INDENT });
 const GROUP = Object.freeze({ gap: 6, align: "center", h: 18, pt: 2, pl: 2 });
 const GROUP_NAME = Object.freeze({ size: 11, weight: 530, color: "text-muted" });
 const GROUP_COUNT = Object.freeze({ size: 11, color: "text-muted" });
@@ -239,8 +249,121 @@ function memoNode(view, key, version, build) {
 }
 
 /**
+ * One card row: its stable key, the version that decides whether it is built again, and what it
+ * draws. Rows are what the virtual list windows; the card itself is built only for a row the host
+ * asks for.
+ *
+ * @typedef {Readonly<{
+ *   key: string,
+ *   version: string,
+ *   member: FleetView["root"] | undefined,
+ *   index: number,
+ *   wire: import("../lib/fleet/connections.js").WireRow | undefined,
+ *   group: boolean,
+ * }>} CardRow
+ */
+
+/**
+ * The card list's rows, in draw order: the root, the active children, the finished group and the
+ * finished children. Pure: it reads the members' versions and beam markers and builds no node, so
+ * a test can ask what a family of any size would list.
+ *
+ * @param {FleetView} fleet
+ * @param {Readonly<{
+ *   versions: ReadonlyMap<string, string>,
+ *   beams: readonly Readonly<{ id: string, sessionID: string, direction: "out" | "in", elapsed: number }>[],
+ *   beamProgress: (id: string) => number | undefined,
+ *   beamOpacity: (id: string) => number | undefined,
+ *   detailsOpen: (sessionID: string) => boolean,
+ *   openable: (sessionID: string) => boolean,
+ *   reducedMotion: boolean,
+ * }>} at
+ * @returns {Readonly<{ items: readonly CardRow[], layout: import("../lib/fleet/connections.js").WireLayout, expanded: boolean }>}
+ */
+function cardRows(fleet, at) {
+  const rows = members(fleet);
+  const activeCount = fleet.active.length;
+  const inactiveCount = fleet.inactive.length;
+  const layout = wireLayout(rows, activeCount);
+  // Only details that are open make a row taller than the rail's fixed metrics; a card that was
+  // opened once and closed again measures as a collapsed one.
+  const expanded = rows.some((member) => at.detailsOpen(member.sessionID));
+  /**
+   * One row's own beam markers, so a beam frame rebuilds only the row it travels on.
+   *
+   * @param {string} sessionID
+   * @returns {string}
+   */
+  function beamVersion(sessionID) {
+    const mine = [];
+    for (const beam of at.beams) {
+      if (beam.sessionID !== sessionID) continue;
+      mine.push(
+        `${beam.id}:${beam.direction}:${at.beamProgress(beam.id)}:${at.beamOpacity(beam.id)}`,
+      );
+    }
+    return mine.join("|");
+  }
+  /**
+   * @param {FleetView["root"]} member
+   * @param {number} index
+   * @param {import("../lib/fleet/connections.js").WireRow | undefined} wire
+   * @returns {CardRow}
+   */
+  function child(member, index, wire) {
+    if (wire === undefined) throw new Error("card wire row is missing");
+    // Everything childRow and its card read that is not already in the member's version: the
+    // wire row's place and tone, the rail's shape, an open details block, the scheme's motion
+    // setting, whether the session can open, and this row's beam markers.
+    return {
+      key: member.sessionID,
+      version: `${at.versions.get(member.sessionID) ?? ""}:${wire.index}:${wire.top}:${wire.inactive ? 1 : 0}:${layout.lastActive}:${layout.rows.length}:${expanded ? 1 : 0}:${at.reducedMotion ? 1 : 0}:${at.openable(member.sessionID) ? 1 : 0}:${beamVersion(member.sessionID)}`,
+      member,
+      index,
+      wire,
+      group: false,
+    };
+  }
+  /** @type {CardRow[]} */
+  const items = [];
+  const root = rows[0];
+  if (root !== undefined) {
+    items.push({
+      key: "root",
+      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${at.openable(root.sessionID) ? 1 : 0}`,
+      member: root,
+      index: 0,
+      wire: undefined,
+      group: false,
+    });
+  }
+  for (let index = 0; index < activeCount; index += 1) {
+    const member = fleet.active[index];
+    if (member === undefined) continue;
+    items.push(child(member, index + 1, layout.rows[index]));
+  }
+  if (inactiveCount > 0) {
+    items.push({
+      key: "finished",
+      version: String(inactiveCount),
+      member: undefined,
+      index: -1,
+      wire: undefined,
+      group: true,
+    });
+  }
+  for (let index = 0; index < inactiveCount; index += 1) {
+    const member = fleet.inactive[index];
+    if (member === undefined) continue;
+    items.push(child(member, activeCount + index + 1, layout.rows[activeCount + index]));
+  }
+  return { items, layout, expanded };
+}
+
+/**
  * The panel, drawn from one snapshot: the header, the family's cards in their own scroll area,
- * and the lanes seam.
+ * and the lanes seam. The cards are a virtual list: root row, active children, the finished
+ * group, finished children, each row built only while it is in view and kept by its key.
  *
  * @param {UiLibrary} ui
  * @param {FleetView} fleet
@@ -259,70 +382,114 @@ function memoNode(view, key, version, build) {
  *   detailsOpen: (sessionID: string) => boolean,
  *   detailsRevealed: (sessionID: string) => boolean,
  *   toggleDetails: (sessionID: string) => void,
+ *   scrollTo: number | undefined,
+ *   onVisibleRows: (event: UiEvent) => void,
  * }>} at
  * @returns {UiNode}
  */
 function familyPanel(ui, fleet, lanesNode, at) {
   const rows = members(fleet);
+  const activeCount = fleet.active.length;
+  const inactiveCount = fleet.inactive.length;
+  const beams = at.motion.beams();
+  const reducedMotion = at.view.reducedMotion;
+  const { items, layout, expanded } = cardRows(fleet, {
+    versions: at.versions,
+    beams,
+    beamProgress: at.motion.beamProgress,
+    beamOpacity: at.motion.beamOpacity,
+    detailsOpen: at.detailsOpen,
+    openable: at.openable,
+    reducedMotion,
+  });
+  /**
+   * @param {FleetView["root"]} member
+   * @param {number} index the member's index in the family, root first
+   * @returns {UiNode}
+   */
+  function card(member, index) {
+    return buildCard(ui, member, {
+      now: at.now,
+      dark: at.dark,
+      content: contentWidth(at.width, index === 0),
+      openable: at.openable(member.sessionID),
+      open: at.open,
+      i18n: at.i18n,
+      detailsOpen: at.detailsOpen(member.sessionID),
+      detailsRevealed: at.detailsRevealed(member.sessionID),
+      toggleDetails: at.toggleDetails,
+    });
+  }
+  const identity = items.map((item) => item.key).join("\n");
   const listVersion = JSON.stringify([
     at.width,
     at.dark,
-    fleet.active.length,
-    fleet.inactive.length,
+    activeCount,
+    inactiveCount,
     rows.map((member) => [member.sessionID, at.versions.get(member.sessionID) ?? ""]),
-    at.motion
-      .beams()
-      .map((beam) => [beam.id, at.motion.beamProgress(beam.id), at.motion.beamOpacity(beam.id)]),
+    beams.map((beam) => [
+      beam.id,
+      beam.sessionID,
+      at.motion.beamProgress(beam.id),
+      at.motion.beamOpacity(beam.id),
+    ]),
     at.view.reducedMotion,
+    at.scrollTo,
   ]);
   const cards = memoNode(at.view, "fleet-card-list", listVersion, () => {
-    const nodes = ui.each(
-      rows,
-      "sessionID",
-      (member) => at.versions.get(member.sessionID) ?? "",
-      (member, index) =>
-        buildCard(ui, member, {
-          now: at.now,
-          dark: at.dark,
-          content: contentWidth(at.width, index === 0),
-          openable: at.openable(member.sessionID),
-          open: at.open,
-          i18n: at.i18n,
-          detailsOpen: at.detailsOpen(member.sessionID),
-          detailsRevealed: at.detailsRevealed(member.sessionID),
-          toggleDetails: at.toggleDetails,
-        }),
-    );
-    const layout = wireLayout(rows, fleet.active.length);
-    // Only details that are open make a row taller than the rail's fixed metrics; a card that was
-    // opened once and closed again measures as a collapsed one.
-    const expanded = rows.some((member) => at.detailsOpen(member.sessionID));
-    const list = [];
-    if (nodes[0] !== undefined) list.push(rootRow(ui, nodes[0], fleet.active.length > 0));
-    const children = nodes.slice(1).map((node, index) => {
-      const row = layout.rows[index];
-      if (row === undefined) throw new Error("card wire row is missing");
-      return childRow(ui, node, layout, row, at.motion, at.view.reducedMotion, expanded);
-    });
-    if (children.length > 0) {
-      const activeCount = fleet.active.length;
-      /** @type {UiNode[]} */
-      const branchChildren = children.slice(0, activeCount);
-      if (fleet.inactive.length > 0) {
-        branchChildren.push(
-          groupRow(
+    /** @type {UiVirtualListProps} */
+    const listProps = {
+      key: "cards",
+      w: "full",
+      grow: 1,
+      // The list is the panel's flexible band: it takes what the header and the lanes leave,
+      // never its whole content height.
+      shrink: true,
+      mx: -LIST_BLEED,
+      px: LIST_BLEED,
+      py: 2,
+      pb: 12,
+      gap: 6,
+      count: items.length,
+      estimatedRowHeight: CARD_HEIGHT,
+      version: identity,
+      rowVersions: items.map((item) => item.version),
+      rowKey: (index) => items[index]?.key ?? String(index),
+      onVisibleRows: at.onVisibleRows,
+      renderRow: (index) => {
+        const item = items[index];
+        if (item === undefined) throw new Error("card row is missing");
+        if (item.group) {
+          return ui.box({ key: "card-slot-finished", w: "full", pl: BRANCH_INDENT }, [
+            groupRow(
+              ui,
+              ui.row(GROUP, { key: "finished" }, [
+                ui.text("Finished", GROUP_NAME, { key: "name" }),
+                ui.text(String(inactiveCount), GROUP_COUNT, { key: "count" }),
+              ]),
+            ),
+          ]);
+        }
+        const member = item.member;
+        if (member === undefined) throw new Error("card row is missing");
+        if (item.index === 0) return rootRow(ui, card(member, 0), activeCount > 0);
+        const wire = item.wire;
+        if (wire === undefined) throw new Error("card wire row is missing");
+        return ui.box({ key: `card-slot-${member.sessionID}`, w: "full", pl: BRANCH_INDENT }, [
+          childRow(
             ui,
-            ui.row(GROUP, { key: "finished" }, [
-              ui.text("Finished", GROUP_NAME, { key: "name" }),
-              ui.text(String(fleet.inactive.length), GROUP_COUNT, { key: "count" }),
-            ]),
+            card(member, item.index),
+            layout,
+            wire,
+            at.motion,
+            at.view.reducedMotion,
+            expanded,
           ),
-        );
-      }
-      branchChildren.push(...children.slice(activeCount));
-      list.push(ui.col(BRANCH, { key: "branch" }, branchChildren));
-    }
-    return ui.col(LIST, { key: "cards" }, list);
+        ]);
+      },
+    };
+    if (at.scrollTo !== undefined) listProps.scrollToIndex = at.scrollTo;
+    return ui.col(LIST_FRAME, [ui.virtualList(listProps)]);
   });
   const head = memoNode(at.view, "fleet-header", JSON.stringify([fleet, at.width]), () =>
     header(ui, fleet, at.width - PANEL_INSET, at.cycleWaiting),
@@ -371,13 +538,23 @@ function register(ctx, deps) {
   // Fired once per tick, once per price settle and once per details toggle: the panel rebuilds,
   // and nothing else in the window does.
   const redraw = ctx.CreateSignal();
+  // The host's wall clock is a reactive read: read while the panel draws, it subscribes the panel
+  // to the host's second, and every second rebuilds it forever, finished family or not. Keep the
+  // last reading in a plain value and refresh it only where a redraw is already fired from
+  // outside a render (a clock beat, a motion frame, a press, a price settle).
+  let nowMs = System.Now();
+  /** Fires the panel's redraw with the wall clock read first, outside the render that reads it. */
+  function redrawNow() {
+    nowMs = System.Now();
+    redraw.Fire();
+  }
   const clock = createFleetClock({
     after: (seconds, run) => task.delay(seconds, run),
     stop: (handle) => {
       task.cancel(handle);
     },
     fire: () => {
-      redraw.Fire();
+      redrawNow();
     },
   });
   /** Whether the panel's tab drew the last frame, which is what the clock redraws. */
@@ -393,7 +570,7 @@ function register(ctx, deps) {
       task.defer(run);
     },
     fire: () => {
-      redraw.Fire();
+      redrawNow();
     },
     visible: () => drawing && visible && enabled(),
     reduced: () => reduced,
@@ -437,8 +614,11 @@ function register(ctx, deps) {
   live.start();
 
   // The prices walk is memoized by data version and sorted member ids. A settle invalidates it
-  // once so the next visible frame reads the new table; it is never recomputed per render.
+  // once so the next visible frame reads the new table; it is never recomputed per render. The
+  // table the read uses keeps its identity while its content does, because every member's price
+  // is remembered by it: a new object of equal content would re-price the whole family.
   let pricedVersion = "";
+  let pricedSerial = "";
   /** @type {import("../lib/model.bundle.js").PriceTable | undefined} */
   let pricedTable = undefined;
   const rpc = createRpc(Server);
@@ -450,7 +630,7 @@ function register(ctx, deps) {
     onChange: () => {
       priceSettles += 1;
       pricedVersion = "";
-      redraw.Fire();
+      redrawNow();
     },
   });
 
@@ -474,7 +654,7 @@ function register(ctx, deps) {
       }
     }
     details = next;
-    if (moved) redraw.Fire();
+    if (moved) redrawNow();
   });
 
   /**
@@ -487,7 +667,7 @@ function register(ctx, deps) {
     const next = { ...details, [sessionID]: details[sessionID] !== true };
     details = next;
     detailsValue.Set(next);
-    redraw.Fire();
+    redrawNow();
   }
 
   // The lanes tip's controller: created with the panel, driven by T5b's blocks through the seam,
@@ -498,7 +678,7 @@ function register(ctx, deps) {
       task.cancel(handle);
     },
     onChange: () => {
-      redraw.Fire();
+      redrawNow();
     },
   });
 
@@ -512,7 +692,7 @@ function register(ctx, deps) {
       Layout.Focus(key);
     },
     invalidate: () => {
-      redraw.Fire();
+      redrawNow();
     },
     motion,
     tip,
@@ -535,12 +715,12 @@ function register(ctx, deps) {
       return;
     }
     seenVersion = live.fleet.changed.Version();
-    redraw.Fire();
+    redrawNow();
   });
   App.ReducedMotionChanged.Connect((next) => {
     reduced = next;
     motion.sync();
-    redraw.Fire();
+    redrawNow();
   });
 
   /**
@@ -567,6 +747,40 @@ function register(ctx, deps) {
   let waitingCursor = 0;
   /** @type {FleetView | undefined} */
   let shownFleet = undefined;
+  /** The rows the virtual list last drew: its first and last index, 0-based. */
+  let shownRows = { first: 0, last: 0 };
+  /** The row a cycle asked for that is not in view yet: scrolled to, then focused. */
+  /** @type {{ index: number, key: string } | undefined} */
+  let pendingRow = undefined;
+
+  /**
+   * The list index of a member: the root, then active children, the finished group, then finished
+   * children.
+   *
+   * @param {FleetView} fleet
+   * @param {string} sessionID
+   * @returns {number | undefined}
+   */
+  function rowIndexOf(fleet, sessionID) {
+    if (fleet.root.sessionID === sessionID) return 0;
+    const active = fleet.active.findIndex((member) => member.sessionID === sessionID);
+    if (active >= 0) return active + 1;
+    const finished = fleet.inactive.findIndex((member) => member.sessionID === sessionID);
+    if (finished >= 0)
+      return fleet.active.length + 1 + (fleet.inactive.length > 0 ? 1 : 0) + finished;
+    return undefined;
+  }
+
+  /**
+   * The row key a member's card takes: the root's own, or the child row `ui.each` used to key.
+   *
+   * @param {FleetView} fleet
+   * @param {string} sessionID
+   * @returns {string}
+   */
+  function rowKeyOf(fleet, sessionID) {
+    return fleet.root.sessionID === sessionID ? "card-row-root" : `card-row-${sessionID}`;
+  }
 
   /** Cycles keyboard focus through the waiting cards, as 0.2.2's needs-you button did. */
   function cycleWaiting() {
@@ -576,9 +790,35 @@ function register(ctx, deps) {
     const next = waitingMembers[waitingCursor % waitingMembers.length];
     waitingCursor += 1;
     if (next === undefined) return;
-    // `ui.each` keys the card itself, so its row takes the focus, which moves to the card inside.
-    const root = next.sessionID === shownFleet.root.sessionID;
-    Layout.Focus(root ? "card-row-root" : `card-row-${next.sessionID}`);
+    const index = rowIndexOf(shownFleet, next.sessionID);
+    if (index === undefined) return;
+    const key = rowKeyOf(shownFleet, next.sessionID);
+    if (index >= shownRows.first && index <= shownRows.last) {
+      pendingRow = undefined;
+      Layout.Focus(key);
+      return;
+    }
+    // Off screen: the list scrolls the row into view first, and its visible-rows event
+    // focuses it once it is there.
+    pendingRow = { index, key };
+    redrawNow();
+  }
+
+  /**
+   * The list's visible rows: keeps the mirror, and finishes a cycle once its row is in view.
+   *
+   * @param {UiEvent} event
+   * @returns {void}
+   */
+  function onVisibleRows(event) {
+    const first = event.first ?? 0;
+    const last = event.last ?? first;
+    shownRows = { first, last };
+    const pending = pendingRow;
+    if (pending === undefined) return;
+    if (pending.index < first || pending.index > last) return;
+    pendingRow = undefined;
+    Layout.Focus(pending.key);
   }
 
   /**
@@ -609,16 +849,17 @@ function register(ctx, deps) {
     const family = live.fleet.family();
     if (family === undefined) return undefined;
     const pricedMembers = [family.root, ...family.children, ...family.descendants];
-    const version = `${seenVersion}:${pricedMembers
+    const memberIDs = pricedMembers
       .map((member) => member.id)
       .sort()
-      .join(",")}`;
-    if (version !== pricedVersion) {
-      pricedVersion = version;
+      .join(",");
+    const priceVersion = `${seenVersion}:${memberIDs}`;
+    if (priceVersion !== pricedVersion) {
+      pricedVersion = priceVersion;
       // SAFETY: the live seam is the adapter's own surface with the transcript typed as the
       // model reads it, and the members are its family records — the shape `prices` takes, apart
       // from fields the model never reads (a member's project, its maybe-absent folder).
-      pricedTable = pricesClient.prices(
+      const next = pricesClient.prices(
         /** @type {Parameters<typeof pricesClient.prices>[0]} */ (
           /** @type {unknown} */ (live.fleet)
         ),
@@ -626,6 +867,11 @@ function register(ctx, deps) {
           /** @type {unknown} */ (pricedMembers)
         ),
       );
+      const serial = next === undefined ? "" : JSON.stringify(next);
+      if (serial !== pricedSerial) {
+        pricedSerial = serial;
+        pricedTable = next;
+      }
     }
     // SAFETY: a family record is a `Session.Info` apart from a location it may not carry; the
     // model reads that location only through the catalog reads, which answer nothing for one
@@ -640,7 +886,7 @@ function register(ctx, deps) {
         connected: family.connected,
         complete: family.complete,
         lines: linesOf,
-        prices: pricedTable,
+        prices: pricedTable ?? NO_PRICE_TABLE,
       })
     );
     const fleet = buildFleetRead(readInput);
@@ -731,7 +977,7 @@ function register(ctx, deps) {
       const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${live.fleet.landed()}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
       seenFrame = version;
       return view.Memo(MEMO, version, () => {
-        const now = System.Now();
+        const now = nowMs;
         const parts = fleetParts();
         const fleet = parts?.fleet;
         shownFleet = fleet;
@@ -770,6 +1016,8 @@ function register(ctx, deps) {
           detailsOpen: (/** @type {string} */ sessionID) => details[sessionID] === true,
           detailsRevealed: (/** @type {string} */ sessionID) => Object.hasOwn(details, sessionID),
           toggleDetails,
+          scrollTo: pendingRow === undefined ? undefined : pendingRow.index,
+          onVisibleRows,
         };
         return familyPanel(
           ui,
@@ -792,4 +1040,4 @@ function register(ctx, deps) {
   });
 }
 
-module.exports = { PANEL_ID, register };
+module.exports = { PANEL_ID, cardRows, register };

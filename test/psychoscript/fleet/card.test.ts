@@ -161,7 +161,7 @@ describe("one built card", () => {
 
   it("draws the running Soft Radar at its reference size", () => {
     const drawn = build(560);
-    const radar = ofKind(drawn, "icon").find((node) => node.name === "radar");
+    const radar = ofKind(drawn, "icon").find((node) => node.name === "opencode-bastion:radar");
     expect(radar?.props["size"]).toBe(14);
   });
 
@@ -197,7 +197,7 @@ describe("one built card", () => {
     { dark: true, color: "icon-base" },
   ])("uses $color for the radar when dark is $dark", ({ dark, color }) => {
     const drawn = build(560, { status: "running" }, dark);
-    const radar = ofKind(drawn, "icon").find((node) => node.name === "radar");
+    const radar = ofKind(drawn, "icon").find((node) => node.name === "opencode-bastion:radar");
     expect(radar?.props["color"]).toBe(color);
   });
 

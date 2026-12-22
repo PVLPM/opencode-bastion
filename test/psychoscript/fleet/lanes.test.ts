@@ -6,6 +6,7 @@ import {
   type BlockBox,
   type LaneBox,
   type LanesGeometry,
+  handoffPath,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
 import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
 import { T0, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
@@ -138,6 +139,15 @@ interface LanesModule {
     index: number,
   ) => Readonly<{ laneTop: number; blockTop: number; centerY: number }>;
   readonly geometryVersion: (geometry: LanesGeometry) => string;
+  readonly segmentHitsWindow: (
+    a: readonly number[],
+    b: readonly number[],
+    win: Readonly<{ left: number; right: number; top: number; bottom: number }>,
+  ) => boolean;
+  readonly connectorInWindow: (
+    d: string,
+    win: Readonly<{ left: number; right: number; top: number; bottom: number }>,
+  ) => boolean;
   readonly blockText: (lane: LaneBox, block: BlockBox) => string | undefined;
   readonly blockAccessibleLabel: (lane: LaneBox, block: BlockBox) => string;
   readonly blockTone: (status: BlockBox["status"]) => Readonly<{
@@ -438,7 +448,7 @@ interface MountedRegion {
   readonly mount: (now: number) => Node;
 }
 
-function mountRegion(): MountedRegion {
+function mountRegion(lanes: LanesView = LANES_VIEW): MountedRegion {
   const ui = recordingUi();
   const view = memoView();
   const tip = fakeTip();
@@ -462,7 +472,7 @@ function mountRegion(): MountedRegion {
       const node = region.mount(
         ui.ui,
         view,
-        LANES_VIEW,
+        lanes,
         now,
         PANEL_WIDTH,
         PANEL_HEIGHT,
@@ -473,6 +483,15 @@ function mountRegion(): MountedRegion {
       return node;
     },
   };
+}
+
+/** Every key in a tree, in draw order. */
+function allKeys(node: Node | null | undefined): string[] {
+  if (node === null || node === undefined) return [];
+  const key = node.props["key"];
+  const keys = key === undefined ? [] : [String(key)];
+  for (const child of node.children) keys.push(...allKeys(child));
+  return keys;
 }
 
 /** The first node carrying a props key, depth first. */
@@ -665,8 +684,11 @@ describe("the mounted lanes region", () => {
 
   it("draws the block variants, the pinned connector layers and the tip", () => {
     const mounted = mountRegion();
-    const tree = mounted.mount(T0 + 120_000);
-    const nowX = widthAt(T0 + 120_000) - 24;
+    // Early enough that every seeded block is inside the plot: past the end, the newest blocks
+    // fill the width and the window draws only those.
+    const at = T0 + 30_000;
+    const tree = mounted.mount(at);
+    const nowX = widthAt(at) - 24;
 
     const background = (id: string) => findKey(tree, `lane-block-bg:${id}`);
     expect(background("root-done")?.props).toMatchObject({
@@ -742,7 +764,7 @@ describe("the mounted lanes region", () => {
     // SAFETY: the block's press handler is the contract under test.
     const press = block.props["onPress"] as unknown as () => void;
     press();
-    const inspected = mounted.mount(T0 + 120_000);
+    const inspected = mounted.mount(at);
     expect(texts(findKey(inspected, "tip") ?? null)).toEqual(
       expect.arrayContaining(["Task", "Child task", "Delegated by", "Orchestrator"]),
     );
@@ -753,5 +775,54 @@ describe("the mounted lanes region", () => {
     expect(accentOps).toContainEqual(
       expect.objectContaining({ kind: "polyline", color: "accent" }),
     );
+  });
+});
+
+describe("the lanes region's window", () => {
+  const CROWDED: LanesView = {
+    from: T0,
+    handoffs: [],
+    lanes: Array.from({ length: 70 }, (_, index) => ({
+      sessionID: `ses_${index}`,
+      agent: `Agent ${index}`,
+      title: undefined,
+      root: index === 0,
+      blocks: [
+        {
+          id: `block-${index}`,
+          start: T0,
+          end: T0 + 1_000,
+          status: "done" as const,
+          label: undefined,
+          text: undefined,
+        },
+      ],
+    })),
+  };
+
+  it("builds only the lanes and blocks the plot shows", () => {
+    const keys = allKeys(mountRegion(CROWDED).mount(T0 + 120_000));
+    const labels = keys.filter((key) => key.startsWith("lane-label:"));
+    const blocks = keys.filter((key) => key.startsWith("lane-block:"));
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels.length).toBeLessThan(70);
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(blocks.length).toBeLessThan(70);
+  });
+
+  it("keeps a connector whose ends are off screen but whose curve crosses the window", () => {
+    const win = { left: 90, right: 110, top: 0, bottom: 30 };
+    // Both x ends are outside the window; the curve between them is not.
+    const across = handoffPath({ x: 0, y: 10 }, { x: 200, y: 20 }, 240);
+    expect(lanesModule.connectorInWindow(across, win)).toBe(true);
+    // Both y ends are outside, and the curve crosses the window's band.
+    const down = handoffPath({ x: 100, y: 0 }, { x: 100, y: 100 }, 240);
+    expect(lanesModule.connectorInWindow(down, { left: 95, right: 105, top: 40, bottom: 60 })).toBe(
+      true,
+    );
+    // A curve entirely left of the window draws nothing there.
+    expect(
+      lanesModule.connectorInWindow(across, { left: 300, right: 400, top: 0, bottom: 30 }),
+    ).toBe(false);
   });
 });

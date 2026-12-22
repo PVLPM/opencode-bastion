@@ -31,6 +31,21 @@ const {
   openLabel,
 } = require("../fleet-view/view.js");
 
+/** This plugin's id: the namespace its own icon names resolve under. */
+const PLUGIN_ID = "opencode-bastion";
+
+/**
+ * One of this plugin's own icons, named explicitly. A bare name resolves against the window's
+ * icon set, which a virtual list's lazily built row does not carry; the contract's
+ * `<plugin>:<name>` form (IconName) always does. The app's own icons keep their bare names.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+function ownIcon(name) {
+  return `${PLUGIN_ID}:${name}`;
+}
+
 /**
  * @typedef {typeof import("../model.bundle.js")} ModelBundle
  * @typedef {ReturnType<ModelBundle["buildFleetRead"]>["root"]} AgentView
@@ -193,7 +208,7 @@ function statusMark(ui, agent, dark) {
   let glyph;
   if (agent.status === "running") {
     glyph = ui.icon(
-      "radar",
+      ownIcon("radar"),
       { size: 14, color: dark ? "icon-base" : "icon-weak" },
       { key: "running" },
     );
@@ -323,8 +338,11 @@ function metaRow(ui, agent, at, drops) {
     /** @type {UiNode[]} */
     const modelChildren = [];
     const mark = providerMark(model.providerID);
-    if (mark !== undefined)
-      modelChildren.push(ui.icon(mark, { size: 14, color: "icon-weak" }, { key: "provider-mark" }));
+    if (mark !== undefined) {
+      modelChildren.push(
+        ui.icon(ownIcon(mark), { size: 14, color: "icon-weak" }, { key: "provider-mark" }),
+      );
+    }
     modelChildren.push(
       ui.text(model.name, MODEL, { key: "model", maxW: Math.max(24, Math.floor(at.content / 2)) }),
     );
@@ -483,7 +501,9 @@ function detailsBlock(ui, agent, at) {
     const mark = providerMark(agent.model.providerID);
     const providerChildren = [];
     if (mark !== undefined)
-      providerChildren.push(ui.icon(mark, { size: 14, color: "icon-weak" }, { key: "mark" }));
+      providerChildren.push(
+        ui.icon(ownIcon(mark), { size: 14, color: "icon-weak" }, { key: "mark" }),
+      );
     providerChildren.push(ui.text(agent.model.providerName, DETAIL_VALUE, { key: "name" }));
     group2.push(
       detailRow(ui, "Provider", ui.row(DETAIL_ROW, { key: "provider", gap: 4 }, providerChildren)),

@@ -59,6 +59,7 @@ export interface UiSurface {
   readonly progressCircle: (props: Props) => Node;
   readonly button: (props: Props) => Node;
   readonly iconButton: (props: Props) => Node;
+  readonly virtualList: (props: Props) => Node;
   readonly each: <Item extends object>(
     items: ReadonlyArray<Item>,
     key: string,
@@ -78,10 +79,20 @@ export interface RecordedUi {
   readonly tree: () => ReadonlyArray<Node>;
   /** How often `ui.each`'s build ran for one item key. */
   readonly builds: (key: string) => number;
+  /** How often the virtual list's row builder ran for one row key. */
+  readonly rowBuilds: (key: string) => number;
   /** How many nodes the render constructed, including work attempted outside `view.Memo`. */
   readonly nodeBuilds: () => number;
 }
 
+/** The row window a test's virtual list shows: the panel's card area in the stub's frame. */
+const VIRTUAL_VIEWPORT = 400;
+/**
+ * The nodes a `view.Memo` returned as its root. The host gives a memo's root node its own key,
+ * and `ui.virtualList` tracks `scrollToIndex` per key: a list returned as the memo root loses
+ * the target and never scrolls, while a list under a wrapper does (measured in Desktop 2.6).
+ */
+const memoRoots = new WeakSet<Node>();
 function isVersionFn<Item>(value: string | VersionFn<Item>): value is VersionFn<Item> {
   return Object.prototype.toString.call(value) === "[object Function]";
 }
@@ -90,12 +101,19 @@ function isNodeList(value: Props | ReadonlyArray<Node> | undefined): value is Re
   return Array.isArray(value);
 }
 
-export function recordingUi(): RecordedUi {
+export function recordingUi(viewport: number = VIRTUAL_VIEWPORT): RecordedUi {
   const created: Node[] = [];
   const held = new Set<Node>();
   const versions = new Map<string, string>();
   const built = new Map<string, Node>();
   const counts = new Map<string, number>();
+  /** The virtual list's rows: their memo key, last node, and build count by row key. */
+  const rowKeys = new Map<string, string>();
+  const rowNodes = new Map<string, Node>();
+  const rowCounts = new Map<string, number>();
+  /** Each virtual list's last node and scroll position, by list key: the host keeps both. */
+  const listNodes = new Map<string, Node>();
+  const listFirst = new Map<string, number>();
 
   function record(
     kind: string,
@@ -151,12 +169,62 @@ export function recordingUi(): RecordedUi {
         built.set(id, node);
         return node;
       }),
+    // The host's virtual list keeps the height cache and scroll anchoring and builds only the
+    // rows that come into view; this stub keeps the same contract with a fixed test viewport:
+    // a row is built again when the list's version or its own row version changes, a row that
+    // leaves the window loses its memo, as one that left the tree would, and `scrollToIndex`
+    // moves the window only for a list that is not a memo's root (see `memoRoots`).
+    virtualList: (props) => {
+      const count = Number(props["count"] ?? 0);
+      const estimated = Math.max(1, Number(props["estimatedRowHeight"] ?? 1));
+      const listVersion = String(props["version"] ?? "");
+      const rowVersions = Array.isArray(props["rowVersions"]) ? props["rowVersions"] : [];
+      const rowKey = props["rowKey"] as ((index: number) => string) | undefined;
+      const renderRow = props["renderRow"] as (index: number) => Node;
+      const listKey = String(props["key"] ?? "");
+      const previous = listNodes.get(listKey);
+      const scrollTo = Number(props["scrollToIndex"]);
+      let first = listFirst.get(listKey) ?? 0;
+      if (Number.isFinite(scrollTo) && !(previous !== undefined && memoRoots.has(previous))) {
+        first = Math.max(0, Math.min(count - 1, scrollTo));
+        listFirst.set(listKey, first);
+      }
+      const visible = Math.max(1, Math.ceil(viewport / estimated));
+      const last = Math.min(count - 1, first + visible);
+      const children: Node[] = [];
+      const inWindow = new Set<string>();
+      for (let index = first; index <= last; index += 1) {
+        const key = rowKey === undefined ? String(index) : rowKey(index);
+        inWindow.add(key);
+        const memo = `${listVersion}\n${String(rowVersions[index])}`;
+        if (rowKeys.get(key) !== memo || !rowNodes.has(key)) {
+          rowKeys.set(key, memo);
+          rowCounts.set(key, (rowCounts.get(key) ?? 0) + 1);
+          rowNodes.set(key, renderRow(index));
+        }
+        const node = rowNodes.get(key);
+        if (node !== undefined) children.push(node);
+      }
+      for (const key of rowNodes.keys()) {
+        if (inWindow.has(key)) continue;
+        rowKeys.delete(key);
+        rowNodes.delete(key);
+      }
+      const node = record("virtualList", props, children);
+      listNodes.set(listKey, node);
+      const onVisibleRows = props["onVisibleRows"] as
+        | ((event: { first: number; last: number }) => void)
+        | undefined;
+      onVisibleRows?.({ first, last });
+      return node;
+    },
   };
 
   return {
     ui,
     tree: () => created.filter((made) => !held.has(made)),
     builds: (key) => counts.get(key) ?? 0,
+    rowBuilds: (key) => rowCounts.get(key) ?? 0,
     nodeBuilds: () => created.length,
   };
 }
@@ -215,8 +283,19 @@ function fakeTask(): FakeTask {
           const runs = spawns.splice(0, spawns.length);
           for (const run of runs) {
             const promise = run();
-            // A motion loop takes one deterministic second and then expires every current transition.
-            for (const resolve of frames.splice(0)) resolve(1);
+            // A motion loop takes one deterministic second per frame and then expires every
+            // current transition; a family read yields a frame every adopt batch. Keep resolving
+            // frames until the run finishes, as a real frame clock would.
+            let pending = true;
+            void promise.then(() => {
+              pending = false;
+            });
+            for (let framesRun = 0; framesRun < 200 && pending; framesRun += 1) {
+              const waiters = frames.splice(0, frames.length);
+              if (waiters.length === 0) break;
+              for (const resolve of waiters) resolve(1);
+              await flush();
+            }
             await promise;
           }
           const deferred = defers.splice(0, defers.length);
@@ -319,11 +398,31 @@ interface FleetDeps {
 interface FleetModule {
   readonly PANEL_ID: string;
   readonly register: (ctx: StubHost["ctx"], deps: FleetDeps) => void;
+  /** The card list's rows for one family, as the panel builds them; a test reads them directly. */
+  readonly cardRows: (
+    fleet: Readonly<{
+      root: Readonly<{ sessionID: string }>;
+      active: ReadonlyArray<Readonly<{ sessionID: string }>>;
+      inactive: ReadonlyArray<Readonly<{ sessionID: string }>>;
+    }>,
+    at: Readonly<{
+      versions: ReadonlyMap<string, string>;
+      beams: ReadonlyArray<never>;
+      beamProgress: (id: string) => number | undefined;
+      beamOpacity: (id: string) => number | undefined;
+      detailsOpen: (sessionID: string) => boolean;
+      openable: (sessionID: string) => boolean;
+      reducedMotion: boolean;
+    }>,
+  ) => Readonly<{
+    items: ReadonlyArray<Readonly<{ key: string; version: string; index: number; group: boolean }>>;
+    expanded: boolean;
+  }>;
 }
 
 // SAFETY: gui/features/fleet.js is plain CommonJS, so a runtime require is the only loader; the
 // declared shape repeats what the module hands the host, and these tests check it by behavior.
-const fleetModule = require("../../../gui/features/fleet.js") as FleetModule;
+export const fleetModule = require("../../../gui/features/fleet.js") as FleetModule;
 // SAFETY: as above: gui/lib/settings.js is plain CommonJS with no host module of its own.
 const settingsModule = require("../../../gui/lib/settings.js") as {
   readonly createSettingsView: (
@@ -451,6 +550,8 @@ export interface MountPanelOptions {
   readonly dark?: boolean;
   readonly agentFleet?: boolean;
   readonly reducedMotion?: boolean;
+  /** How tall the virtual list's viewport is in the stub, in points; defaults to 400. */
+  readonly rowWindow?: number;
 }
 
 export interface MountedPanel {
@@ -482,7 +583,7 @@ const PANEL_DEFAULTS: PanelPropsStub = {
  * the fake task installed. The caller settles the task and renders through the returned panel.
  */
 export function mountPanel(options: MountPanelOptions): MountedPanel {
-  const ui = recordingUi();
+  const ui = recordingUi(options.rowWindow);
   const task = fakeTask();
   let changedVersion = 0;
   const settings = settingsModule.createSettingsView(
@@ -514,6 +615,9 @@ export function mountPanel(options: MountPanelOptions): MountedPanel {
 
   const memo = new Map<string, string | number | boolean | null | undefined>();
   const kept = new Map<string, Node | null>();
+  /** The instant each memo was last built, and whether its build read the wall clock. */
+  const memoTime = new Map<string, number>();
+  const readsNow = new Set<string>();
   let builds = 0;
   const view: PanelViewStub = {
     dark: options.dark ?? true,
@@ -521,10 +625,18 @@ export function mountPanel(options: MountPanelOptions): MountedPanel {
       return reduced;
     },
     Memo: (key, version, build) => {
-      if (memo.has(key) && memo.get(key) === version) return kept.get(key) ?? null;
+      // The host's `System.Now()` is a reactive read: a memo whose build read it is built again
+      // when the clock moves, even while its version stays the same.
+      const moved = readsNow.has(key) && memoTime.get(key) !== options.host.now();
+      if (memo.has(key) && memo.get(key) === version && !moved) return kept.get(key) ?? null;
       memo.set(key, version);
       builds += 1;
+      const before = options.host.nowReads();
       const node = build();
+      if (options.host.nowReads() > before) readsNow.add(key);
+      else readsNow.delete(key);
+      memoTime.set(key, options.host.now());
+      if (node !== null) memoRoots.add(node);
       kept.set(key, node);
       return node;
     },

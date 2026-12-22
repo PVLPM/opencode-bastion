@@ -148,18 +148,21 @@ function slicePoints(points, t) {
 
 /**
  * One connector layer. Quiet draws every unrelated handoff; accent draws only the inspected
- * block's inbound or outbound handoffs. A missing/empty model path draws nothing.
+ * block's inbound or outbound handoffs. A missing/empty model path draws nothing. `visible`
+ * narrows the list to what the plot can show, so a scrolled-away handoff costs no op.
  *
  * @param {LanesGeometry} geometry
  * @param {boolean} accent
  * @param {string | undefined} [relatedID]
  * @param {ReadonlyMap<string, number> | undefined} [progress]
+ * @param {(link: Connector) => boolean} [visible]
  * @returns {CanvasOp[]}
  */
-function connectorOps(geometry, accent, relatedID, progress) {
+function connectorOps(geometry, accent, relatedID, progress, visible) {
   /** @type {CanvasOp[]} */
   const ops = [];
   for (const link of geometry.connectors) {
+    if (visible !== undefined && !visible(link)) continue;
     const related = relatedID !== undefined && (link.to === relatedID || link.from === relatedID);
     if (accent ? !related : related) continue;
     const points = curvePoints(link.d);

@@ -31,7 +31,7 @@ const {
   LABEL_MS,
   LIVE_MS,
 } = require("./beams.js");
-const { connectorLayer, connectorOps } = require("./connectors.js");
+const { connectorLayer, connectorOps, curvePoints } = require("./connectors.js");
 const { tipHeightForRows, tipNode, tipPlacement, tipScrolls } = require("./tip.js");
 
 /** @typedef {import("../model.bundle.js").BlockBox} BlockBox */
@@ -92,6 +92,106 @@ const SCALE_HINTS = {
 const SCROLL_KEY_STEP = 40;
 /** Room the now label's short text takes, ending 4 pt before its line. */
 const NOW_LABEL_WIDTH = 26;
+/** Room kept around the visible part of the plot when windowing: two lanes and a few ticks. */
+const OVERSCAN_Y = LANE_HEIGHT * 2;
+const OVERSCAN_X = 64;
+
+/**
+ * The visible part of the track, in track coordinates, grown by the overscan. Everything the
+ * track builds is tested against it, so a long session draws only what the plot can show.
+ *
+ * @typedef {Readonly<{ left: number, right: number, top: number, bottom: number }>} TrackWindow
+ */
+
+/**
+ * @param {number} start
+ * @param {number} size
+ * @param {TrackWindow} win
+ * @returns {boolean}
+ */
+function spansX(start, size, win) {
+  return start + size > win.left && start < win.right;
+}
+
+/**
+ * @param {number} top
+ * @param {number} size
+ * @param {TrackWindow} win
+ * @returns {boolean}
+ */
+function spansY(top, size, win) {
+  return top + size > win.top && top < win.bottom;
+}
+
+/**
+ * One lane's row is in the window when its band is.
+ *
+ * @param {number} index
+ * @param {TrackWindow} win
+ * @returns {boolean}
+ */
+function laneInWindow(index, win) {
+  return spansY(LANE_AXIS_HEIGHT + index * LANE_HEIGHT, LANE_HEIGHT, win);
+}
+
+/**
+ * Liang–Barsky: whether any point of the segment from `a` to `b` lies inside the window.
+ *
+ * @param {readonly number[]} a
+ * @param {readonly number[]} b
+ * @param {TrackWindow} win
+ * @returns {boolean}
+ */
+function segmentHitsWindow(a, b, win) {
+  const x = a[0] ?? 0;
+  const y = a[1] ?? 0;
+  const dx = (b[0] ?? 0) - x;
+  const dy = (b[1] ?? 0) - y;
+  let enter = 0;
+  let leave = 1;
+  const edges = [
+    [-dx, x - win.left],
+    [dx, win.right - x],
+    [-dy, y - win.top],
+    [dy, win.bottom - y],
+  ];
+  for (const edge of edges) {
+    const p = edge[0] ?? 0;
+    const q = edge[1] ?? 0;
+    if (p === 0) {
+      if (q < 0) return false;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) {
+      if (t > leave) return false;
+      if (t > enter) enter = t;
+    } else {
+      if (t < enter) return false;
+      if (t < leave) leave = t;
+    }
+  }
+  return true;
+}
+
+/**
+ * Whether a connector's path crosses the window. Both its ends can be off screen while the
+ * curve between them is not, so every sampled segment is tested, not just the endpoints.
+ *
+ * @param {string} d the model's `M … C …` path
+ * @param {TrackWindow} win
+ * @returns {boolean}
+ */
+function connectorInWindow(d, win) {
+  const points = curvePoints(d);
+  for (let index = 1; index < points.length; index += 1) {
+    const before = points[index - 1];
+    const at = points[index];
+    if (before === undefined || at === undefined) continue;
+    if (segmentHitsWindow(before, at, win)) return true;
+  }
+  return false;
+}
 
 /**
  * @param {number} panelHeight
@@ -446,6 +546,22 @@ function createLanesRegion(deps) {
   }
 
   /**
+   * The visible part of the track in track coordinates, with the overscan: the plot's offset is
+   * the region's mirror, and the label column covers nothing of the track it starts after.
+   *
+   * @param {number} plotHeight
+   * @returns {TrackWindow}
+   */
+  function trackWindow(plotHeight) {
+    return {
+      left: scrollX - OVERSCAN_X,
+      right: scrollX + regionViewport(panelWidth) + OVERSCAN_X,
+      top: scrollY - OVERSCAN_Y,
+      bottom: scrollY + Math.max(0, plotHeight) + OVERSCAN_Y,
+    };
+  }
+
+  /**
    * @param {LanesGeometry} geometry
    * @param {boolean} reduced
    * @returns {void}
@@ -775,6 +891,7 @@ function createLanesRegion(deps) {
      * @returns {UiNode}
      */
     function buildTrack(measured) {
+      const win = trackWindow(display);
       /** @type {UiNode[]} */
       const grid = [];
       /** @type {UiNode[]} */
@@ -793,6 +910,7 @@ function createLanesRegion(deps) {
       const unknownVersion = [];
       for (const tick of measured.ticks) {
         const x = position(`tick:${tick.key}`, tick.x);
+        if (!spansX(x, 1, win)) continue;
         grid.push(
           memoNode(view, `lane-grid:${tick.key}`, JSON.stringify([x, measured.height]), () =>
             ui.box({
@@ -807,6 +925,7 @@ function createLanesRegion(deps) {
         );
       }
       for (const [index, lane] of measured.lanes.entries()) {
+        if (!laneInWindow(index, win)) continue;
         const metrics = laneMetrics(index);
         /** @type {UiFrameProps} */
         const rowProps = {
@@ -827,6 +946,9 @@ function createLanesRegion(deps) {
           const w = Math.max(0, targetWidth);
           const visualWidth = Math.max(0, w * enter);
           const y = LANE_AXIS_HEIGHT + metrics.blockTop;
+          // A block outside the window draws nothing the plot can show; its lane is in view, so
+          // its vertical band is too.
+          if (!spansX(x, w, win)) continue;
           const tone = blockTone(block.status);
           const common = JSON.stringify([
             x,
@@ -1035,14 +1157,23 @@ function createLanesRegion(deps) {
 
       /** @type {Map<string, number>} */
       const drawing = new Map();
-      for (const link of measured.connectors) {
+      const related = open ? inspected : undefined;
+      /** The connectors the window can show, plus any the inspected block relates to. */
+      const keptLinks = measured.connectors.filter(
+        (link) =>
+          connectorInWindow(link.d, win) ||
+          (related !== undefined && (link.to === related || link.from === related)),
+      );
+      /** @type {Set<string>} */
+      const keptIDs = new Set();
+      for (const link of keptLinks) {
+        keptIDs.add(link.id);
         drawing.set(link.id, deps.motion.progress(`draw:${link.id}`));
       }
-      const related = open ? inspected : undefined;
       for (const accent of [false, true]) {
         const layer = connectorLayer(accent);
         const key = accent ? "lanes-connectors-accent" : "lanes-connectors-quiet";
-        const version = JSON.stringify([measured.connectors, related, [...drawing]]);
+        const version = JSON.stringify([keptLinks, related, [...drawing]]);
         children.push(
           memoNode(view, key, version, () => {
             /** @type {UiCanvasProps} */
@@ -1056,7 +1187,9 @@ function createLanesRegion(deps) {
               viewBox: [measured.width, measured.height],
               pin: { left: 0, top: 0 },
             };
-            props.shapes = connectorOps(measured, accent, related, drawing);
+            props.shapes = connectorOps(measured, accent, related, drawing, (link) =>
+              keptIDs.has(link.id),
+            );
             return ui.canvas(props);
           }),
         );
@@ -1103,18 +1236,23 @@ function createLanesRegion(deps) {
 
     /**
      * @param {LanesGeometry} measured
+     * @param {TrackWindow} win
      * @returns {UiNode}
      */
-    function buildLabels(measured) {
+    function buildLabels(measured, win) {
       /** @type {UiNode[]} */
       const rows = [];
-      for (const lane of measured.lanes) {
+      for (const [index, lane] of measured.lanes.entries()) {
+        if (!laneInWindow(index, win)) continue;
         rows.push(
           ui.text(lane.agent, {
             key: `lane-label:${lane.sessionID}`,
             role: "none",
             w: LANE_LABEL_WIDTH,
             h: LANE_HEIGHT,
+            // Pinned by its lane's own offset: a windowed column keeps every row where the
+            // whole one would have drawn it.
+            pin: { left: 0, top: index * LANE_HEIGHT },
             pl: 12,
             pr: 8,
             size: 11,
@@ -1144,13 +1282,15 @@ function createLanesRegion(deps) {
 
     /**
      * @param {LanesGeometry} measured
+     * @param {TrackWindow} win
      * @returns {UiNode}
      */
-    function buildAxisTicks(measured) {
+    function buildAxisTicks(measured, win) {
       /** @type {UiNode[]} */
       const ticks = [];
       for (const tick of measured.ticks) {
         const x = position(`tick:${tick.key}`, tick.x);
+        if (!spansX(x, 1, win)) continue;
         ticks.push(
           memoNode(view, `lane-tick:${tick.key}`, JSON.stringify([x, tick.label]), () =>
             ui.text(tick.label, {
@@ -1213,11 +1353,15 @@ function createLanesRegion(deps) {
      * @returns {UiNode}
      */
     function buildPlot(measured, trackNode, plotHeight, plotLimits) {
+      const win = trackWindow(plotHeight);
       const labelsVersion = JSON.stringify([
         measured.lanes.map((lane) => [lane.sessionID, lane.agent, lane.title, lane.root]),
         scrollY,
+        win,
       ]);
-      const labels = memoNode(view, "lanes-labels", labelsVersion, () => buildLabels(measured));
+      const labels = memoNode(view, "lanes-labels", labelsVersion, () =>
+        buildLabels(measured, win),
+      );
       const axisVersion = JSON.stringify([
         measured.ticks,
         measured.nowX,
@@ -1225,7 +1369,7 @@ function createLanesRegion(deps) {
         measured.ticks.map((tick) => position(`tick:${tick.key}`, tick.x)),
       ]);
       const axisTicks = memoNode(view, "lanes-axis-ticks", axisVersion, () =>
-        buildAxisTicks(measured),
+        buildAxisTicks(measured, win),
       );
       // A canvas, not a scroll container: its `onScroll` is the wheel itself, so the region's
       // mirror stays the only owner of the offset (contract 1.22 has no scroll setter).
@@ -1557,6 +1701,7 @@ module.exports = {
   blockText,
   blockTone,
   clampHeight,
+  connectorInWindow,
   createLanesRegion,
   followOffset,
   geometryVersion,
@@ -1568,4 +1713,5 @@ module.exports = {
   scaleForKey,
   scrollLimits,
   scrollState,
+  segmentHitsWindow,
 };
