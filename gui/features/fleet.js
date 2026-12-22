@@ -705,6 +705,12 @@ function register(ctx, deps) {
   let seenVersion = live.fleet.changed.Version();
   /** The last frame version offered while visible; hidden renders offer this same version back. */
   let seenFrame = "";
+  // A live change can draw a frame before the clock's next beat (an agent starting after a quiet
+  // spell): take the wall clock here, outside the render, so that frame is not drawn from an old
+  // one. The clock's own beat and every redraw refresh it too (`redrawNow`).
+  live.fleet.changed.Connect(() => {
+    nowMs = System.Now();
+  });
   App.VisibilityChanged.Connect((shown) => {
     visible = shown;
     motion.sync();
@@ -945,6 +951,10 @@ function register(ctx, deps) {
       motion.sync();
       tip.close();
       live.fleet.panel(false);
+    },
+    // A tab becoming selected draws at once: take the wall clock before that frame.
+    onFocus: () => {
+      nowMs = System.Now();
     },
     render: (view, props) => {
       drawing = props.active === true;

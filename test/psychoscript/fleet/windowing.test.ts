@@ -10,8 +10,10 @@ import {
   seedCatalogs,
   seedSession,
   storeSession,
+  texts,
   wireInfo,
   wirePage,
+  wireUser,
   type MountedPanel,
 } from "./panel-harness";
 
@@ -143,13 +145,34 @@ describe("the settled panel", () => {
     mounted.render({ width: 560 });
     expect(mounted.panelBuilds()).toBe(builds);
   });
+
+  it("takes the clock again when a live change arrives after a quiet spell", async () => {
+    const child = SHOWN[0];
+    if (child === undefined) throw new Error("the fixture has no child");
+    const mounted = start({ startedAt: T0 });
+    mounted.render({ width: 560 });
+    await mounted.task.settle();
+    mounted.render({ width: 560 });
+    // Ten quiet minutes: the host's clock moves while nothing draws.
+    mounted.host.setNow(T0 + 10 * 60_000);
+    // The child starts running, reported before any clock beat.
+    mounted.host.setSession(
+      storeSession({ id: child, parentId: ROOT, agent: "fixer", busy: true, status: "busy" }),
+    );
+    mounted.host.change(child);
+    await mounted.task.settle();
+    const tree = mounted.render({ width: 560 });
+    // The first frame after the change reads the current time: the child started at T0.
+    expect(texts(tree)).toContain("10m 00s");
+  });
 });
 
 /**
  * The root's own record, its children's list and each child's empty list, as the server answers.
  * `waiting` names the one child with a pending permission; it is created last so it sorts last.
+ * `startedAt` gives every child one user turn at that instant, so a live card has an elapsed time.
  */
-function seedFamily(host: StubHost, waiting: string | undefined): void {
+function seedFamily(host: StubHost, waiting: string | undefined, startedAt?: number): void {
   host.answer(`/api/session/${ROOT}`, { data: wireInfo({ id: ROOT, agent: "build" }) });
   host.answer(
     `/api/session?parentID=${ROOT}&limit=200`,
@@ -164,7 +187,7 @@ function seedFamily(host: StubHost, waiting: string | undefined): void {
     seedSession(
       host,
       id,
-      [],
+      startedAt === undefined ? [] : [wireUser(`msg_${id}`, "Work", startedAt)],
       id === waiting ? { permissions: [{ id: `per_${id}`, sessionID: id }] } : undefined,
     );
   }
@@ -175,7 +198,14 @@ function seedFamily(host: StubHost, waiting: string | undefined): void {
  * A six-child family mounted on the stub host: eight rows, one more than the default window
  * shows. `busy` and `waiting` name the live children; `rowWindow` narrows the stub's list.
  */
-function start(options: Readonly<{ busy?: string; waiting?: string; rowWindow?: number }> = {}) {
+function start(
+  options: Readonly<{
+    busy?: string;
+    waiting?: string;
+    rowWindow?: number;
+    startedAt?: number;
+  }> = {},
+) {
   /** One stored session, busy when it is the live or waiting child. */
   const stored = (id: string) => {
     const live = id === options.busy || id === options.waiting;
@@ -190,7 +220,7 @@ function start(options: Readonly<{ busy?: string; waiting?: string; rowWindow?: 
     now: T0,
   });
   seedCatalogs(host);
-  seedFamily(host, options.waiting);
+  seedFamily(host, options.waiting, options.startedAt);
   const mounted = mountPanel(
     options.rowWindow === undefined ? { host } : { host, rowWindow: options.rowWindow },
   );
