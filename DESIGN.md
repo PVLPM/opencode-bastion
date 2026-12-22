@@ -494,9 +494,11 @@ a preview on hover and in a popover on click or Enter. It keeps the module quiet
 - Two charts stack over one shared 60 s axis: CPU above RAM. Each is a 34px
   line, 1.5px accent stroke, over three light vertical rules and a top and
   bottom rule, with `60s` and `now` under the pair. The left scale shows the
-  window's own peak and `0`; the peak is labelled in the same formatting as the
-  value it scales — `peak 6.3%`, `peak 1.2 GB` — and a window with no value
-  above zero draws the flat baseline and says `peak 0%`. The numbers around the
+  window's own peak and `0`; the peak is formatted like the value it scales
+  (`6.3%`, `1.2 GB`) and a window with no value above zero draws the flat
+  baseline and says `0%`. The word "peak" stays in each chart's accessible name
+  (`CPU over the last 60 seconds, peak 6.3%`), since the visible scale labels
+  only the number. The numbers around the
   charts stay machine-normalized (100% = every core); only the y-axis is local.
   A run of unknown samples leaves a gap; the line is never drawn through it.
   Each chart is a labelled `role="img"`, since the drawing alone conveys the
