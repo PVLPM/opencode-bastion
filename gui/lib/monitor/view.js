@@ -38,6 +38,12 @@ const {
 /** The 0.2.2 plot geometry: a 200x34 view box, three interior vertical rules. */
 const WIDTH = 200;
 const HEIGHT = 34;
+/** 0.2.2's popover width (styles.css:93). */
+const POPOVER_WIDTH = 344;
+/** The popover's own frame, which takes the focus when it opens so that Escape reaches it. */
+const POPOVER_KEY = "rm-popover";
+/** What its 10 pt padding and 1 pt border leave for the content. */
+const BODY_WIDTH = POPOVER_WIDTH - 22;
 const GRID_COLUMNS = Object.freeze([0.25, 0.5, 0.75]);
 /** A capped rail keeps a deep wrapper chain from eating the label column. */
 const MAX_DEPTH = 6;
@@ -234,7 +240,8 @@ function plot(ui, title, values, peak, label, scale) {
     key: `canvas-${title}`,
     viewBox: [WIDTH, HEIGHT],
     h: HEIGHT,
-    w: "full",
+    // A canvas takes "full" from the row, not from what the scale column leaves of it.
+    w: BODY_WIDTH - scale - COLUMN_GAP,
     role: "img",
     label,
   };
@@ -472,14 +479,12 @@ function groupNode(ui, group, tree) {
  *   history: readonly ResourceSample[],
  *   expanded: ReadonlySet<string>,
  *   setExpanded: (ids: ReadonlySet<string>) => void,
- *   onHover: (entered: boolean) => void,
- *   onEscape: () => void,
  *   memo: (key: string, version: string | number | boolean | null | undefined, build: () => UiNode | null) => UiNode | null,
  * }>} ViewState
  */
 
 /**
- * The popover's body for one sample and the window behind it. Drawn only while a sample exists;
+ * The body the hover preview and the popover share, for one sample and the window behind it. Drawn only while a sample exists;
  * the caller decides that, as the host drew nothing before the first one.
  *
  * @param {UiLibrary} ui
@@ -501,103 +506,117 @@ function buildView(ui, state) {
   const scale = scaleWidth([peakLabel(cpu), memoryPeakLabel(ram), "0"]);
   const allOpen = everyGroupExpanded(groups, state.expanded);
   const allLabel = allOpen ? "Collapse all groups" : "Expand all groups";
-  return ui.frame(
+  return ui.box(
     {
-      key: "rm-popover",
-      direction: "col",
-      gap: 6,
-      // 0.2.2's popover padding (styles.css:94).
-      pad: 10,
-      keys: ["Escape"],
-      onKey: () => state.onEscape(),
-      onHover: (event) => state.onHover(event.entered === true),
+      key: "rm-region",
+      role: "region",
+      label: "Resource Monitor details",
+      w: BODY_WIDTH,
     },
     [
-      ui.box(
-        {
-          key: "rm-region",
-          role: "region",
-          label: "Resource Monitor details",
-        },
-        [
-          ui.col({ key: "rm-body", w: "full", gap: 0 }, [
-            // 0.2.2's charts grid: a 2 pt row gap, the RAM series 5 pt below the CPU one, and
-            // the axis right under the second plot (styles.css:103-174).
-            ui.col({ key: "charts", gap: 2 }, [
-              plot(
-                ui,
-                "CPU",
-                cpu,
-                peakLabel(cpu),
-                `CPU over the last 60 seconds, ${peakLabel(cpu)}`,
-                scale,
-              ),
-              ui.frame({ key: "ram-series", direction: "col", mt: 5 }, [
-                plot(
-                  ui,
-                  "RAM",
-                  ram,
-                  memoryPeakLabel(ram),
-                  `RAM over the last 60 seconds, ${memoryPeakLabel(ram)}`,
-                  scale,
-                ),
-              ]),
-              ui.row({ key: "axis", justify: "between", pl: scale + COLUMN_GAP }, [
-                ui.text("60s", CAPTION, { key: "from" }),
-                ui.text("now", CAPTION, { key: "to" }),
-              ]),
-            ]),
-            ui.frame(
-              {
-                key: "groups-head",
-                direction: "row",
-                align: "center",
-                justify: "between",
-                h: 22,
-                pt: 7,
-                mt: 9,
-                border: "border-weak",
-                borderSides: [1, 0, 0, 0],
-              },
-              [
-                ui.text("Groups", CAPTION, { key: "caption" }),
-                ui.iconButton({
-                  key: "expand-all",
-                  icon: allOpen ? "collapse" : "expand",
-                  size: "small",
-                  label: allLabel,
-                  help: allLabel,
-                  onPress: () => state.setExpanded(allOpen ? new Set() : allGroups(groups)),
-                }),
-              ],
-            ),
-            ui.col(
-              GROUP_LIST,
-              { key: "groups" },
-              groups.map((group) => groupNode(ui, group, tree)),
-            ),
-            ui.frame(
-              {
-                key: "system",
-                direction: "row",
-                pt: 7,
-                mt: 8,
-                border: "border-weak",
-                borderSides: [1, 0, 0, 0],
-              },
-              [
-                ui.text(formatSystem(state.sample), {
-                  size: 12,
-                  color: "text-faint",
-                  tabular: true,
-                }),
-              ],
+      ui.col({ key: "rm-body", w: "full", gap: 0 }, [
+        // 0.2.2's charts grid: a 2 pt row gap, the RAM series 5 pt below the CPU one, and
+        // the axis right under the second plot (styles.css:103-174).
+        ui.col({ key: "charts", gap: 2 }, [
+          plot(
+            ui,
+            "CPU",
+            cpu,
+            peakLabel(cpu),
+            `CPU over the last 60 seconds, ${peakLabel(cpu)}`,
+            scale,
+          ),
+          ui.frame({ key: "ram-series", direction: "col", mt: 5 }, [
+            plot(
+              ui,
+              "RAM",
+              ram,
+              memoryPeakLabel(ram),
+              `RAM over the last 60 seconds, ${memoryPeakLabel(ram)}`,
+              scale,
             ),
           ]),
-        ],
-      ),
+          ui.row({ key: "axis", justify: "between", pl: scale + COLUMN_GAP }, [
+            ui.text("60s", CAPTION, { key: "from" }),
+            ui.text("now", CAPTION, { key: "to" }),
+          ]),
+        ]),
+        ui.frame(
+          {
+            key: "groups-head",
+            direction: "row",
+            align: "center",
+            justify: "between",
+            h: 22,
+            pt: 7,
+            mt: 9,
+            border: "border-weak",
+            borderSides: [1, 0, 0, 0],
+          },
+          [
+            ui.text("Groups", CAPTION, { key: "caption" }),
+            ui.iconButton({
+              key: "expand-all",
+              icon: allOpen ? "collapse" : "expand",
+              size: "small",
+              label: allLabel,
+              help: allLabel,
+              onPress: () => state.setExpanded(allOpen ? new Set() : allGroups(groups)),
+            }),
+          ],
+        ),
+        ui.col(
+          GROUP_LIST,
+          { key: "groups" },
+          groups.map((group) => groupNode(ui, group, tree)),
+        ),
+        ui.frame(
+          {
+            key: "system",
+            direction: "row",
+            pt: 7,
+            mt: 8,
+            border: "border-weak",
+            borderSides: [1, 0, 0, 0],
+          },
+          [
+            ui.text(formatSystem(state.sample), {
+              size: 12,
+              color: "text-faint",
+              tabular: true,
+            }),
+          ],
+        ),
+      ]),
     ],
   );
 }
 
-module.exports = { buildView };
+/**
+ * The popover around that body. The host places a popover but draws no surface behind it and does
+ * not stretch it to the registered width, so 0.2.2's own surface is drawn here (styles.css:88-101).
+ *
+ * @param {UiLibrary} ui
+ * @param {() => void} onEscape
+ * @param {UiNode} body
+ * @returns {UiNode}
+ */
+function popoverSurface(ui, onEscape, body) {
+  return ui.frame(
+    {
+      key: POPOVER_KEY,
+      direction: "col",
+      w: POPOVER_WIDTH,
+      pad: 10,
+      radius: 8,
+      border: "border-base",
+      fill: "surface-1",
+      focusable: true,
+      keys: ["Escape"],
+      onKey: onEscape,
+    },
+    [body],
+  );
+}
+
+module.exports = { POPOVER_KEY, POPOVER_WIDTH, buildView, popoverSurface };

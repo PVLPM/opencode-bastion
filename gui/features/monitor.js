@@ -1,8 +1,8 @@
-// Resource Monitor's readout at the end of a session's header and the popover it opens: the CPU
-// and private memory this OpenCode's environment is using, the last minute of both as plots, and
-// the group breakdown behind them. It draws nothing until a sample arrives, and it samples only
-// while the module is on, the server has answered with its settings, and the session's timeline is
-// on screen.
+// Resource Monitor's readout at the end of a session's header, and the details hover previews in a
+// tooltip and a press opens as a popover: the CPU and private memory this OpenCode's environment is
+// using, the last minute of both as plots, and the group breakdown behind them. It draws nothing
+// until a sample arrives, and it samples only while the module is on, the server has answered with
+// its settings, and the session's timeline is on screen.
 //
 // Styles are the contract's nodes and semantic tokens only; sizes are plain numbers. The two
 // marks are the plugin's own icons, `gui/icons/cpu.svg` and `gui/icons/ram.svg`, drawn from the
@@ -14,8 +14,7 @@
 
 const { splitDeps } = require("../lib/deps");
 const { createMonitorClient, wanted } = require("../lib/monitor/client");
-const { createPopoverController } = require("../lib/monitor/popover");
-const { buildView } = require("../lib/monitor/view");
+const { POPOVER_KEY, POPOVER_WIDTH, buildView, popoverSurface } = require("../lib/monitor/view");
 const { createRpc } = require("../lib/rpc");
 const { monitor } = require("../lib/model.bundle.js");
 
@@ -41,13 +40,24 @@ const READOUT_KEY = "resource-monitor-readout";
 function readoutKey(sessionId) {
   return `${READOUT_KEY}:${sessionId ?? ""}`;
 }
+
+/**
+ * The key of the frame around it, which the popover is placed against.
+ *
+ * @param {string | undefined} sessionId
+ * @returns {string}
+ */
+function anchorKey(sessionId) {
+  return `${READOUT_KEY}-anchor:${sessionId ?? ""}`;
+}
+
 /** The store entry the open groups live in: this device's presentation state, like the lanes zoom. */
 const GROUPS_KEY = "resource-monitor.groups";
-/** The popover's width, as 0.2.2 drew it. */
-const POPOVER_WIDTH = 344;
 const MEMO_KEY = "monitor";
-/** The one activation key the readout takes. */
-const OPEN_KEYS = ["Enter"];
+/** How long the hover preview outlives the pointer, in seconds: 0.2.2's 250 ms. */
+const GRACE_SECONDS = 0.25;
+/** The readout's key: Enter opens the popover, which takes the focus and closes on Escape. */
+const READOUT_KEYS = ["Enter"];
 
 // The readout's measurements: 8 points between the CPU and memory figures, 4 between a figure and
 // its name, and the button's own padding (DESIGN.md:443-447).
@@ -160,14 +170,13 @@ function ramFigure(ui, shown) {
 }
 
 /**
- * The readout frame: the node the host anchors the popover to. Built on every render and never
- * inside a memo, because the host's overlay resolver does not see anchor keys in memo output and
- * suppresses a popover anchored to one. Hover, press, focus and keys sit on this same node.
+ * The readout's button: the tooltip's trigger, and the node the popover returns the focus to. Built
+ * on every render and never inside a memo, because the host does not resolve keys in memo output.
  *
  * @param {UiLibrary} ui
  * @param {Readout} shown
  * @param {HeaderProps} props
- * @param {Readonly<{ enter: () => void, leave: () => void, open: () => boolean }>} at
+ * @param {Readonly<{ open: boolean, press: () => void, hover: (entered: boolean) => void }>} at
  * @param {Array<UiNode | null>} children
  * @returns {UiNode}
  */
@@ -181,14 +190,11 @@ function readoutFrame(ui, shown, props, at, children) {
       focusable: true,
       hover: "surface-hover",
       press: "surface-press",
-      selected: at.open(),
-      keys: OPEN_KEYS,
-      onKey: at.enter,
-      onPress: at.enter,
-      onHover: (event) => {
-        if (event.entered === true) at.enter();
-        else at.leave();
-      },
+      selected: at.open,
+      keys: READOUT_KEYS,
+      onKey: at.press,
+      onPress: at.press,
+      onHover: (event) => at.hover(event.entered === true),
     },
     children,
   );
@@ -206,6 +212,7 @@ function register(ctx, deps) {
   const System = ctx.GetService("System");
   const Sessions = ctx.GetService("Sessions");
   const Popover = ctx.GetService("Popover");
+  const Layout = ctx.GetService("Layout");
   const rpc = createRpc(Server);
   // Fired on every sample, lease change and stop: the readout rebuilds and nothing else does.
   const samples = ctx.CreateSignal();
@@ -244,27 +251,94 @@ function register(ctx, deps) {
     storedGroups.Set([...ids]);
     expansion.Fire();
   }
-  storedGroups.Changed.Connect((ids) => {
-    expanded = new Set(ids);
+  // The current value, not the event's: an echo of an earlier press must not undo a later one.
+  storedGroups.Changed.Connect(() => {
+    expanded = new Set(storedGroups.Get());
     expansion.Fire();
   });
 
-  const popover = createPopoverController({
-    isOpen: () => Popover.IsOpen(POPOVER_ID),
-    open: (anchorKey) =>
-      Popover.Open({
-        id: POPOVER_ID,
-        anchorKey,
-        triggerKey: anchorKey,
-        side: "bottom",
-        align: "end",
-        gap: 4,
-      }),
-    close: () => Popover.Close(),
-    after: (seconds, run) => task.delay(seconds, run),
-    stop: (handle) => task.cancel(handle),
-    onChange: () => samples.Fire(),
-  });
+  /**
+   * The readout under the pointer, whose preview is showing. Hover cannot open the popover itself:
+   * the host's popover covers its trigger, so the readout would lose the pointer to it at once and
+   * the two would open and close in turn.
+   *
+   * @type {string | null}
+   */
+  let hovered = null;
+  /** @type {TaskHandle | null} */
+  let leaving = null;
+
+  /**
+   * @param {string | null} key
+   * @returns {void}
+   */
+  function preview(key) {
+    if (leaving !== null) task.cancel(leaving);
+    leaving = null;
+    if (hovered === key) return;
+    hovered = key;
+    samples.Fire();
+  }
+
+  /**
+   * @param {string} key
+   * @param {boolean} entered
+   * @returns {void}
+   */
+  function hover(key, entered) {
+    if (entered) {
+      preview(key);
+      return;
+    }
+    if (hovered !== key || leaving !== null) return;
+    leaving = task.delay(GRACE_SECONDS, () => preview(null));
+  }
+
+  /** @returns {void} */
+  function closePopover() {
+    Popover.Close();
+    samples.Fire();
+  }
+
+  /**
+   * @param {string} anchor
+   * @param {string} trigger
+   * @returns {void}
+   */
+  function openPopover(anchor, trigger) {
+    preview(null);
+    Popover.Open({
+      id: POPOVER_ID,
+      anchorKey: anchor,
+      triggerKey: trigger,
+      side: "bottom",
+      align: "end",
+      gap: 4,
+    });
+    Layout.Focus(POPOVER_KEY);
+    samples.Fire();
+  }
+
+  /**
+   * The body for the latest sample, or null before the first one. Structure is memoized per group
+   * and row; the numbers are drawn fresh on every sample, so an open row's tooltip is not rebuilt
+   * at 1 Hz.
+   *
+   * @param {UiLibrary} nodes
+   * @param {View} view
+   * @returns {UiNode | null}
+   */
+  function details(nodes, view) {
+    const sample = client.sample();
+    if (sample === undefined) return null;
+    return buildView(nodes, {
+      sample,
+      history: client.history(),
+      expanded,
+      setExpanded,
+      memo: (key, version, build) => view.Memo(key, version, build),
+    });
+  }
 
   // The popover is the host's: this registers what it shows. It draws only while a sample exists,
   // so an empty history has no children and a stale stream keeps its last true rows.
@@ -275,22 +349,8 @@ function register(ctx, deps) {
     render: (view) => {
       if (ui === undefined) return null;
       return view.Memo("monitor-popover", `${samples.Version()}:${expansion.Version()}`, () => {
-        const sample = client.sample();
-        if (sample === undefined) return null;
-        return buildView(ui, {
-          sample,
-          history: client.history(),
-          expanded,
-          setExpanded,
-          // Structure is memoized per group and row; the numbers are drawn fresh on every sample,
-          // so an open row's tooltip is not rebuilt at 1 Hz.
-          memo: (key, version, build) => view.Memo(key, version, build),
-          onHover: (entered) => {
-            if (entered) popover.enterPopover();
-            else popover.leavePopover();
-          },
-          onEscape: () => popover.close(),
-        });
+        const body = details(ui, view);
+        return body === null ? null : popoverSurface(ui, closePopover, body);
       });
     },
   });
@@ -350,7 +410,7 @@ function register(ctx, deps) {
       return;
     }
     // A popover left open over a stopped readout would keep an empty panel on screen.
-    popover.close();
+    if (Popover.IsOpen(POPOVER_ID)) closePopover();
     client.stop();
   }
 
@@ -396,7 +456,9 @@ function register(ctx, deps) {
     disposed = true;
     if (wake !== null) task.cancel(wake);
     wake = null;
-    popover.dispose();
+    if (leaving !== null) task.cancel(leaving);
+    leaving = null;
+    if (Popover.IsOpen(POPOVER_ID)) Popover.Close();
     client.stop();
   });
 
@@ -420,10 +482,12 @@ function register(ctx, deps) {
       // One key per session: a second mounted header is a second subtree, and the contract asks for
       // a key unique within the render it belongs to.
       const scope = `${MEMO_KEY}:${props.sessionId ?? ""}`;
+      const key = readoutKey(props.sessionId);
+      const open = Popover.IsOpen(POPOVER_ID);
       const at = {
-        enter: () => popover.enter(readoutKey(props.sessionId)),
-        leave: () => popover.leave(),
-        open: () => Popover.IsOpen(POPOVER_ID),
+        open,
+        press: () => openPopover(anchorKey(props.sessionId), key),
+        hover: (/** @type {boolean} */ entered) => hover(key, entered),
       };
       // The figures are the memo's, so an unchanged sample rebuilds none of them. The frame around
       // them is not: the host's overlay resolver does not see anchor keys in memo output, and it
@@ -435,7 +499,17 @@ function register(ctx, deps) {
       if (props.compact !== true) {
         figures.push(view.Memo(`${scope}:ram`, version, () => ramFigure(ui, shown)));
       }
-      return ui.col({ key: "readout-root" }, [readoutFrame(ui, shown, props, at, figures)]);
+      const previewing = hovered === key && !open;
+      // The popover's anchor is a frame around the tooltip: the overlay resolver does not see a key
+      // inside a tooltip either.
+      return ui.col({ key: "readout-root" }, [
+        ui.frame({ key: anchorKey(props.sessionId) }, [
+          ui.tooltip(
+            { key: "readout-preview", side: "bottom", align: "end", gap: 4, open: previewing },
+            [readoutFrame(ui, shown, props, at, figures), previewing ? details(ui, view) : null],
+          ),
+        ]),
+      ]);
     },
   });
 }

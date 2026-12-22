@@ -178,6 +178,10 @@ interface StoreService {
   readonly Value: (name: string, initial: readonly string[]) => StoreValue<readonly string[]>;
 }
 
+interface LayoutService {
+  readonly Focus: (key: string) => void;
+}
+
 interface PopoverSpec {
   readonly id: string;
   readonly title?: string;
@@ -191,6 +195,7 @@ type Service =
   | SessionsService
   | SystemService
   | PopoverService
+  | LayoutService
   | StoreService;
 
 interface StubContext {
@@ -259,6 +264,7 @@ interface RecordedUi {
   readonly metric: (props: Node["props"]) => Node;
   readonly canvas: (props: Node["props"], children?: ReadonlyArray<Node>) => Node;
   readonly progressBar: (props: Node["props"]) => Node;
+  readonly tooltip: (props: Node["props"], children: ReadonlyArray<Node | null>) => Node;
 }
 
 /** `Array.isArray` narrows neither side cleanly on a readonly array, so the stub says which it is. */
@@ -292,6 +298,11 @@ function recordingUi(): RecordedUi {
     };
   }
   return {
+    tooltip: (props, children) =>
+      leaf("tooltip")(
+        props,
+        children.filter((child) => child !== null),
+      ),
     row: container("row"),
     col: container("col"),
     box: container("box"),
@@ -453,8 +464,8 @@ function walk(node: Node | null): ReadonlyArray<Node> {
 }
 
 /** The one node carrying `key`, whatever its kind. */
-function atKey(node: Node | null, key: string): Node | undefined {
-  return walk(node).find((entry) => entry.props.key === key);
+function atKey(node: Node | null | undefined, key: string): Node | undefined {
+  return walk(node ?? null).find((entry) => entry.props.key === key);
 }
 
 /** The readout's key for one session: the host draws a header per session it shows. */
@@ -496,7 +507,8 @@ interface Harness {
   /** The popover's body, as the host would draw it while it is open. */
   readonly renderPopover: () => Node | null;
   readonly popoverOpens: () => ReadonlyArray<PopoverOpenSpec>;
-  readonly popoverCloses: () => number;
+  /** The keys the slot moved the focus to, in order. */
+  readonly focused: () => ReadonlyArray<string>;
   readonly isPopoverOpen: () => boolean;
   readonly storedGroups: () => readonly string[];
   /** How many times the host stub built the memo at `key`. */
@@ -538,7 +550,7 @@ function harness(options: HarnessOptions = {}): Harness {
   let routed: HostSession | null = { id: "ses_root" };
 
   let popoverOpen = false;
-  let popoverCloses = 0;
+  const focused: string[] = [];
   const popoverOpens: PopoverOpenSpec[] = [];
   const popoverSpecs: PopoverSpec[] = [];
   const popover: PopoverService = {
@@ -547,9 +559,7 @@ function harness(options: HarnessOptions = {}): Harness {
       popoverOpens.push(opened);
     },
     Close: () => {
-      if (!popoverOpen) return;
       popoverOpen = false;
-      popoverCloses += 1;
     },
     IsOpen: (id) => id === "resource-monitor" && popoverOpen,
   };
@@ -631,6 +641,7 @@ function harness(options: HarnessOptions = {}): Harness {
       if (name === "Sessions") return sessions;
       if (name === "System") return { RandomId: () => "random-client-id" };
       if (name === "Popover") return popover;
+      if (name === "Layout") return { Focus: (key: string) => void focused.push(key) };
       if (name === "Store") return store;
       return server;
     },
@@ -720,7 +731,7 @@ function harness(options: HarnessOptions = {}): Harness {
     render: (props) => spec.render(view, props),
     renderPopover: () => popoverSpec.render(view, {}),
     popoverOpens: () => popoverOpens,
-    popoverCloses: () => popoverCloses,
+    focused: () => focused,
     isPopoverOpen: () => popoverOpen,
     storedGroups: () => storedGroups ?? [],
     memoBuilds: (key) => memoBuilds.get(key) ?? 0,
@@ -758,46 +769,55 @@ describe("the session header slot", () => {
     return page;
   }
 
-  it("opens the popover on enter or press, keeps one leave grace, and Escape closes it", async () => {
+  it("previews the details while hovered, and a press opens the popover Escape closes", async () => {
     const page = await sampledPage();
-    const readout = atKey(page.render({ active: true }), readoutKey());
-    expect(readout?.props.role).toBe("button");
+    const readout = () => atKey(page.render({ active: true }), readoutKey());
+    const preview = () => atKey(page.render({ active: true }), "readout-preview");
+    expect(readout()?.props.role).toBe("button");
+    expect(preview()?.props.open).toBe(false);
+    expect(atKey(preview(), "rm-region")).toBeUndefined();
+
+    // Hover never opens the popover: the host's covers its trigger, and the two would alternate.
+    fire(readout(), "onHover", { entered: true });
+    expect(preview()?.props.open).toBe(true);
+    expect(atKey(preview(), "rm-region")).toBeDefined();
     expect(page.isPopoverOpen()).toBe(false);
 
-    fire(readout, "onHover", { entered: true });
+    // Leaving arms one grace; coming back cancels it, and running out hides the preview.
+    fire(readout(), "onHover", { entered: false });
+    fire(readout(), "onHover", { entered: false });
+    expect(page.tasks.pending(0.25)).toBe(1);
+    fire(readout(), "onHover", { entered: true });
+    expect(page.tasks.pending(0.25)).toBe(0);
+    fire(readout(), "onHover", { entered: false });
+    page.tasks.run(0.25);
+    expect(preview()?.props.open).toBe(false);
+
+    // A press replaces the preview with the popover, which takes the focus so Escape reaches it.
+    fire(readout(), "onHover", { entered: true });
+    fire(readout(), "onPress", { kind: "press" });
     expect(page.isPopoverOpen()).toBe(true);
-    // The readout reports its state, as aria-expanded did: the host has no `pressed` on a frame.
-    expect(atKey(page.render({ active: true }), readoutKey())?.props.selected).toBe(true);
-    expect(page.popoverOpens()[0]).toMatchObject({
+    expect(preview()?.props.open).toBe(false);
+    expect(readout()?.props.selected).toBe(true);
+    expect(page.focused()).toEqual(["rm-popover"]);
+    const opened = page.popoverOpens()[0];
+    expect(opened).toMatchObject({
       id: "resource-monitor",
-      anchorKey: readoutKey(),
       triggerKey: readoutKey(),
       side: "bottom",
       align: "end",
       gap: 4,
     });
+    // The overlay resolver does not see a key inside a tooltip: the anchor is a node around it.
+    const drawn = page.render({ active: true });
+    const anchor = atKey(drawn, opened?.anchorKey ?? "");
+    expect(atKey(anchor, "readout-preview")).toBeDefined();
+    expect(atKey(preview(), opened?.anchorKey ?? "")).toBeUndefined();
 
-    // Leaving arms one grace; a second leave replaces it rather than adding a timer.
-    fire(readout, "onHover", { entered: false });
-    fire(readout, "onHover", { entered: false });
-    expect(page.tasks.pending(0.25)).toBe(1);
-    // Re-entering cancels the grace: the popover stays.
-    fire(readout, "onHover", { entered: true });
-    expect(page.tasks.pending(0.25)).toBe(0);
+    fire(readout(), "onHover", { entered: false });
     expect(page.isPopoverOpen()).toBe(true);
-
-    // Escape closes it at once, with no grace left armed.
     fire(page.renderPopover(), "onKey", { keyName: "Escape" });
     expect(page.isPopoverOpen()).toBe(false);
-    expect(page.tasks.pending(0.25)).toBe(0);
-
-    // A press opens it again, and the grace closes it when it runs out.
-    fire(readout, "onPress", { kind: "press" });
-    expect(page.isPopoverOpen()).toBe(true);
-    fire(readout, "onHover", { entered: false });
-    page.tasks.run(0.25);
-    expect(page.isPopoverOpen()).toBe(false);
-    expect(page.popoverCloses()).toBe(2);
   });
 
   it("builds the readout's anchor frame outside the memo, keeping its figures inside", async () => {
