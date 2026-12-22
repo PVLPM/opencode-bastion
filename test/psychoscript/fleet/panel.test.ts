@@ -221,6 +221,39 @@ describe("the Agent Fleet panel", () => {
     }
   });
 
+  it("moves the focus through the waiting cards' rows, the root's included", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build", busy: true }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer", busy: true }),
+        ],
+      },
+      (host) => {
+        seedFamily(host, wireInfo({ id: ROOT, agent: "build" }), [
+          wireInfo({ id: CHILD_A, parentID: ROOT, agent: "fixer" }),
+        ]);
+        for (const id of [ROOT, CHILD_A]) {
+          const permissions = [{ id: `per_${id}`, sessionID: id }];
+          seedSession(host, id, [wireUser(`msg_${id}`, "Ship it", T0)], { permissions });
+        }
+      },
+    );
+    const button = ofKind(await draw(mounted), "frame").find(
+      (node) => node.props["key"] === "waiting",
+    );
+    // SAFETY: the button declares this press handler, which takes no arguments.
+    const press = button?.props["onPress"] as () => void;
+    press();
+    press();
+    press();
+    // `ui.each` keys the cards, so the host finds the rows around them and not a session's id.
+    const rows = ["card-row-root", `card-row-${CHILD_A}`];
+    expect(mounted.host.focusedKeys()).toEqual([...rows, rows[0]]);
+    const keys = ofKind(mounted.render(), "box").map((node) => node.props["key"]);
+    expect(keys).toEqual(expect.arrayContaining(rows));
+  });
+
   it("carries the active time scale's hint on the scale control", async () => {
     const mounted = start(
       {

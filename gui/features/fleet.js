@@ -571,7 +571,10 @@ function register(ctx, deps) {
     if (waitingMembers.length === 0) return;
     const next = waitingMembers[waitingCursor % waitingMembers.length];
     waitingCursor += 1;
-    if (next !== undefined) Layout.Focus(next.sessionID);
+    if (next === undefined) return;
+    // `ui.each` keys the card itself, so its row takes the focus, which moves to the card inside.
+    const root = next.sessionID === shownFleet.root.sessionID;
+    Layout.Focus(root ? "card-row-root" : `card-row-${next.sessionID}`);
   }
 
   /**
