@@ -80,10 +80,16 @@ code navigation. Each worktree keeps its own local index:
   `gui/lib/fleet/data.js` re-reads a location catalog when the server announces
   it changed and pages each transcript with `Server.RequestAsync`,
   keeping the pages in `Store.Memory("fleet.history.v1.<server>|<session>")`.
-  That entry copies nothing the store syncs, because no messages are synced. It
-  has no TTL, timer, polling loop or size cap: a walk ends at the gate, the route
-  or the session's start, and the entry ends when the last window showing the
-  family leaves.
+  That entry copies nothing the store syncs, because no messages are synced, and
+  each page is slimmed at the boundary to what the model reads
+  (`model/transcript.ts`): ids, times, statuses, prompts and the few tool words
+  the activity line classifies, never tool output, reasoning, response text or a
+  raw provider error. Its lists are frozen values, so the model remembers a
+  derivation per frozen list (`model/memo.ts`), and a merged overlay revision
+  answers the read's result for every derivation an open message cannot change.
+  It has no TTL, timer, polling loop or size cap: a walk ends at the gate, the
+  route or the session's start, and the entry ends when the last window showing
+  the family leaves.
 - Source layout: entries `src/{server.ts,tui.ts,rpc.ts}`, `src/shared/`
   (module contract and settings only), and
   `src/modules/<module>/{model,data,tui,collect,server}`. `model/` is pure.
