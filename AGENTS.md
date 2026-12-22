@@ -154,7 +154,9 @@ code navigation. Each worktree keeps its own local index:
 - Fix the rule, not the call site. Do not silence a check to get a change through.
 - KISS and YAGNI are correctness rules: no speculative abstractions, wrappers,
   fallback values or comments that restate code. Write comments that explain why.
-- No blanket catches or watchdogs. Establish the root cause from host logs or
+- No blanket catches or watchdogs, with one maintainer-approved exception:
+  `gui/lib/recover.js` guards each drawn region, because a throw in a render stops
+  the whole plugin half. Use it only there. Everywhere else, establish the root cause from host logs or
   source, make the smallest correction, and add a regression test.
 - One test proves one contract. Prefer table-driven tests over copies, and
   synthetic fixtures over real session data. Prefer injected dependencies over

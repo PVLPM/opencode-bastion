@@ -27,6 +27,10 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   anything is delegated, then the same count and most actionable state.
 - **Agent Lanes scrolling.** The wheel, trackpad and keys scroll the lanes; the
   0.2.2 scrollbars and touch dragging are gone.
+- **Drawing errors stay local.** If Agent Lanes, the panel, the pill or the
+  Resource Monitor cannot draw a frame, only that part is lost and it retries by
+  itself, 1 to 30 seconds later. A render that runs past OpenCode's 250 ms limit
+  still stops the plugin until it is reloaded; no plugin can restart itself.
 
 ### Compatibility
 
