@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { checkUiProps } from "../ui-contract";
+import { checkMemoVersion } from "../stub-host";
 
 // gui/features/monitor.js is plain CommonJS, loaded by the host's Rune runtime, so the tests load it
 // the same way in plain Node. Everything that varies is injected: the window context, the host's
@@ -701,6 +702,7 @@ function harness(options: HarnessOptions = {}): Harness {
   const memoized = new WeakSet<Node>();
   const view: View = {
     Memo: (key, version, build) => {
+      checkMemoVersion(key, version);
       const known = memoCache.get(key);
       if (known !== undefined && known.version === version) return known.node;
       memoBuilds.set(key, (memoBuilds.get(key) ?? 0) + 1);

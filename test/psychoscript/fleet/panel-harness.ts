@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 
 import { flush, type Json, type StubHost, type StubSession } from "../stub-host";
+import { type MemoVersion, checkMemoVersion, checkRowVersions } from "../stub-host";
 import { checkUiProps } from "../ui-contract";
 
 // The panel harness: the real `features/fleet.js` mounted on the stub host, drawing into a
@@ -101,6 +102,67 @@ function isNodeList(value: Props | ReadonlyArray<Node> | undefined): value is Re
   return Array.isArray(value);
 }
 
+// The host's canvas caps (opencode plugin_host/ui/canvas.rs): ops, estimated complexity points,
+// box side and path bytes. A canvas over them is truncated by the host, so a test catches the
+// same overrun before the drawing silently loses its tail.
+const CANVAS_MAX_OPS = 2_048;
+const CANVAS_MAX_POINTS = 16_384;
+const CANVAS_MAX_SIDE = 4096;
+const CANVAS_MAX_PATH_BYTES = 32 * 1024;
+
+/**
+ * Throws when a recorded `ui.canvas` would pass the host's caps. Non-path ops are charged by
+ * vertex count, an approximation of the host's accounting, so this bounds gross overruns.
+ */
+function checkCanvas(props: Props): void {
+  for (const side of ["w", "h"] as const) {
+    const raw = props[side];
+    if (raw === undefined) continue;
+    const size = Number(raw);
+    if (!Number.isFinite(size)) continue;
+    if (size < 1 || size > CANVAS_MAX_SIDE) {
+      throw new Error(`ui.canvas ${side} ${size} is outside the host's 1..${CANVAS_MAX_SIDE}`);
+    }
+  }
+  const ops = props["shapes"];
+  if (ops === undefined) return;
+  if (!Array.isArray(ops)) throw new Error("ui.canvas shapes must be an array");
+  if (ops.length > CANVAS_MAX_OPS) {
+    throw new Error(`ui.canvas draws ${ops.length} ops; the host's limit is ${CANVAS_MAX_OPS}`);
+  }
+  let points = 0;
+  for (const item of ops) {
+    if (Object.prototype.toString.call(item) !== "[object Object]") continue;
+    const op = item as Props;
+    const kind = op["kind"];
+    if (kind === "path") {
+      const bytes = new TextEncoder().encode(String(op["d"] ?? "")).length;
+      if (bytes > CANVAS_MAX_PATH_BYTES) {
+        throw new Error(
+          `ui.canvas path is ${bytes} bytes; the host's limit is ${CANVAS_MAX_PATH_BYTES}`,
+        );
+      }
+      points += Math.max(8, Math.floor(bytes / 8));
+    } else if (kind === "arc") {
+      points += 32;
+    } else if (kind === "polyline" || kind === "polygon") {
+      const vertices = op["points"];
+      points += Array.isArray(vertices) ? vertices.length : 1;
+    } else if (kind === "rect") {
+      points += 4;
+    } else if (kind === "line") {
+      points += 2;
+    } else {
+      points += 1;
+    }
+    if (points > CANVAS_MAX_POINTS) {
+      throw new Error(
+        `ui.canvas spends over ${CANVAS_MAX_POINTS} complexity units; the host's budget is ${CANVAS_MAX_POINTS}`,
+      );
+    }
+  }
+}
+
 export function recordingUi(viewport: number = VIRTUAL_VIEWPORT): RecordedUi {
   const created: Node[] = [];
   const held = new Set<Node>();
@@ -130,6 +192,7 @@ export function recordingUi(viewport: number = VIRTUAL_VIEWPORT): RecordedUi {
 
   function container(kind: string): UiContainer {
     return (first, second, third) => {
+      if (kind === "canvas") checkCanvas(first);
       if (second === undefined || isNodeList(second)) return record(kind, first, second ?? []);
       return record(kind, { ...first, ...second }, third ?? []);
     };
@@ -179,6 +242,7 @@ export function recordingUi(viewport: number = VIRTUAL_VIEWPORT): RecordedUi {
       const estimated = Math.max(1, Number(props["estimatedRowHeight"] ?? 1));
       const listVersion = String(props["version"] ?? "");
       const rowVersions = Array.isArray(props["rowVersions"]) ? props["rowVersions"] : [];
+      checkRowVersions(rowVersions as ReadonlyArray<MemoVersion>);
       const rowKey = props["rowKey"] as ((index: number) => string) | undefined;
       const renderRow = props["renderRow"] as (index: number) => Node;
       const listKey = String(props["key"] ?? "");
@@ -552,6 +616,11 @@ export interface MountPanelOptions {
   readonly reducedMotion?: boolean;
   /** How tall the virtual list's viewport is in the stub, in points; defaults to 400. */
   readonly rowWindow?: number;
+  /**
+   * Memo keys that fail their first build, as the host does when a version or a node passes a
+   * limit: the panel's own boundary is expected to survive them.
+   */
+  readonly failMemoOnce?: ReadonlyArray<string>;
 }
 
 export interface MountedPanel {
@@ -615,6 +684,8 @@ export function mountPanel(options: MountPanelOptions): MountedPanel {
 
   const memo = new Map<string, string | number | boolean | null | undefined>();
   const kept = new Map<string, Node | null>();
+  /** The memo keys still to fail once, in this mount. */
+  const failing = new Set(options.failMemoOnce ?? []);
   /** The instant each memo was last built, and whether its build read the wall clock. */
   const memoTime = new Map<string, number>();
   const readsNow = new Set<string>();
@@ -625,6 +696,11 @@ export function mountPanel(options: MountPanelOptions): MountedPanel {
       return reduced;
     },
     Memo: (key, version, build) => {
+      checkMemoVersion(key, version);
+      if (failing.has(key)) {
+        failing.delete(key);
+        throw new Error(`memo ${key}: the host refused this frame`);
+      }
       // The host's `System.Now()` is a reactive read: a memo whose build read it is built again
       // when the clock moves, even while its version stays the same.
       const moved = readsNow.has(key) && memoTime.get(key) !== options.host.now();

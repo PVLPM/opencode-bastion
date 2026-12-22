@@ -9,6 +9,7 @@ import {
   handoffPath,
 } from "../../../src/modules/agent-fleet/model/lane-geometry";
 import type { LanesView } from "../../../src/modules/agent-fleet/model/types";
+import { checkMemoVersion } from "../stub-host";
 import { T0, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
 
 const require = createRequire(import.meta.url);
@@ -426,26 +427,37 @@ function fakeTip(): Tip {
   };
 }
 
-function memoView(): View {
+interface CountingView extends View {
+  readonly builds: (key: string) => number;
+}
+
+function memoView(): CountingView {
   const versions = new Map<string, string | number | boolean | null | undefined>();
   const kept = new Map<string, Node | null>();
+  const counts = new Map<string, number>();
   return {
     dark: true,
     reducedMotion: false,
     Memo: (key, version, build) => {
+      // The host's own budget, enforced as the real Desktop does: a version past it throws and
+      // would stop the whole plugin half, not just this region.
+      checkMemoVersion(key, version);
       if (versions.has(key) && versions.get(key) === version) return kept.get(key) ?? null;
       versions.set(key, version);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
       const node = build() ?? null;
       kept.set(key, node);
       return node;
     },
+    builds: (key) => counts.get(key) ?? 0,
   };
 }
 
 interface MountedRegion {
   readonly region: Region;
   readonly tip: Tip;
-  readonly mount: (now: number) => Node;
+  readonly view: CountingView;
+  readonly mount: (now: number, lanes?: LanesView) => Node;
 }
 
 function mountRegion(lanes: LanesView = LANES_VIEW): MountedRegion {
@@ -468,11 +480,12 @@ function mountRegion(lanes: LanesView = LANES_VIEW): MountedRegion {
   return {
     region,
     tip,
-    mount: (now) => {
+    view,
+    mount: (now, next) => {
       const node = region.mount(
         ui.ui,
         view,
-        lanes,
+        next ?? lanes,
         now,
         PANEL_WIDTH,
         PANEL_HEIGHT,
@@ -824,5 +837,68 @@ describe("the lanes region's window", () => {
     expect(
       lanesModule.connectorInWindow(across, { left: 300, right: 400, top: 0, bottom: 30 }),
     ).toBe(false);
+  });
+});
+
+describe("the lanes region on a long session", () => {
+  /** One prompt long enough that a dozen runs a lane pass the host's budget together. */
+  const PROMPT =
+    "Investigate the failing release pipeline, read the logs, and report exactly what blocks " +
+    "the publish, which package failed, and what the next step should be. ".repeat(24);
+
+  /**
+   * The owner's failing shape: many agents, many runs each, and real prompt text. Its geometry
+   * serializes past a megabyte, which is what the host's 4,096-unit memo budget refuses (a
+   * string costs `1 + bytes / 256` units). A family of finished agents with one short block each
+   * stays in the tens of kilobytes, which is why the earlier large-session checks passed.
+   */
+  function heavyView(): LanesView {
+    return {
+      from: T0,
+      handoffs: [],
+      lanes: Array.from({ length: 56 }, (_, lane) => ({
+        sessionID: `ses_heavy_${lane}`,
+        agent: lane === 0 ? "Orchestrator" : "Fixer",
+        title: `Release lane ${lane}`,
+        root: lane === 0,
+        blocks: Array.from({ length: 12 }, (_, run) => ({
+          id: `ses_heavy_${lane}:msg_${run}`,
+          start: T0 + run * 10_000,
+          end: T0 + run * 10_000 + 8_000,
+          status: "done" as const,
+          label: "Run",
+          text: PROMPT,
+        })),
+      })),
+    };
+  }
+
+  it("stays inside the host's memo budget and still rebuilds when the family changes", () => {
+    const heavy = heavyView();
+    // The shape is what matters: the lanes alone are past the host's per-key budget as one string.
+    expect(JSON.stringify(heavy.lanes).length).toBeGreaterThan(1_048_576);
+
+    const mounted = mountRegion(heavy);
+    mounted.mount(T0 + 120_000);
+    // A second identical frame reuses every memo.
+    mounted.mount(T0 + 120_000);
+    expect(mounted.view.builds("lanes-track")).toBe(1);
+
+    // One changed prompt rebuilds the track: the bounded token moves with the full version.
+    const changed: LanesView = {
+      ...heavy,
+      lanes: heavy.lanes.map((lane, index) =>
+        index === 3
+          ? {
+              ...lane,
+              blocks: lane.blocks.map((block, run) =>
+                run === 2 ? { ...block, text: `${PROMPT} Then do it again.` } : block,
+              ),
+            }
+          : lane,
+      ),
+    };
+    mounted.mount(T0 + 120_000, changed);
+    expect(mounted.view.builds("lanes-track")).toBe(2);
   });
 });

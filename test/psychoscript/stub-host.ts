@@ -51,6 +51,77 @@ export function flush(): Promise<void> {
   });
 }
 
+// The host's own memo limits, enforced here so a test fails before the real Desktop would. The
+// values are the host's (rune-psychoscript `ui/view.rs`): a version costs units - a string
+// `1 + bytes / 256`, an array its length plus every item, a number one - with 4,096 per key, and a
+// virtual list's row versions share 1,048,576. A version past them throws in the host and stops
+// the whole plugin half until it is reloaded.
+
+/** A value `view.Memo` and `ui.virtualList` accept as a version. */
+export type MemoVersion = string | number | boolean | null | undefined | readonly MemoVersion[];
+
+const MEMO_VERSION_UNITS = 4096;
+const LIST_VERSION_UNITS = 1_048_576;
+const LIST_MAX_VERSIONS = 1_000_000;
+
+const utf8 = new TextEncoder();
+
+/** The units a value spends beyond its caller's reserved base (the host's `VersionBudget`). */
+function versionExtra(version: MemoVersion): number {
+  if (Array.isArray(version)) {
+    let units = 0;
+    for (const item of version) units += 1 + versionExtra(item as MemoVersion);
+    return units;
+  }
+  const kind = Object.prototype.toString.call(version);
+  if (kind === "[object Object]") {
+    throw new Error(
+      "a memo version must be null, a boolean, a number, a string or an array of them, got an object",
+    );
+  }
+  if (kind !== "[object String]") return 0;
+  return Math.floor(utf8.encode(String(version)).length / 256);
+}
+
+/** What one memo version costs the host, in its own units. */
+function memoVersionUnits(version: MemoVersion): number {
+  return (Array.isArray(version) ? 0 : 1) + versionExtra(version);
+}
+
+/** Throws when one memo version would exceed the host's per-key budget. */
+export function checkMemoVersion(key: string, version: MemoVersion): void {
+  const units = memoVersionUnits(version);
+  if (units > MEMO_VERSION_UNITS) {
+    throw new Error(
+      `memo ${key}: version costs ${units} units; the host's per-key budget is ${MEMO_VERSION_UNITS}`,
+    );
+  }
+}
+
+/** Throws when a virtual list's row versions would exceed the host's per-row or total budget. */
+export function checkRowVersions(versions: ReadonlyArray<MemoVersion>): void {
+  if (versions.length > LIST_MAX_VERSIONS) {
+    throw new Error(
+      `rowVersions length ${versions.length}; the host takes at most ${LIST_MAX_VERSIONS}`,
+    );
+  }
+  let total = LIST_VERSION_UNITS;
+  for (const [index, version] of versions.entries()) {
+    const units = memoVersionUnits(version);
+    if (units > MEMO_VERSION_UNITS) {
+      throw new Error(
+        `rowVersions[${index}]: version costs ${units} units; the host's per-key budget is ${MEMO_VERSION_UNITS}`,
+      );
+    }
+    total -= units;
+    if (total < 0) {
+      throw new Error(
+        `rowVersions: the host's aggregate budget ${LIST_VERSION_UNITS} is spent by row ${index}`,
+      );
+    }
+  }
+}
+
 interface ServerEvent {
   readonly type: string;
   readonly data?: Json;

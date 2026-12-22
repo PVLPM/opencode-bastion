@@ -16,6 +16,7 @@ const { splitDeps } = require("../lib/deps");
 const { createMonitorClient, wanted } = require("../lib/monitor/client");
 const { POPOVER_KEY, POPOVER_WIDTH, buildView, popoverSurface } = require("../lib/monitor/view");
 const { createRpc } = require("../lib/rpc");
+const { createRecovery } = require("../lib/recover");
 const { monitor } = require("../lib/model.bundle.js");
 
 const { formatCpu, formatMemory, totalCpu, totalMemory } = monitor;
@@ -225,6 +226,15 @@ function register(ctx, deps) {
   const samples = ctx.CreateSignal();
   // Fired when a group is opened or closed; the popover body rebuilds and nothing else does.
   const expansion = ctx.CreateSignal();
+  // The monitor's own boundary: a throw in one of its renders costs this half one frame, not the
+  // host's whole plugin half; the retry rides the sample signal, which both memo versions read
+  // (`../lib/recover.js`).
+  const recovery = createRecovery({
+    log: (error) => Console.Error(error),
+    retry: () => samples.Fire(),
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => task.cancel(handle),
+  });
   const client = createMonitorClient({
     client: System.RandomId(),
     transport: {
@@ -355,10 +365,15 @@ function register(ctx, deps) {
     width: POPOVER_WIDTH,
     render: (view) => {
       if (ui === undefined) return null;
-      return view.Memo("monitor-popover", `${samples.Version()}:${expansion.Version()}`, () => {
-        const body = details(ui, view);
-        return body === null ? null : popoverSurface(ui, closePopover, body);
-      });
+      if (recovery.blocked()) return null;
+      return recovery.guard(
+        () =>
+          view.Memo("monitor-popover", `${samples.Version()}:${expansion.Version()}`, () => {
+            const body = details(ui, view);
+            return body === null ? null : popoverSurface(ui, closePopover, body);
+          }),
+        () => null,
+      );
     },
   });
 
@@ -465,6 +480,7 @@ function register(ctx, deps) {
     wake = null;
     if (leaving !== null) task.cancel(leaving);
     leaving = null;
+    recovery.dispose();
     if (Popover.IsOpen(POPOVER_ID)) Popover.Close();
     client.stop();
   });
@@ -483,40 +499,49 @@ function register(ctx, deps) {
       // signal handlers above can change what this frame wants without touching anything the
       // version carries. Whether a node is rebuilt and what the frame wants are separate questions.
       sync();
-      const shown = readout(client, props);
-      if (shown === null) return null;
-      const version = `${shared.changed.Version()}:${samples.Version()}:${props.compact === true ? "compact" : "wide"}:${props.active === false ? "away" : "on"}`;
-      // One key per session: a second mounted header is a second subtree, and the contract asks for
-      // a key unique within the render it belongs to.
-      const scope = `${MEMO_KEY}:${props.sessionId ?? ""}`;
-      const key = readoutKey(props.sessionId);
-      const open = Popover.IsOpen(POPOVER_ID);
-      const at = {
-        open,
-        press: () => openPopover(anchorKey(props.sessionId), key),
-        hover: (/** @type {boolean} */ entered) => hover(key, entered),
-      };
-      // The figures are the memo's, so an unchanged sample rebuilds none of them. The frame around
-      // them is not: the host's overlay resolver does not see anchor keys in memo output, and it
-      // does not see the key of a slot's root node either (a probe confirmed both), so a neutral
-      // column is the root and the frame is its child.
-      /** @type {Array<UiNode | null>} */
-      const figures = [view.Memo(`${scope}:cpu`, version, () => cpuFigure(ui, shown))];
-      // The title needs the room first: memory leaves before the CPU figure does.
-      if (props.compact !== true) {
-        figures.push(view.Memo(`${scope}:ram`, version, () => ramFigure(ui, shown)));
-      }
-      const previewing = hovered === key && !open;
-      // The popover's anchor is a frame around the tooltip: the overlay resolver does not see a key
-      // inside a tooltip either.
-      return ui.col({ key: "readout-root" }, [
-        ui.frame({ key: anchorKey(props.sessionId) }, [
-          ui.tooltip(
-            { key: "readout-preview", side: "bottom", align: "end", gap: 4, open: previewing },
-            [readoutFrame(ui, shown, props, at, figures), previewing ? details(ui, view) : null],
-          ),
-        ]),
-      ]);
+      if (recovery.blocked()) return null;
+      return recovery.guard(
+        () => {
+          const shown = readout(client, props);
+          if (shown === null) return null;
+          const version = `${shared.changed.Version()}:${samples.Version()}:${props.compact === true ? "compact" : "wide"}:${props.active === false ? "away" : "on"}`;
+          // One key per session: a second mounted header is a second subtree, and the contract asks for
+          // a key unique within the render it belongs to.
+          const scope = `${MEMO_KEY}:${props.sessionId ?? ""}`;
+          const key = readoutKey(props.sessionId);
+          const open = Popover.IsOpen(POPOVER_ID);
+          const at = {
+            open,
+            press: () => openPopover(anchorKey(props.sessionId), key),
+            hover: (/** @type {boolean} */ entered) => hover(key, entered),
+          };
+          // The figures are the memo's, so an unchanged sample rebuilds none of them. The frame around
+          // them is not: the host's overlay resolver does not see anchor keys in memo output, and it
+          // does not see the key of a slot's root node either (a probe confirmed both), so a neutral
+          // column is the root and the frame is its child.
+          /** @type {Array<UiNode | null>} */
+          const figures = [view.Memo(`${scope}:cpu`, version, () => cpuFigure(ui, shown))];
+          // The title needs the room first: memory leaves before the CPU figure does.
+          if (props.compact !== true) {
+            figures.push(view.Memo(`${scope}:ram`, version, () => ramFigure(ui, shown)));
+          }
+          const previewing = hovered === key && !open;
+          // The popover's anchor is a frame around the tooltip: the overlay resolver does not see a key
+          // inside a tooltip either.
+          return ui.col({ key: "readout-root" }, [
+            ui.frame({ key: anchorKey(props.sessionId) }, [
+              ui.tooltip(
+                { key: "readout-preview", side: "bottom", align: "end", gap: 4, open: previewing },
+                [
+                  readoutFrame(ui, shown, props, at, figures),
+                  previewing ? details(ui, view) : null,
+                ],
+              ),
+            ]),
+          ]);
+        },
+        () => null,
+      );
     },
   });
 }

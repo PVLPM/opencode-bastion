@@ -32,7 +32,16 @@ const {
   LIVE_MS,
 } = require("./beams.js");
 const { connectorLayer, connectorOps, curvePoints } = require("./connectors.js");
+const { createVersionGate } = require("../memo-version.js");
 const { tipHeightForRows, tipNode, tipPlacement, tipScrolls } = require("./tip.js");
+
+/**
+ * One bounded version per host memo key: the host refuses a version over 4,096 units, and this
+ * region's aggregate versions carry the whole family's geometry. Shared by every region in the
+ * window (one module instance per window), so a memo key two tabs both use can never mistake one
+ * tab's drawing for the other's: the gate's counters never repeat.
+ */
+const versions = createVersionGate();
 
 /** @typedef {import("../model.bundle.js").BlockBox} BlockBox */
 /** @typedef {import("../model.bundle.js").LaneBox} LaneBox */
@@ -351,8 +360,24 @@ function blockAccessibleLabel(lane, block) {
  * @returns {UiNode}
  */
 function memoNode(view, key, version, build) {
-  const node = view.Memo(key, version, build);
+  const node = view.Memo(key, versions.version(key, version), build);
   // SAFETY: every builder passed here returns a node; none of the region's builders returns null.
+  return /** @type {UiNode} */ (node);
+}
+
+/**
+ * A memo whose version the gate already bounded (the track's token is also read by the plot), so
+ * it is not gated twice.
+ *
+ * @param {View} view
+ * @param {string} key
+ * @param {number | undefined} token
+ * @param {() => UiNode} build
+ * @returns {UiNode}
+ */
+function tokenNode(view, key, token, build) {
+  const node = view.Memo(key, token, build);
+  // SAFETY: buildTrack always returns a node.
   return /** @type {UiNode} */ (node);
 }
 
@@ -389,6 +414,7 @@ function blockTone(status) {
  *   mount: (ui: UiLibrary, view: View, lanes: LanesView, now: number, width: number, height: number, active: boolean, i18n: ClockI18n | undefined) => UiNode | undefined,
  *   isOpen: () => boolean,
  *   hide: () => void,
+ *   recover: () => void,
  *   dispose: () => void,
  * }>}
  */
@@ -867,7 +893,7 @@ function createLanesRegion(deps) {
       return JSON.stringify(values);
     }
 
-    const trackVersion =
+    const trackInput =
       geometry === undefined
         ? ""
         : JSON.stringify([
@@ -885,6 +911,10 @@ function createLanesRegion(deps) {
             active,
             animationVersion(),
           ]);
+    // The token, not the string: the track's own memo takes it, and the plot embeds it instead of
+    // the whole geometry, so the big string is built once and handed to the host nowhere.
+    const trackVersion =
+      trackInput === "" ? undefined : versions.version("lanes-track", trackInput);
 
     /**
      * @param {LanesGeometry} measured
@@ -1232,7 +1262,7 @@ function createLanesRegion(deps) {
     const track =
       geometry === undefined
         ? undefined
-        : memoNode(view, "lanes-track", trackVersion, () => buildTrack(geometry));
+        : tokenNode(view, "lanes-track", trackVersion, () => buildTrack(geometry));
 
     /**
      * @param {LanesGeometry} measured
@@ -1676,6 +1706,15 @@ function createLanesRegion(deps) {
       return open;
     },
     hide,
+    /**
+     * Forgets every version this region handed the host: a memo that cached a failed build's
+     * empty node is built again on the retry, because its key gets a token it never had.
+     *
+     * @returns {void}
+     */
+    recover() {
+      versions.forget();
+    },
     /** @returns {void} */
     dispose() {
       disposed = true;

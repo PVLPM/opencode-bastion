@@ -38,6 +38,8 @@ const { createFleetPrices } = require("../lib/fleet/prices");
 const { DEFAULT_LANES_HEIGHT, createLanesRegion } = require("../lib/fleet/lanes");
 const { createTipController } = require("../lib/fleet/tip");
 const { createRpc } = require("../lib/rpc");
+const { createVersionGate } = require("../lib/memo-version");
+const { createRecovery } = require("../lib/recover");
 const {
   DEFAULT_DETAIL_ZOOM,
   buildFleetRead,
@@ -74,6 +76,13 @@ const {
 
 const PANEL_ID = "fleet";
 const MEMO = "fleet-panel";
+
+/**
+ * One bounded version per host memo key (see `lib/memo-version.js`): the header's version carries
+ * the whole fleet, and a card list's carries every member and beam. Shared by every panel mount in
+ * the window; its counters never repeat, so two mounts never share a token for different content.
+ */
+const memoVersions = createVersionGate();
 
 /**
  * The price table's stand-in while none is known. An absent table is a state too: every member's
@@ -244,7 +253,7 @@ function lanesMount(region, ui, view, lanes, now, width, height, active, i18n) {
  * @returns {UiNode}
  */
 function memoNode(view, key, version, build) {
-  const node = view.Memo(key, version, build);
+  const node = view.Memo(key, memoVersions.version(key, version), build);
   // SAFETY: the header and card-list builders always return their container node.
   return /** @type {UiNode} */ (node);
 }
@@ -452,8 +461,8 @@ function familyPanel(ui, fleet, lanesNode, at) {
       gap: 6,
       count: items.length,
       estimatedRowHeight: CARD_HEIGHT,
-      version: identity,
-      rowVersions: items.map((item) => item.version),
+      version: memoVersions.version("fleet-card-rows", identity),
+      rowVersions: items.map((item) => memoVersions.version(`fleet-row:${item.key}`, item.version)),
       rowKey: (index) => items[index]?.key ?? String(index),
       onVisibleRows: at.onVisibleRows,
       renderRow: (index) => {
@@ -522,6 +531,19 @@ function liveMembers(fleet) {
 }
 
 /**
+ * What the panel draws while a failed frame is retried: one quiet line, never the error's own
+ * text, which can name session content.
+ *
+ * @param {UiLibrary} ui
+ * @returns {UiNode}
+ */
+function recovering(ui) {
+  return ui.col(PANEL, { key: "panel" }, [
+    ui.text("Agent Fleet could not draw this frame. Retrying…", EMPTY, { key: "recovering" }),
+  ]);
+}
+
+/**
  * @param {WindowContext} ctx
  * @param {FleetDeps} deps
  * @returns {Contribution}
@@ -536,6 +558,7 @@ function register(ctx, deps) {
   const Store = ctx.GetService("Store");
   const App = ctx.GetService("App");
   const I18n = ctx.GetService("I18n");
+  const Console = ctx.GetService("Console");
   // Fired once per tick, once per price settle and once per details toggle: the panel rebuilds,
   // and nothing else in the window does.
   const redraw = ctx.CreateSignal();
@@ -699,6 +722,26 @@ function register(ctx, deps) {
     motion,
     tip,
     tipText: blockTip,
+  });
+
+  // One boundary per drawn region, so a throw costs that region one frame instead of the host's
+  // whole plugin half (see `lib/recover.js`). The retry always moves something the failed memo's
+  // version reads: a redraw counter for the panel, and the lanes' forgotten versions for Lanes,
+  // because the host caches a failed build's empty node under the version it failed with.
+  const panelRecovery = createRecovery({
+    log: (error) => Console.Error(error),
+    retry: () => redrawNow(),
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => task.cancel(handle),
+  });
+  const lanesRecovery = createRecovery({
+    log: (error) => Console.Error(error),
+    retry: () => {
+      lanesRegion.recover();
+      redrawNow();
+    },
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => task.cancel(handle),
   });
 
   // The visibility latch (carry-over 4): while the window is hidden the live layer still
@@ -926,6 +969,8 @@ function register(ctx, deps) {
     lanesRegion.dispose();
     motion.dispose();
     tip.close();
+    panelRecovery.dispose();
+    lanesRecovery.dispose();
   });
 
   attachPill(ctx, { enabled, panelId: PANEL_ID, root: () => data.root() });
@@ -981,73 +1026,87 @@ function register(ctx, deps) {
         clock.sync(false);
         return seenFrame === "" ? null : view.Memo(MEMO, seenFrame, () => null);
       }
-      seenVersion = live.fleet.changed.Version();
-      const dark = view.dark === true;
-      const width = props.width;
-      // Every input the frame reads is either in this version or read inside the build below.
-      // Hidden renders never evaluate any of them afresh; showing takes one new version once.
-      const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${live.fleet.landed()}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
-      seenFrame = version;
-      return view.Memo(MEMO, version, () => {
-        const now = nowMs;
-        const parts = fleetParts();
-        const fleet = parts?.fleet;
-        shownFleet = fleet;
-        followClock(fleet);
-        if (fleet === undefined || parts === undefined) {
-          lanesRegion.hide();
-          return emptyPanel(ui);
-        }
-        const rows = members(fleet);
-        /** @type {Map<string, string>} */
-        const versions = new Map();
-        for (const member of rows) {
-          versions.set(
-            member.sessionID,
-            memberVersion(
-              member,
+      // A failed frame stays cheap until its bounded retry: without this, every clock beat and
+      // animation frame would ask the host's memo again, and a lasting failure would retry at
+      // frame rate. The retry fires a redraw, whose version change builds the failed memo again.
+      if (panelRecovery.blocked()) return recovering(ui);
+      return panelRecovery.guard(
+        () => {
+          seenVersion = live.fleet.changed.Version();
+          const dark = view.dark === true;
+          const width = props.width;
+          // Every input the frame reads is either in this version or read inside the build below.
+          // Hidden renders never evaluate any of them afresh; showing takes one new version once.
+          const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${live.fleet.landed()}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
+          seenFrame = version;
+          return view.Memo(MEMO, version, () => {
+            const now = nowMs;
+            const parts = fleetParts();
+            const fleet = parts?.fleet;
+            shownFleet = fleet;
+            followClock(fleet);
+            if (fleet === undefined || parts === undefined) {
+              lanesRegion.hide();
+              return emptyPanel(ui);
+            }
+            const rows = members(fleet);
+            /** @type {Map<string, string>} */
+            const memberVersions = new Map();
+            for (const member of rows) {
+              memberVersions.set(
+                member.sessionID,
+                memberVersion(
+                  member,
+                  now,
+                  dark,
+                  width,
+                  details[member.sessionID] === true,
+                  Object.hasOwn(details, member.sessionID),
+                ),
+              );
+            }
+            const at = {
               now,
               dark,
               width,
-              details[member.sessionID] === true,
-              Object.hasOwn(details, member.sessionID),
-            ),
-          );
-        }
-        const at = {
-          now,
-          dark,
-          width,
-          view,
-          motion,
-          versions,
-          i18n: I18n,
-          openable,
-          open,
-          cycleWaiting,
-          detailsOpen: (/** @type {string} */ sessionID) => details[sessionID] === true,
-          detailsRevealed: (/** @type {string} */ sessionID) => Object.hasOwn(details, sessionID),
-          toggleDetails,
-          scrollTo: pendingRow === undefined ? undefined : pendingRow.index,
-          onVisibleRows,
-        };
-        return familyPanel(
-          ui,
-          fleet,
-          lanesMount(
-            lanesRegion,
-            ui,
-            view,
-            parts.lanes,
-            now,
-            props.width,
-            props.height,
-            drawing,
-            I18n,
-          ),
-          at,
-        );
-      });
+              view,
+              motion,
+              versions: memberVersions,
+              i18n: I18n,
+              openable,
+              open,
+              cycleWaiting,
+              detailsOpen: (/** @type {string} */ sessionID) => details[sessionID] === true,
+              detailsRevealed: (/** @type {string} */ sessionID) =>
+                Object.hasOwn(details, sessionID),
+              toggleDetails,
+              scrollTo: pendingRow === undefined ? undefined : pendingRow.index,
+              onVisibleRows,
+            };
+            // Lanes is its own boundary: a throw there costs Lanes this frame, the cards stay,
+            // and the back-off keeps a lasting failure from retrying at frame rate.
+            const lanes = lanesRecovery.blocked()
+              ? undefined
+              : lanesRecovery.guard(
+                  () =>
+                    lanesMount(
+                      lanesRegion,
+                      ui,
+                      view,
+                      parts.lanes,
+                      now,
+                      props.width,
+                      props.height,
+                      drawing,
+                      I18n,
+                    ),
+                  () => undefined,
+                );
+            return familyPanel(ui, fleet, lanes, at);
+          });
+        },
+        () => recovering(ui),
+      );
     },
   });
 }

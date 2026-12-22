@@ -10,6 +10,7 @@
 // read the same store.
 
 const { deriveStatus, liveStatus, pillView } = require("../model.bundle.js");
+const { createRecovery } = require("../recover.js");
 
 /**
  * @typedef {NonNullable<Parameters<typeof pillView>[0]>} FleetView
@@ -127,9 +128,20 @@ function attachPill(ctx, options) {
   const Sessions = ctx.GetService("Sessions");
   const Server = ctx.GetService("Server");
   const Layout = ctx.GetService("Layout");
+  const Console = ctx.GetService("Console");
   // The family list's version: a script signal fired by the sessions this window holds, so the
   // resource ticket moves exactly when a member's record does.
   const familyVersion = ctx.CreateSignal();
+  // The pill's own boundary: a throw in `show` would cost the host's whole plugin half, so it
+  // stays here and is retried through the family signal with a bounded back-off
+  // (`lib/recover.js`). The signal moves the resource ticket, so the retry reads fresh data.
+  const recovery = createRecovery({
+    log: (error) => Console.Error(error),
+    retry: () => familyVersion.Fire(),
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => task.cancel(handle),
+  });
+  ctx.Disposing.Connect(() => recovery.dispose());
   // The host's connection state, latched from its signal: `show` is synchronous, and the signal is
   // an event source with no current-value read, so the last report is what the pill holds. It
   // starts connected, the state a window that just mounted is in.
@@ -222,19 +234,26 @@ function attachPill(ctx, options) {
   return ctx.AddComposerPill({
     id: "agent-status",
     show: (props) => {
-      if (!options.enabled()) return undefined;
-      if (Layout.Narrow()) return undefined;
-      const routed = Sessions.Routed();
-      if (routed === null || routed === undefined) return undefined;
-      if (props !== null && props !== undefined && props.sessionId !== routed.id) return undefined;
-      const shown = pillView(pillFleet(routed, connected));
-      if (shown === undefined) return undefined;
-      /** @type {ComposerPillView} */
-      const line = { label: shown.label, icon: shown.icon, title: "Agent Status" };
-      // A family still working has no tone, so the property stays absent rather than present
-      // with `undefined`, which the contract's optional shape does not take.
-      if (shown.tone !== undefined) line.tone = shown.tone;
-      return line;
+      if (recovery.blocked()) return undefined;
+      return recovery.guard(
+        () => {
+          if (!options.enabled()) return undefined;
+          if (Layout.Narrow()) return undefined;
+          const routed = Sessions.Routed();
+          if (routed === null || routed === undefined) return undefined;
+          if (props !== null && props !== undefined && props.sessionId !== routed.id)
+            return undefined;
+          const shown = pillView(pillFleet(routed, connected));
+          if (shown === undefined) return undefined;
+          /** @type {ComposerPillView} */
+          const line = { label: shown.label, icon: shown.icon, title: "Agent Status" };
+          // A family still working has no tone, so the property stays absent rather than present
+          // with `undefined`, which the contract's optional shape does not take.
+          if (shown.tone !== undefined) line.tone = shown.tone;
+          return line;
+        },
+        () => undefined,
+      );
     },
     run: (props) => {
       const sessionId = props === null || props === undefined ? undefined : props.sessionId;

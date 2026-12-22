@@ -12,6 +12,7 @@
 // host's Store, and a group starts collapsed.
 
 const { monitor } = require("../model.bundle.js");
+const { createVersionGate } = require("../memo-version.js");
 
 const {
   breakdown,
@@ -60,6 +61,11 @@ const POPOVER_KEY = "rm-popover";
 const MAX_DEPTH = 6;
 /** The one activation key a pressable frame takes. */
 const OPEN_KEYS = ["Enter"];
+/**
+ * One bounded version per host memo key (see `../memo-version.js`): a process label or a detail
+ * line is host data and can be long, and the host refuses a memo version past its budget.
+ */
+const versions = createVersionGate();
 
 // Frozen node styles: the host decodes a frozen props object once and copies the node after.
 const CAPTION = Object.freeze({ size: 11, color: "text-faint" });
@@ -513,7 +519,7 @@ function buildView(ui, state) {
     groups: new Map(state.sample.groups.map((group) => [group.id, group])),
     rows: new Map((state.sample.rows ?? []).map((row) => [row.key, row])),
     setExpanded: state.setExpanded,
-    memo: state.memo,
+    memo: (key, version, build) => state.memo(key, versions.version(key, version), build),
   };
   const cpu = windowSeries(state.history);
   const ram = memorySeries(state.history);
