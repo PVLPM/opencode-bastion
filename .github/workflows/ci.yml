@@ -24,8 +24,10 @@ jobs:
       - run: pnpm knip
       - run: pnpm dup:check
       - run: pnpm typecheck
-      - run: pnpm test
+      # The build comes first: the tests load the model bundle it emits, which is not committed.
       - run: pnpm build
+      - run: pnpm check:gui
+      - run: pnpm test
   collectors:
     strategy:
       fail-fast: false
