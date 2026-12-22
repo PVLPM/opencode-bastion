@@ -79,17 +79,21 @@ code navigation. Each worktree keeps its own local index:
   `Server.OnEvent` to project the session events the host sends, and
   `gui/lib/fleet/data.js` re-reads a location catalog when the server announces
   it changed and pages each transcript with `Server.RequestAsync`,
-  keeping the pages in `Store.Memory("fleet.history.v1.<server>|<session>")`.
+  keeping the pages in `Store.Memory("fleet.history.v2.<server>|<session>")`.
   That entry copies nothing the store syncs, because no messages are synced, and
   each page is slimmed at the boundary to what the model reads
   (`model/transcript.ts`): ids, times, statuses, prompts and the few tool words
   the activity line classifies, never tool output, reasoning, response text or a
-  raw provider error. Its lists are frozen values, so the model remembers a
-  derivation per frozen list (`model/memo.ts`), and a merged overlay revision
-  answers the read's result for every derivation an open message cannot change.
-  It has no TTL, timer, polling loop or size cap: a walk ends at the gate, the
-  route or the session's start, and the entry ends when the last window showing
-  the family leaves.
+  raw provider error. The list is then thinned: an assistant no reader still
+  reaches leaves it, its id goes to the entry's `dropped` filter and its usage to
+  a ledger of flat number columns (`model/pricing.ts`), so the entry follows what
+  the panel draws, not the transcript's length. Its lists are frozen values, so
+  the model remembers a derivation per frozen list (`model/memo.ts`), and a
+  merged overlay revision answers the read's result for every derivation an open
+  message cannot change. A walk writes its head page and then once when it ends,
+  merging the pages below in one pass. It has no TTL, timer, polling loop or size
+  cap: a walk ends at the gate, the route or the session's start, and the entry
+  ends when the last window showing the family leaves.
 - Source layout: entries `src/{server.ts,tui.ts,rpc.ts}`, `src/shared/`
   (module contract and settings only), and
   `src/modules/<module>/{model,data,tui,collect,server}`. `model/` is pure.
