@@ -40,12 +40,19 @@ const {
 /** The 0.2.2 plot geometry: a 200x34 view box, three interior vertical rules. */
 const WIDTH = 200;
 const HEIGHT = 34;
-/** 0.2.2's popover width (styles.css:93). */
-const POPOVER_WIDTH = 344;
-/** The popover's own frame, which takes the focus when it opens so that Escape reaches it. */
-const POPOVER_KEY = "rm-popover";
-/** What its 10 pt padding and 1 pt border leave for the content. */
-const BODY_WIDTH = POPOVER_WIDTH - 22;
+/** The 0.2.2 popover's content width: its 344 pt surface less 10 pt padding and 1 pt border. */
+const BODY_WIDTH = 322;
+/**
+ * The surface's own frame, measured on the live host: the rich tooltip around the hover preview
+ * pads 8 pt across and 6 pt down inside a 1 pt border with a 6 pt radius. The pinned popover
+ * draws its own surface, so it takes the same numbers and the two are one rectangle: clicking
+ * does not move or resize anything.
+ */
+const SURFACE_X = 8;
+const SURFACE_Y = 6;
+const SURFACE_RADIUS = 6;
+/** The outer width both the hover preview and the pinned popover have. */
+const POPOVER_WIDTH = BODY_WIDTH + SURFACE_X * 2 + 2;
 const GRID_COLUMNS = Object.freeze([0.25, 0.5, 0.75]);
 /** A capped rail keeps a deep wrapper chain from eating the label column. */
 const MAX_DEPTH = 6;
@@ -610,8 +617,9 @@ function popoverSurface(ui, onEscape, body) {
       key: POPOVER_KEY,
       direction: "col",
       w: POPOVER_WIDTH,
-      pad: 10,
-      radius: 8,
+      px: SURFACE_X,
+      py: SURFACE_Y,
+      radius: SURFACE_RADIUS,
       border: "border-base",
       fill: "surface-1",
       focusable: true,

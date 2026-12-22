@@ -485,10 +485,12 @@ a preview on hover and in a popover on click or Enter. It keeps the module quiet
   The button reports the open state, and its label repeats the values the line
   shows, so the text is not the only accessible name. The host draws the focus
   ring.
-- The popover sits 4px under the button, right-aligned: 344px wide, 10px
-  padding, 8px radius, `--v2-background-bg-layer-01` with a base border. It
-  appears with the data; it does not animate in, because the values changed, not
-  the surface.
+- The popover sits 4px under the button, right-aligned, and is the same rectangle
+  the hover preview occupies: 340px wide, 8px across and 6px down of padding,
+  6px radius, `--v2-background-bg-layer-01` with a base border. Those are the
+  host rich-tooltip's own numbers, measured in Desktop 2.6, so going from the
+  preview to the popover moves and resizes nothing. It appears with the data; it
+  does not animate in, because the values changed, not the surface.
 - Two charts stack over one shared 60 s axis: CPU above RAM. Each is a 34px
   line, 1.5px accent stroke, over three light vertical rules and a top and
   bottom rule, with `60s` and `now` under the pair. The left scale shows the
