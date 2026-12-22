@@ -12,7 +12,14 @@ import type {
 
 import { buildFleet, sessionTitle, type SessionSnapshot } from "../model/fleet";
 import { deriveLanes, type LaneSession } from "../model/lanes";
-import { resolveTariff, usageCost, usageRecords, type PriceTable } from "../model/pricing";
+import {
+  resolveTariff,
+  usageCost,
+  usageRecords,
+  type ModelTariff,
+  type PriceTable,
+  type UsageRecord,
+} from "../model/pricing";
 import type { FleetView, LanesView, LineStats } from "../model/types";
 import { tokenTotal } from "../model/usage";
 
@@ -66,33 +73,76 @@ function capitalize(value: string): string {
 }
 
 /**
- * ModelRef.id is the host route key (ModelInfo.id), not ModelInfo.modelID. Exported because the
- * provider ids a window has to ask for are read off this same record.
+ * One build's route lookups: a location's model catalog is read once, and each route is
+ * matched once, so a transcript of thousands of usage records costs one catalog read per
+ * location instead of one per record. A build is synchronous, so the catalog cannot move
+ * under it; the next build reads the next version. The maps are nested by id rather than
+ * keyed by a joined string: this runs once per usage record.
+ *
+ * ModelRef.id is the host route key (ModelInfo.id), not ModelInfo.modelID. Exported because
+ * the provider ids a window has to ask for are read off this same record.
  */
-export function modelFor(
+export function modelRoutes(
   data: FleetReadData,
-  location: LocationRef,
-  ref: ModelRef,
-): ModelInfo | undefined {
-  return data.location.model
-    .list(location)
-    ?.find((model) => model.providerID === ref.providerID && model.id === ref.id);
+): (location: LocationRef, ref: ModelRef) => ModelInfo | undefined {
+  /** Each location's routes by provider, then by model id, filled on first ask. */
+  const byLocation = new Map<string, Map<string, Map<string, ModelInfo | undefined>>>();
+  return (location, ref) => {
+    let byProvider = byLocation.get(location.directory);
+    if (byProvider === undefined) {
+      byProvider = new Map();
+      byLocation.set(location.directory, byProvider);
+    }
+    let routes = byProvider.get(ref.providerID);
+    if (routes === undefined) {
+      routes = new Map();
+      byProvider.set(ref.providerID, routes);
+    }
+    if (routes.has(ref.id)) return routes.get(ref.id);
+    const model = data.location.model
+      .list(location)
+      ?.find((entry) => entry.providerID === ref.providerID && entry.id === ref.id);
+    routes.set(ref.id, model);
+    return model;
+  };
 }
 
-function providerNameFor(data: FleetReadData, location: LocationRef, providerID: string): string {
-  return (
-    data.location.provider.list(location)?.find((provider) => provider.id === providerID)?.name ??
-    providerID
-  );
+/** The display name of one agent, from its location's catalog. */
+function agentNameFor(
+  agents: readonly AgentInfo[] | undefined,
+  agentID: string | undefined,
+): string {
+  const agent = agents?.find((entry) => entry.id === agentID);
+  return capitalize(agent?.name ?? agentID ?? "unknown");
 }
 
-function agentNameFor(data: FleetReadData, info: SessionInfo): string {
-  const agent = data.location.agent.list(info.location)?.find((entry) => entry.id === info.agent);
-  return capitalize(agent?.name ?? info.agent ?? "unknown");
+/** The display name of one provider, from its location's catalog. */
+function providerNameFor(
+  providers: readonly ProviderInfo[] | undefined,
+  providerID: string,
+): string {
+  return providers?.find((provider) => provider.id === providerID)?.name ?? providerID;
 }
 
+/** One catalog read per location, remembered for the rest of a build. */
+function oncePerLocation<T>(
+  read: (location: LocationRef) => readonly T[] | undefined,
+): (location: LocationRef) => readonly T[] | undefined {
+  const held = new Map<string, readonly T[] | undefined>();
+  return (location) => {
+    const key = location.directory;
+    if (!held.has(key)) held.set(key, read(location));
+    return held.get(key);
+  };
+}
+
+/**
+ * One route's cost, from this build's caches: the route lookup is the build's, the tariff is
+ * remembered per route for the build, and both are pure reads of the table and the catalog.
+ */
 function priceUsage(
-  data: FleetReadData,
+  route: (location: LocationRef, ref: ModelRef) => ModelInfo | undefined,
+  tariffs: Map<string, Map<string, Map<string, ModelTariff | undefined>>>,
   table: PriceTable | undefined,
   info: SessionInfo,
   ref: ModelRef | undefined,
@@ -100,23 +150,58 @@ function priceUsage(
   aggregated: boolean,
 ): number | undefined {
   if (ref === undefined) return undefined;
-  const tariff = resolveTariff({ table, ref, native: modelFor(data, info.location, ref) });
+  let byProvider = tariffs.get(info.location.directory);
+  if (byProvider === undefined) {
+    byProvider = new Map();
+    tariffs.set(info.location.directory, byProvider);
+  }
+  let byModel = byProvider.get(ref.providerID);
+  if (byModel === undefined) {
+    byModel = new Map();
+    byProvider.set(ref.providerID, byModel);
+  }
+  let tariff = byModel.get(ref.id);
+  if (!byModel.has(ref.id)) {
+    tariff = resolveTariff({ table, ref, native: route(info.location, ref) });
+    byModel.set(ref.id, tariff);
+  }
   return tariff === undefined ? undefined : usageCost(tariff, tokens, aggregated);
 }
+
+/**
+ * Whether one session carries usage the host did not price, remembered while its records, its
+ * cost and its token counts are the same. A mixed session reports a base cost but still
+ * contains unpriced records.
+ */
+function needsEstimateOf(info: SessionInfo, records: readonly UsageRecord[]): boolean {
+  const tokens = tokenTotal(info.tokens);
+  if (info.cost === 0 && Number.isFinite(tokens) && tokens > 0) return true;
+  const held = estimates.get(records);
+  if (held !== undefined && held.cost === info.cost && held.tokens === info.tokens) {
+    return held.needed;
+  }
+  const needed = records.some((record) => {
+    const total = tokenTotal(record.tokens);
+    return (record.cost ?? 0) === 0 && Number.isFinite(total) && total > 0;
+  });
+  estimates.set(records, { cost: info.cost, tokens: info.tokens, needed });
+  return needed;
+}
+
+/** Each session's estimate need, keyed by the records it was read from. */
+const estimates = new WeakMap<
+  readonly UsageRecord[],
+  { readonly cost: number; readonly tokens: TokenUsageInfo; readonly needed: boolean }
+>();
 
 /**
  * Whether any loaded member carries usage the host did not price. A mixed
  * session reports a base cost but still contains unpriced records.
  */
 export function needsEstimate(data: FleetReadData, infos: readonly SessionInfo[]): boolean {
-  return infos.some((info) => {
-    const tokens = tokenTotal(info.tokens);
-    if (info.cost === 0 && Number.isFinite(tokens) && tokens > 0) return true;
-    return usageRecords(data.session.message.list(info.id)).some((record) => {
-      const total = tokenTotal(record.tokens);
-      return (record.cost ?? 0) === 0 && Number.isFinite(total) && total > 0;
-    });
-  });
+  return infos.some((info) =>
+    needsEstimateOf(info, usageRecords(data.session.message.list(info.id))),
+  );
 }
 
 export interface FleetReadInput {
@@ -154,25 +239,38 @@ export function buildFleetRead(input: FleetReadInput): FleetView {
     forms: 0,
     lines: undefined,
   });
+  const route = modelRoutes(data);
+  /** This build's resolved tariffs, by location, provider and model. */
+  const tariffs = new Map<string, Map<string, Map<string, ModelTariff | undefined>>>();
+  /** The agent and provider catalogs, one read per location for this build. */
+  const agentsAt = oncePerLocation((location: LocationRef) => data.location.agent.list(location));
+  const providersAt = oncePerLocation((location: LocationRef) =>
+    data.location.provider.list(location),
+  );
+  const agentName = (info: SessionInfo): string =>
+    agentNameFor(agentsAt(info.location), info.agent);
+  const providerName = (location: LocationRef, providerID: string): string =>
+    providerNameFor(providersAt(location), providerID);
   return buildFleet({
     root: snapshot(input.root),
     children: input.children.map(snapshot),
     descendants: input.descendants.map(costSnapshot),
     currentID: input.currentID,
-    agentName: (info) => agentNameFor(data, info),
+    agentName,
     modelLabel: (location, ref) =>
       ref === undefined
         ? undefined
         : {
             providerID: ref.providerID,
             modelID: ref.id,
-            providerName: providerNameFor(data, location, ref.providerID),
-            name: modelFor(data, location, ref)?.name ?? ref.id,
+            providerName: providerName(location, ref.providerID),
+            name: route(location, ref)?.name ?? ref.id,
           },
     contextLimit: (location, ref) =>
-      ref === undefined ? undefined : modelFor(data, location, ref)?.limit.context,
+      ref === undefined ? undefined : route(location, ref)?.limit.context,
     price: (info, ref, tokens, aggregated) =>
-      priceUsage(data, input.prices, info, ref, tokens, aggregated),
+      priceUsage(route, tariffs, input.prices, info, ref, tokens, aggregated),
+    priceKey: input.prices,
     familyCost: data.session.cost(input.root.id),
     familyComplete: input.complete,
     connected: input.connected,
@@ -202,10 +300,14 @@ export function buildLanesRead(input: LanesReadInput, fleet: FleetView): LanesVi
       messages: input.data.session.message.list(info.id),
     };
   };
+  /** The agent catalog, one read per location for this build. */
+  const agentsAt = oncePerLocation((location: LocationRef) =>
+    input.data.location.agent.list(location),
+  );
   return deriveLanes({
     root: laneSession(input.root),
     children: input.children.map(laneSession),
-    agentName: (info) => agentNameFor(input.data, info),
+    agentName: (info) => agentNameFor(agentsAt(info.location), info.agent),
     title: (info) => sessionTitle(info.title),
   });
 }

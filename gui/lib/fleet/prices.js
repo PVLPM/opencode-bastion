@@ -52,7 +52,7 @@
 /** @type {ModelBundle} */
 const model = require("../model.bundle.js");
 
-const { modelFor, needsEstimate, parsePriceTable, tariffProviders, usageRecords } = model;
+const { modelRoutes, needsEstimate, parsePriceTable, tariffProviders, usageRecords } = model;
 
 /** The longest id one `prices.table` call may name: the RPC's own `maxLength` (`src/rpc.ts`). */
 const MAX_PROVIDER_ID_LENGTH = 64;
@@ -161,16 +161,18 @@ function nameable(providerID) {
  */
 function wantedProviders(data, members) {
   if (!needsEstimate(data, members)) return [];
+  /** This call's route lookups: each location's catalog is read once, not once per record. */
+  const route = modelRoutes(data);
   /** @type {Set<string>} */
   const wanted = new Set();
   /**
    * Every id `resolveTariff` may read for one route at `location`, when the RPC would name it.
    *
-   * @param {Parameters<typeof modelFor>[1]} location
-   * @param {Parameters<typeof modelFor>[2]} ref
+   * @param {Parameters<typeof route>[0]} location
+   * @param {Parameters<typeof route>[1]} ref
    */
   function want(location, ref) {
-    for (const providerID of tariffProviders(ref, modelFor(data, location, ref))) {
+    for (const providerID of tariffProviders(ref, route(location, ref))) {
       if (nameable(providerID)) wanted.add(providerID);
     }
   }
