@@ -92,7 +92,7 @@ function cardCount(node: ReturnType<MountedPanel["render"]>): number {
 function transcriptRequests(host: StubHost, ids: ReadonlyArray<string>): ReadonlyArray<string> {
   return host
     .requests()
-    .filter((path) => ids.some((id) => path === `/api/session/${id}/message?limit=200&order=desc`));
+    .filter((path) => ids.some((id) => path === `/api/session/${id}/message?limit=50&order=desc`));
 }
 
 describe("the routed family's root", () => {
@@ -173,7 +173,7 @@ describe("the routed family's root", () => {
     mounted.host.answer(`/api/session/${CHILD_A}`, {
       data: wireInfo({ id: CHILD_A, parentID: ROOT }),
     });
-    mounted.host.answer(`/api/session/${GRANDCHILD}/message?limit=200&order=desc`, wirePage([]));
+    mounted.host.answer(`/api/session/${GRANDCHILD}/message?limit=50&order=desc`, wirePage([]));
     const drawn = await draw(mounted);
 
     expect(mounted.host.requests()).toContain(`/api/session/${CHILD_A}`);

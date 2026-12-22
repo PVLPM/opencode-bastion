@@ -416,9 +416,13 @@ function register(ctx, deps) {
   }
 
   // The mount, in carry-over 1's order: the adapter, the live layer over it, then both started.
-  const data = createFleetData(ctx, (run) => {
-    task.spawn(run);
-  });
+  const data = createFleetData(
+    ctx,
+    (run) => {
+      task.spawn(run);
+    },
+    () => task.wait(),
+  );
   const live = createFleetLive(
     ctx,
     data,

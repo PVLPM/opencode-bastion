@@ -29,9 +29,14 @@
 // as one path.
 
 const { rootOf, rootWalk } = require("./root.js");
+const { slimMessage } = require("../model.bundle.js");
 
-/** The message route's page-size ceiling, which is what every page asks for (message.ts:25). */
-const PAGE = 200;
+/**
+ * The message route's page size. A raw page is parsed inside the plugin VM and one tool output
+ * can be tens of kilobytes, so a page is kept small: the walk costs a few more round trips, and
+ * one page's peak memory stays a fraction of the heap.
+ */
+const PAGE = 50;
 
 /** The family list's page size: its own default is the newest 50, which is not every family. */
 const FAMILY_PAGE = 200;
@@ -98,11 +103,11 @@ const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
  */
 
 /**
- * A message as the transcript route returns it. This file reads `id` and `time`; every other field
- * travels to the model untouched, which is what keeps the adapter from describing a message twice.
+ * A message as the transcript route returns it: the contract's own session message, taken from
+ * the slimmer that reads it. This file reads its `id` and `time`; `slimMessage` keeps only what
+ * the model reads of the rest before anything is stored.
  *
- * @typedef {Readonly<{ id: string,
- *   time: Readonly<{ created: number, completed: number | undefined }> | undefined }>} Message
+ * @typedef {Parameters<typeof slimMessage>[0]} Message
  */
 
 /**
@@ -195,6 +200,18 @@ const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
 /** @typedef {(run: () => Promise<void>) => void} Spawn */
 
 /**
+ * Yields one turn to the host's scheduler from inside a spawned pass: `features/fleet.js` hands in
+ * `task.wait`. A render may never await it; a pass the host scheduled may.
+ */
+/** @typedef {() => Promise<unknown>} Wait */
+
+/**
+ * How many stored entries one pass adopts before it yields. Adopting reads each entry whole, so
+ * a family of seventy is one long synchronous run without the yield.
+ */
+const ADOPT_BATCH = 8;
+
+/**
  * The value a released entry holds: present, and describing nothing. Its stamp is 0 because no
  * request was ever issued for it, so every page is the newer one.
  */
@@ -244,6 +261,41 @@ function stampOf(message) {
 }
 
 /**
+ * One entry whose list is a frozen value. The model remembers a derivation by list identity only
+ * for a frozen list (an unfrozen one is the TUI's, mutated in place), so every list this window
+ * keeps or hands on is frozen here, at the one boundary they cross.
+ *
+ * @param {HistoryEntry} entry
+ * @returns {HistoryEntry}
+ */
+function frozenEntry(entry) {
+  if (Object.isFrozen(entry.list)) return entry;
+  return { ...entry, list: Object.freeze([...entry.list]) };
+}
+
+/**
+ * Whether two entries describe the same history: the same ends, count, completeness, request
+ * stamp and revert mark. Only the list may differ, and the entry this window just wrote is the
+ * same one, so its `Changed` echo can be told from another window's write.
+ *
+ * @param {HistoryEntry} a
+ * @param {HistoryEntry} b
+ * @returns {boolean}
+ */
+function sameEntry(a, b) {
+  return (
+    (a.oldest?.id ?? "") === (b.oldest?.id ?? "") &&
+    (a.oldest?.time ?? 0) === (b.oldest?.time ?? 0) &&
+    (a.newest?.id ?? "") === (b.newest?.id ?? "") &&
+    (a.newest?.time ?? 0) === (b.newest?.time ?? 0) &&
+    a.count === b.count &&
+    a.complete === b.complete &&
+    a.requested === b.requested &&
+    sameMark(a.revert, b.revert)
+  );
+}
+
+/**
  * The folder a location names, or nothing when it names none: absent, `null`, and directory-less
  * locations all read as nothing, parsed once here at the boundary the answers arrive by.
  *
@@ -284,9 +336,10 @@ function memberOf(info) {
 /**
  * @param {WindowContext} ctx
  * @param {Spawn} spawn
+ * @param {Wait} wait
  * @returns {FleetData}
  */
-function createFleetData(ctx, spawn) {
+function createFleetData(ctx, spawn, wait) {
   const Sessions = ctx.GetService("Sessions");
   const Models = ctx.GetService("Models");
   const Server = ctx.GetService("Server");
@@ -413,7 +466,7 @@ function createFleetData(ctx, spawn) {
     const held = entries.get(sessionID);
     if (held !== undefined) return held;
     const value = entryValue(sessionID);
-    const entry = value.Get();
+    const entry = frozenEntry(value.Get());
     entries.set(sessionID, entry);
     // A complete entry already describes a walk another window finished, so this one paints it and
     // catches up from `newest` instead of walking the history again.
@@ -425,7 +478,11 @@ function createFleetData(ctx, spawn) {
           // A released family's key is not this window's any more: its write must not resurrect an
           // entry the panel no longer shows.
           if (!paged.includes(sessionID)) return;
-          entries.set(sessionID, next);
+          // This window's own write echoes back: it is already the held entry, so it neither
+          // replaces the list nor rebuilds the panel.
+          const current = entries.get(sessionID);
+          if (current !== undefined && sameEntry(current, next)) return;
+          entries.set(sessionID, frozenEntry(next));
           changed.Fire();
         }),
       );
@@ -444,6 +501,7 @@ function createFleetData(ctx, spawn) {
     entries.delete(sessionID);
     meta.delete(sessionID);
     wrote.delete(sessionID);
+    inboxes.delete(sessionID);
     const connection = followed.get(sessionID);
     if (connection !== undefined) {
       connection.Disconnect();
@@ -466,19 +524,21 @@ function createFleetData(ctx, spawn) {
   /**
    * Writes one page's worth of history: the whole value, once, with the ends, the count and the
    * request stamp that describe it. A value the entry already holds writes nothing, because the host
-   * compares it.
+   * compares it. `fire` is the walk's: a long walk redraws for its first page and its last, not for
+   * every page between.
    *
    * @param {string} sessionID
    * @param {readonly Message[]} list
    * @param {boolean} complete
    * @param {number} requested the instant the request this page came from was issued
    * @param {RevertMark | null} revert the member's mark at that same instant
+   * @param {boolean} fire whether this write is one the panel redraws for
    * @returns {void}
    */
-  function write(sessionID, list, complete, requested, revert) {
+  function write(sessionID, list, complete, requested, revert, fire) {
     /** @type {HistoryEntry} */
     const entry = {
-      list,
+      list: Object.freeze(list),
       oldest: stampOf(list[0]),
       newest: stampOf(list[list.length - 1]),
       count: list.length,
@@ -492,7 +552,7 @@ function createFleetData(ctx, spawn) {
     entries.set(sessionID, entry);
     wrote.add(sessionID);
     entryValue(sessionID).Set(entry);
-    changed.Fire();
+    if (fire) changed.Fire();
   }
 
   /**
@@ -620,7 +680,13 @@ function createFleetData(ctx, spawn) {
     // (protocol message.ts:105-115) and every item is one of the session's messages.
     /** @type {PageAnswer<Message>} */
     const body = answer.json;
-    return { items: body.data, next: body.cursor.next ?? undefined, at, revert };
+    // Slimmed at the boundary: the answer's whole messages never reach the entry or the store.
+    return {
+      items: body.data.map(slimMessage),
+      next: body.cursor.next ?? undefined,
+      at,
+      revert,
+    };
   }
 
   /**
@@ -642,6 +708,61 @@ function createFleetData(ctx, spawn) {
     /** @type {PageAnswer<SessionAnswer>} */
     const body = answer.json;
     return { items: body.data.map(memberOf), next: body.cursor.next ?? undefined };
+  }
+
+  /**
+   * The inbox lists one session last read, and the version they were read at: the model asks
+   * for the permissions and the forms separately, but both are one inbox, and the host version
+   * is what says it moved. The version carries the connection epoch, so a reconnect re-reads.
+   *
+   * @type {Map<string, { version: string | undefined,
+   *   permissions: readonly PendingInput[] | undefined,
+   *   forms: readonly PendingInput[] | undefined }>}
+   */
+  const inboxes = new Map();
+
+  /**
+   * The last session record the store answered, so one member's status and inbox read it once:
+   * a build is synchronous, so nothing can move between the two reads. It holds one record, not
+   * a copy of the store.
+   *
+   * @type {{ id: string, record: Session | null | undefined }}
+   */
+  let lastRecord = { id: "", record: undefined };
+
+  /**
+   * @param {string} sessionID
+   * @returns {Session | null | undefined}
+   */
+  function sessionRecord(sessionID) {
+    if (lastRecord.id === sessionID) return lastRecord.record;
+    const record = Sessions.Get(sessionID);
+    lastRecord = { id: sessionID, record };
+    return record;
+  }
+
+  /**
+   * One session's inbox, read once per version.
+   *
+   * @param {string} sessionID
+   * @returns {{ version: string | undefined, permissions: readonly PendingInput[] | undefined,
+   *   forms: readonly PendingInput[] | undefined }}
+   */
+  function inbox(sessionID) {
+    const version = inboxVersion(sessionID);
+    if (version === undefined) return { version, permissions: undefined, forms: undefined };
+    const held = inboxes.get(sessionID);
+    if (held !== undefined && held.version === version) return held;
+    const read = {
+      version,
+      permissions: listAt(
+        SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/permission",
+        version,
+      ),
+      forms: listAt(SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/form", version),
+    };
+    inboxes.set(sessionID, read);
+    return read;
   }
 
   /**
@@ -691,7 +812,7 @@ function createFleetData(ctx, spawn) {
    * @returns {string | undefined}
    */
   function inboxVersion(sessionID) {
-    const session = Sessions.Get(sessionID);
+    const session = sessionRecord(sessionID);
     const version = session?.messagesVersion;
     if (version !== undefined) return epoch + ":" + version;
     const path =
@@ -830,7 +951,14 @@ function createFleetData(ctx, spawn) {
         nested = below;
         paged = [...members, ...below.keys()];
         ready = true;
-        for (const sessionID of paged) adopt(sessionID);
+        let adopted = 0;
+        for (const sessionID of paged) {
+          adopt(sessionID);
+          adopted += 1;
+          if (adopted % ADOPT_BATCH !== 0) continue;
+          await wait();
+          if (!current()) return;
+        }
         changed.Fire();
         pump();
       } finally {
@@ -901,6 +1029,8 @@ function createFleetData(ctx, spawn) {
   async function walk(sessionID, root) {
     const prior = adopt(sessionID);
     let first = true;
+    /** Whether this walk has redrawn the panel yet: its first page does, and its last. */
+    let shown = false;
     /** The oldest id this walk last wrote: where it stands, for the rule-4 comparison below. */
     let written = "";
     /** @type {string | null} */
@@ -978,15 +1108,20 @@ function createFleetData(ctx, spawn) {
       });
       const list = [...older.toReversed(), ...current, ...newer];
       const reached = page.next === undefined;
+      const done = reached || complete;
+      // One redraw for the first page and one for the last: a walk of a long transcript is
+      // many pages, and every intermediate one would rebuild the whole panel.
       write(
         sessionID,
         list,
         complete || reached,
         earlier ? held.requested : page.at,
         earlier ? held.revert : page.revert,
+        !shown || done,
       );
+      shown = true;
       written = list[0]?.id ?? "";
-      if (reached || complete) {
+      if (done) {
         again.delete(sessionID);
         return;
       }
@@ -1077,6 +1212,7 @@ function createFleetData(ctx, spawn) {
     leave(rootID);
     meta.clear();
     entries.clear();
+    inboxes.clear();
     members = [];
     paged = [];
     nested = new Map();
@@ -1380,7 +1516,7 @@ function createFleetData(ctx, spawn) {
        * @param {string} sessionID
        * @returns {"idle" | "running"}
        */
-      status: (sessionID) => (Sessions.Get(sessionID)?.busy === true ? "running" : "idle"),
+      status: (sessionID) => (sessionRecord(sessionID)?.busy === true ? "running" : "idle"),
       message: {
         /**
          * @param {string} sessionID
@@ -1393,22 +1529,14 @@ function createFleetData(ctx, spawn) {
          * @param {string} sessionID
          * @returns {readonly PendingInput[] | undefined}
          */
-        list: (sessionID) =>
-          listAt(
-            SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/permission",
-            inboxVersion(sessionID),
-          ),
+        list: (sessionID) => inbox(sessionID).permissions,
       },
       form: {
         /**
          * @param {string} sessionID
          * @returns {readonly PendingInput[] | undefined}
          */
-        list: (sessionID) =>
-          listAt(
-            SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/form",
-            inboxVersion(sessionID),
-          ),
+        list: (sessionID) => inbox(sessionID).forms,
       },
     },
     location: {

@@ -581,7 +581,7 @@ export function seedSession(
   turnsNewestFirst: ReadonlyArray<Json>,
   inbox?: Readonly<{ permissions?: ReadonlyArray<Json>; forms?: ReadonlyArray<Json> }>,
 ): void {
-  host.answer(`/api/session/${sessionID}/message?limit=200&order=desc`, wirePage(turnsNewestFirst));
+  host.answer(`/api/session/${sessionID}/message?limit=50&order=desc`, wirePage(turnsNewestFirst));
   host.answer(`/api/session/${sessionID}/permission`, { data: inbox?.permissions ?? [] });
   host.answer(`/api/session/${sessionID}/form`, { data: inbox?.forms ?? [] });
 }

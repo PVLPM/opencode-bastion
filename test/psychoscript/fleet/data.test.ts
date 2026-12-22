@@ -20,6 +20,7 @@ const require = createRequire(import.meta.url);
 /** The adapter's surface, as far as this file drives it. */
 interface FleetData extends FleetReadData {
   readonly start: () => void;
+  readonly changed: Readonly<{ Version: () => number }>;
   readonly panel: (active: boolean) => void;
   readonly family: () =>
     | Readonly<{
@@ -41,6 +42,7 @@ interface FleetDataModule {
   readonly createFleetData: (
     ctx: StubHost["ctx"],
     spawn: (run: () => Promise<void>) => void,
+    wait: () => Promise<void>,
   ) => FleetData;
 }
 
@@ -55,8 +57,8 @@ const SERVER = "local";
 
 const ROOT_GET = `/api/session/${ROOT}`;
 const FAMILY = `/api/session?parentID=${ROOT}&limit=200`;
-const HEAD = `/api/session/${ROOT}/message?limit=200&order=desc`;
-const GRANDCHILD_HEAD = `/api/session/${GRANDCHILD}/message?limit=200&order=desc`;
+const HEAD = `/api/session/${ROOT}/message?limit=50&order=desc`;
+const GRANDCHILD_HEAD = `/api/session/${GRANDCHILD}/message?limit=50&order=desc`;
 
 /** The list route one parent down: what the descendant walk asks every family session for. */
 function nestedOf(parentID: string): string {
@@ -202,6 +204,8 @@ interface Setup {
   readonly hostWindows?: number;
   /** Holds another window's `Changed` for the shared entries until the test delivers it. */
   readonly holdStoreChanged?: boolean;
+  /** The yield the family pass takes between adoption batches; a bare turn by default. */
+  readonly wait?: () => Promise<void>;
   /** Seeds the server's answers through the stub, before the adapter starts. */
   readonly seed?: (host: StubHost) => void;
 }
@@ -220,9 +224,13 @@ function setup(options: Setup): Harness {
     hostWindows: options.hostWindows ?? 1,
     holdStoreChanged: options.holdStoreChanged ?? false,
   });
-  const data = createFleetData(host.ctx, (run) => {
-    queue.push(run);
-  });
+  const data = createFleetData(
+    host.ctx,
+    (run) => {
+      queue.push(run);
+    },
+    options.wait ?? (async () => {}),
+  );
   options.seed?.(host);
   return {
     host,
@@ -340,7 +348,7 @@ function grandchildFamily(): Setup {
       );
       host.answer(nestedOf(GRANDCHILD), page([], undefined));
       host.answer(HEAD, page([], undefined));
-      host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+      host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
       host.answer(GRANDCHILD_HEAD, page([assistant("msg_g", 10, 11, FREE_TOKENS)], undefined));
     },
   };
@@ -491,13 +499,17 @@ describe("the family read", () => {
     host.answer(ROOT_GET, one({ id: ROOT, title: "Port the view" }));
     host.answer(FAMILY, page([], undefined));
     let fail = true;
-    const data = createFleetData(host.ctx, (run) => {
-      if (fail) {
-        fail = false;
-        throw new Error("spawn failed");
-      }
-      queue.push(run);
-    });
+    const data = createFleetData(
+      host.ctx,
+      (run) => {
+        if (fail) {
+          fail = false;
+          throw new Error("spawn failed");
+        }
+        queue.push(run);
+      },
+      async () => {},
+    );
 
     // A scheduler that throws synchronously never runs the pass, so its own finally cannot
     // release the read guard.
@@ -544,7 +556,7 @@ describe("the family read", () => {
         stub.answer(nestedOf(other), page([], undefined));
       },
     });
-    host.answer(`/api/session/${other}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${other}/message?limit=50&order=desc`, page([], undefined));
     // The route moves while the walk below the children is on the wire: the root's record and its
     // list have both answered by then, so only the guard keeps them out of the records.
     host.tap((path) => {
@@ -557,7 +569,7 @@ describe("the family read", () => {
     // The old family's root and child were answered, and neither reached the records or the walk.
     expect(data.session.get(ROOT)).toBeUndefined();
     expect(data.session.get(CHILD)).toBeUndefined();
-    expect(transcripts(host)).toEqual([`/api/session/${other}/message?limit=200&order=desc`]);
+    expect(transcripts(host)).toEqual([`/api/session/${other}/message?limit=50&order=desc`]);
 
     // The family the window routes now was read and committed, so nothing was left half-read.
     expect(data.family()?.root.id).toBe(other);
@@ -569,7 +581,7 @@ describe("the family read", () => {
   it("keeps the family and its held entries when the routed member changes inside it", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -607,7 +619,7 @@ describe("the family read", () => {
       },
     });
     host.answer(HEAD, page([], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -641,7 +653,7 @@ describe("the family read", () => {
   it("names one store value per session, never an aggregate", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 1)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -658,10 +670,10 @@ describe("the paged walk", () => {
       const { host, data, settle } = setup(familyOf());
       host.answer(HEAD, page([assistant("msg2", 20, 21), user("msg1", 10)], "c1"));
       host.answer(
-        `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+        `/api/session/${ROOT}/message?limit=50&cursor=c1`,
         page([user("msg0", 5)], undefined),
       );
-      host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+      host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
       data.start();
       data.panel(true);
       await settle();
@@ -685,25 +697,129 @@ describe("the paged walk", () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], "c1"));
     host.answer(
-      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      `/api/session/${ROOT}/message?limit=50&cursor=c1`,
       page([user("msg0", 5)], undefined),
     );
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
 
     expect(transcripts(host)).toEqual([
       HEAD,
-      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
-      `/api/session/${CHILD}/message?limit=200&order=desc`,
+      `/api/session/${ROOT}/message?limit=50&cursor=c1`,
+      `/api/session/${CHILD}/message?limit=50&order=desc`,
     ]);
+  });
+
+  it("redraws for the walk's first page and its last, not every page between", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg4", 40)], "c1"));
+    host.answer(`/api/session/${ROOT}/message?limit=50&cursor=c1`, page([user("msg3", 30)], "c2"));
+    host.answer(
+      `/api/session/${ROOT}/message?limit=50&cursor=c2`,
+      page([user("msg2", 20)], undefined),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    const before = data.changed.Version();
+    await settle();
+
+    // The family read redraws once, the child's one-page walk once, and the root's three pages
+    // only for the first and the last: a redraw per page would be six.
+    expect(data.changed.Version() - before).toBe(4);
+    // Every page still landed, so the entry is the whole history.
+    expect(entryOf(host, ROOT)?.list).toEqual([
+      user("msg2", 20),
+      user("msg3", 30),
+      user("msg4", 40),
+    ]);
+    expect(entryOf(host, ROOT)?.complete).toBe(true);
+  });
+
+  it("shares a frozen list, the value the model remembers derivations by", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(Object.isFrozen(entryOf(host, ROOT)?.list)).toBe(true);
+    expect(Object.isFrozen(data.session.message.list(ROOT))).toBe(true);
+  });
+
+  it("holds no tool output in the shared entry", async () => {
+    const output = "synthetic file contents ".repeat(40);
+    const { host, data, settle } = setup(familyOf());
+    host.answer(
+      HEAD,
+      page(
+        [
+          assistant("msg1", 10, 11, undefined, [
+            {
+              id: "call-1",
+              type: "tool",
+              name: "read",
+              state: {
+                status: "completed",
+                input: { filePath: "src/a.ts" },
+                content: [{ type: "text", text: output }],
+                metadata: {},
+              },
+              time: { created: 10, ran: 11, completed: 12 },
+            },
+          ]),
+        ],
+        undefined,
+      ),
+    );
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await settle();
+
+    expect(JSON.stringify(entryOf(host, ROOT)?.list)).not.toContain("synthetic file contents");
+    expect(entryOf(host, ROOT)?.count).toBe(1);
+  });
+
+  it("yields between adoption batches, so a large family is not one long run", async () => {
+    const children = Array.from({ length: 16 }, (_, index) => session(`ses_child${index}`, ROOT));
+    let yields = 0;
+    const { data, settle } = setup({
+      sessions: [session(ROOT, undefined), ...children],
+      wait: async () => {
+        yields += 1;
+      },
+      seed: (stub) => {
+        stub.answer(ROOT_GET, one({ id: ROOT }));
+        stub.answer(
+          FAMILY,
+          page(
+            children.map((child) => answer({ id: child.id, parentID: ROOT })),
+            undefined,
+          ),
+        );
+        for (const child of children) {
+          stub.answer(nestedOf(child.id), page([], undefined));
+          stub.answer(`/api/session/${child.id}/message?limit=50&order=desc`, page([], undefined));
+        }
+      },
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+
+    // Seventeen sessions, eight adopted per batch: two yields.
+    expect(yields).toBe(2);
+    expect(data.family()?.children.length).toBe(16);
   });
 
   it("stops at a last page whose cursor is present with a null next", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     const asked = new Map<string, number>();
     const repeated: string[] = [];
     host.tap((path) => {
@@ -737,12 +853,12 @@ describe("the paged walk", () => {
     });
     // `msg0` is older than what the entry holds: a catch-up stops at `msg1` and never takes it.
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10), user("msg0", 5)], "older"));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
 
-    expect(transcripts(host)).toEqual([HEAD, `/api/session/${CHILD}/message?limit=200&order=desc`]);
+    expect(transcripts(host)).toEqual([HEAD, `/api/session/${CHILD}/message?limit=50&order=desc`]);
     const entry = entryOf(host, ROOT);
     expect(entry?.list).toEqual([user("msg1", 10), user("msg2", 30)]);
     expect(entry?.complete).toBe(true);
@@ -760,7 +876,7 @@ describe("the paged walk", () => {
       requested: EARLIER,
     });
     host.answer(HEAD, page([user("msg2", 30)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -772,7 +888,7 @@ describe("the paged walk", () => {
   it("pages nothing while the panel is closed or the window hidden", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     await settle();
 
@@ -786,7 +902,7 @@ describe("the paged walk", () => {
 
     host.show(true);
     await settle();
-    expect(transcripts(host)).toEqual([HEAD, `/api/session/${CHILD}/message?limit=200&order=desc`]);
+    expect(transcripts(host)).toEqual([HEAD, `/api/session/${CHILD}/message?limit=50&order=desc`]);
   });
 
   it("drops a held entry whose revert changed, and pages it again", async () => {
@@ -809,7 +925,7 @@ describe("the paged walk", () => {
     });
     const seeded = host.store(historyName(ROOT)).Version();
     host.answer(HEAD, page([user("msg2", 30)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -825,10 +941,10 @@ describe("the paged walk", () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([assistant("msg2", 20, 21), user("msg1", 10)], "c1"));
     host.answer(
-      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      `/api/session/${ROOT}/message?limit=50&cursor=c1`,
       page([user("msg0", 5)], undefined),
     );
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     let moved = false;
     host.tap((path) => {
       if (moved || !path.includes("cursor=c1")) return;
@@ -867,10 +983,10 @@ describe("the paged walk", () => {
     });
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "c1"));
     host.answer(
-      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      `/api/session/${ROOT}/message?limit=50&cursor=c1`,
       page([user("msg0", 5)], undefined),
     );
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     let emptied = false;
     host.tap((path) => {
       if (emptied || path !== HEAD) return;
@@ -918,10 +1034,10 @@ describe("the paged walk", () => {
     });
     host.answer(HEAD, page([user("msg2", 30), user("msg1", 10)], "c1"));
     host.answer(
-      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      `/api/session/${ROOT}/message?limit=50&cursor=c1`,
       page([user("msg0", 5)], undefined),
     );
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     host.tap((path) => {
       if (path !== HEAD) return;
       // Another window's revert emptied the entry while this head page was on the wire, and the
@@ -936,7 +1052,7 @@ describe("the paged walk", () => {
     // walk goes on to the session's start instead of writing pre-revert content back as complete.
     expect(transcripts(host).filter((path) => path.startsWith(`/api/session/${ROOT}/`))).toEqual([
       HEAD,
-      `/api/session/${ROOT}/message?limit=200&cursor=c1`,
+      `/api/session/${ROOT}/message?limit=50&cursor=c1`,
     ]);
     expect(entryOf(host, ROOT)?.list).toEqual([
       user("msg0", 5),
@@ -957,10 +1073,10 @@ describe("the paged walk", () => {
 
   it("keeps the revert mark a page was requested under, so the next head read drops it", async () => {
     const { host, data, settle, startNext } = setup(familyOf());
-    const older = `/api/session/${ROOT}/message?limit=200&cursor=c1`;
+    const older = `/api/session/${ROOT}/message?limit=50&cursor=c1`;
     host.answer(HEAD, page([user("msg1", 10)], "c1"));
     host.answer(older, page([user("msg0", 5)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     // The family pass commits the root's record, which stages no revert, and queues the walk.
@@ -993,7 +1109,7 @@ describe("the paged walk", () => {
 
   it("stops a walk whose session left the family while its page was on the wire", async () => {
     const { host, data, settle, startNext } = setup(grandchildFamily());
-    const older = `/api/session/${GRANDCHILD}/message?limit=200&cursor=g1`;
+    const older = `/api/session/${GRANDCHILD}/message?limit=50&cursor=g1`;
     host.answer(GRANDCHILD_HEAD, page([assistant("msg_g", 10, 11, FREE_TOKENS)], "g1"));
     host.answer(older, page([user("msg_older", 5)], undefined));
     data.start();
@@ -1021,7 +1137,7 @@ describe("the paged walk", () => {
 
   it("starts no walk of the new family while a superseded one is still in flight", async () => {
     const other = "ses_other";
-    const otherHead = `/api/session/${other}/message?limit=200&order=desc`;
+    const otherHead = `/api/session/${other}/message?limit=50&order=desc`;
     const { host, data, settle, startNext } = setup({
       sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(other, undefined)],
       seed: (stub) => {
@@ -1033,7 +1149,7 @@ describe("the paged walk", () => {
       },
     });
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     host.answer(otherHead, page([], undefined));
     data.start();
     data.panel(true);
@@ -1160,12 +1276,16 @@ it("walks again after a pass whose spawn threw", async () => {
   host.answer(FAMILY, page([], undefined));
   host.answer(HEAD, page([user("msg1", 10)], undefined));
   let spawns = 0;
-  const data = createFleetData(host.ctx, (run) => {
-    spawns += 1;
-    // The family read's pass is the first spawn; the walk it starts is the second, and it throws.
-    if (spawns === 2) throw new Error("spawn failed");
-    queue.push(run);
-  });
+  const data = createFleetData(
+    host.ctx,
+    (run) => {
+      spawns += 1;
+      // The family read's pass is the first spawn; the walk it starts is the second, and it throws.
+      if (spawns === 2) throw new Error("spawn failed");
+      queue.push(run);
+    },
+    async () => {},
+  );
   data.start();
   data.panel(true);
   const first = queue.shift();
@@ -1186,7 +1306,7 @@ describe("the holder registry", () => {
   it("adds this window's token on mount and keeps the family's window out of the entry", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     await settle();
 
@@ -1196,7 +1316,7 @@ describe("the holder registry", () => {
   it("prunes the tokens the host's window count says cannot all be live", async () => {
     const { host, data, settle } = setup({ ...familyOf(), hostWindows: 3 });
     host.answer(HEAD, page([], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     await settle();
 
@@ -1221,7 +1341,7 @@ describe("the holder registry", () => {
       routed: ROOT,
     });
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     host.answer(`/api/session?parentID=${watcher}&limit=200`, page([], undefined));
     host.answer(`/api/session/${watcher}`, one({ id: watcher }));
     data.start();
@@ -1251,7 +1371,7 @@ describe("the holder registry", () => {
   it("releases the family's entries and its holder when the half disposes", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -1269,7 +1389,7 @@ describe("the holder registry", () => {
   it("reaps a member the family list no longer names", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -1310,7 +1430,7 @@ describe("a reconnect", () => {
   it("invalidates the reads and re-validates every held head once", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([user("msg1", 10)], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     data.panel(true);
     await settle();
@@ -1324,7 +1444,7 @@ describe("a reconnect", () => {
     // Only the root's entry holds messages, so only its head is read again.
     expect(transcripts(host)).toEqual([
       HEAD,
-      `/api/session/${CHILD}/message?limit=200&order=desc`,
+      `/api/session/${CHILD}/message?limit=50&order=desc`,
       HEAD,
     ]);
     expect(transcripts(host).length).toBe(before + 1);
@@ -1334,7 +1454,7 @@ describe("a reconnect", () => {
   it("re-reads the family, so an idle one carries no meta from before the gap", async () => {
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     data.start();
     await settle();
     expect(data.session.get(ROOT)?.cost).toBe(0);
@@ -1359,7 +1479,7 @@ describe("the versioned reads", () => {
     const ghost = "ses_ghost";
     const { host, data, settle } = setup(familyOf());
     host.answer(HEAD, page([], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=200&order=desc`, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
     host.answer(
       `/api/session/${ghost}/message?limit=1&order=desc`,
       page([user("msg1", 10)], undefined),
@@ -1375,8 +1495,12 @@ describe("the versioned reads", () => {
     expect(data.session.permission.list("ses_unknown")).toBeUndefined();
     expect(host.resourceReads()).toEqual([
       { path: `/api/session/${ghost}/message?limit=1&order=desc`, version: "0:" },
+      // One inbox per session: the permission and the form lists are read together, at the
+      // version both are keyed by.
       { path: `/api/session/${ghost}/permission`, version: "0:msg1" },
+      { path: `/api/session/${ghost}/form`, version: "0:msg1" },
       { path: `/api/session/${ROOT}/permission`, version: "0:1" },
+      { path: `/api/session/${ROOT}/form`, version: "0:1" },
       { path: `/api/session/ses_unknown/message?limit=1&order=desc`, version: "0:" },
     ]);
   });
