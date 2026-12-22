@@ -603,11 +603,14 @@ describe("the mounted lanes region", () => {
       press();
       return mounted.mount(T0 + 120_000);
     };
-    const block = (tree: Node) => findKey(tree, "lane-block:root-done")?.props;
+    const block = (tree: Node) => findKey(tree, "lane-block:child-running")?.props;
     const opened = mounted.mount(T0 + 120_000);
     expect(block(opened)?.["focusable"]).toBe(true);
+    // Closing also drops an open tip, so the closed track differs from the one last drawn.
+    // SAFETY: the block declares this press handler; the region reads none of the event's fields.
+    (block(opened)?.["onPress"] as unknown as (event: object) => void)({});
 
-    const closed = toggle(opened);
+    const closed = toggle(mounted.mount(T0 + 120_000));
     expect(findKey(closed, "lanes-toggle")?.props["label"]).toMatch(/collapsed$/);
     const reopened = toggle(closed);
     expect(findKey(reopened, "lanes-toggle")?.props["label"]).toMatch(/expanded$/);
