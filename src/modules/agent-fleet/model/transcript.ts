@@ -9,6 +9,7 @@ import type {
   SessionMessageUser,
 } from "@opencode/client/promise";
 
+import { type UsageLedger, type UsageRecord, usageRow } from "./pricing";
 import { promptText } from "./prompt";
 
 // The window's history entry holds what the model reads of each message, and nothing else: a page
@@ -371,4 +372,171 @@ export function slimMessage(message: SessionMessageInfo): SessionMessageInfo {
         location: { directory: "" },
       };
   }
+}
+
+/**
+ * A history list after thinning: the messages still held, the ids it dropped (the paging
+ * filter), and the usage ledger of what those ids carried.
+ */
+export interface Thinned {
+  readonly kept: SessionMessageInfo[];
+  readonly dropped: string[];
+  readonly ledger: UsageLedger;
+}
+
+/**
+ * The assistants near the end of a list that a reader can still reach, whatever the
+ * stretch rule: the newest assistant (activity, status, model, the open block's end), the
+ * newest completed one (the diff range's clock), and the newest one carrying tokens
+ * (context usage walks back to it).
+ */
+function tailKeepers(messages: readonly SessionMessageInfo[]): Set<string> {
+  const keep = new Set<string>();
+  let needAssistant = true;
+  let needCompleted = true;
+  let needTokens = true;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (!needAssistant && !needCompleted && !needTokens) break;
+    const message = messages[index];
+    if (message?.type !== "assistant") continue;
+    if (needAssistant) {
+      keep.add(message.id);
+      needAssistant = false;
+    }
+    if (needCompleted && message.time.completed !== undefined) {
+      keep.add(message.id);
+      needCompleted = false;
+    }
+    if (needTokens && message.tokens !== undefined) {
+      keep.add(message.id);
+      needTokens = false;
+    }
+  }
+  return keep;
+}
+
+/**
+ * One ledger with `rows` appended to its columns, the models table grown by the routes they
+ * name. Only the numbers of a record are kept: the returned ledger has no object per row.
+ */
+function ledgerWith(prior: UsageLedger, rows: readonly UsageRecord[]): UsageLedger {
+  if (rows.length === 0) return prior;
+  const models = [...prior.models];
+  const routes = new Map<string, number>();
+  for (let at = 0; at < models.length; at += 1) {
+    const model = models[at];
+    if (model !== undefined) routes.set(model.providerID + "\n" + model.id, at);
+  }
+  const model = [...prior.model];
+  const cost = [...prior.cost];
+  const input = [...prior.input];
+  const output = [...prior.output];
+  const reasoning = [...prior.reasoning];
+  const cacheRead = [...prior.cacheRead];
+  const cacheWrite = [...prior.cacheWrite];
+  const aggregated = [...prior.aggregated];
+  for (const row of rows) {
+    let at = -1;
+    if (row.model !== undefined) {
+      const key = row.model.providerID + "\n" + row.model.id;
+      const known = routes.get(key);
+      if (known === undefined) {
+        at = models.length;
+        models.push(row.model);
+        routes.set(key, at);
+      } else {
+        at = known;
+      }
+    }
+    model.push(at);
+    // NaN is the one number no reported cost can be: it marks a record that reports none.
+    cost.push(row.cost ?? Number.NaN);
+    input.push(row.tokens.input);
+    output.push(row.tokens.output);
+    reasoning.push(row.tokens.reasoning);
+    cacheRead.push(row.tokens.cache.read);
+    cacheWrite.push(row.tokens.cache.write);
+    aggregated.push(row.aggregated ? 1 : 0);
+  }
+  return {
+    models: Object.freeze(models),
+    model: Object.freeze(model),
+    cost: Object.freeze(cost),
+    input: Object.freeze(input),
+    output: Object.freeze(output),
+    reasoning: Object.freeze(reasoning),
+    cacheRead: Object.freeze(cacheRead),
+    cacheWrite: Object.freeze(cacheWrite),
+    aggregated: Object.freeze(aggregated),
+  };
+}
+
+/**
+ * A merged history with its redundant assistants dropped: inside each stretch of assistant
+ * messages, a completed one with finite times, no error or retry, no subagent part and a
+ * completed successor is dropped, unless it is the stretch's first or last, sits in the newest
+ * `protectedCount` messages (the head page is re-read and replaces copies), or is one a reader
+ * still reaches. Its usage moves to the ledger, its id to `dropped`, so the paging filter still
+ * knows it and the cost is still counted.
+ *
+ * @param messages the whole list, oldest first
+ * @param dropped the ids dropped before this pass
+ * @param ledger the usage dropped before this pass
+ * @param protectedCount how many of the newest messages are never dropped
+ * @returns the kept messages, every dropped id, and the ledger of their usage
+ */
+export function thinMessages(
+  messages: readonly SessionMessageInfo[],
+  dropped: readonly string[],
+  ledger: UsageLedger,
+  protectedCount: number,
+): Thinned {
+  const keep = tailKeepers(messages);
+  const protectedFrom = Math.max(0, messages.length - protectedCount);
+  const kept: SessionMessageInfo[] = [];
+  const nextDropped = [...dropped];
+  const rows: UsageRecord[] = [];
+  let index = 0;
+  while (index < messages.length) {
+    const message = messages[index];
+    if (message === undefined) {
+      index += 1;
+      continue;
+    }
+    if (message.type !== "assistant") {
+      kept.push(message);
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (end < messages.length && messages[end]?.type === "assistant") end += 1;
+    for (let at = index; at < end; at += 1) {
+      const held = messages[at];
+      if (held === undefined || held.type !== "assistant") continue;
+      const next = messages[at + 1];
+      const droppable =
+        at > index &&
+        at < end - 1 &&
+        at < protectedFrom &&
+        held.time.completed !== undefined &&
+        Number.isFinite(held.time.created) &&
+        Number.isFinite(held.time.completed) &&
+        held.error === undefined &&
+        held.retry === undefined &&
+        !held.content.some((part) => part.type === "tool" && part.name === "subagent") &&
+        next !== undefined &&
+        next.type === "assistant" &&
+        next.time.completed !== undefined &&
+        !keep.has(held.id);
+      if (!droppable) {
+        kept.push(held);
+        continue;
+      }
+      nextDropped.push(held.id);
+      const row = usageRow(held);
+      if (row !== undefined) rows.push(row);
+    }
+    index = end;
+  }
+  return { kept, dropped: nextDropped, ledger: ledgerWith(ledger, rows) };
 }

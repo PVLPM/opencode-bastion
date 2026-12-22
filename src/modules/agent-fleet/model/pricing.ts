@@ -395,11 +395,113 @@ export interface UsageRecord {
 }
 
 /**
+ * The usage of the messages a thinned list no longer carries, as flat columns of numbers and
+ * one small table of the models they named: a dropped message costs numbers, never an object.
+ * `model` indexes `models`, -1 when the record names none; `cost` is `NaN` when it reports
+ * none; `aggregated` is 1 for a compaction record, which prices at base rates.
+ */
+export interface UsageLedger {
+  readonly models: readonly ModelRef[];
+  readonly model: readonly number[];
+  readonly cost: readonly number[];
+  readonly input: readonly number[];
+  readonly output: readonly number[];
+  readonly reasoning: readonly number[];
+  readonly cacheRead: readonly number[];
+  readonly cacheWrite: readonly number[];
+  readonly aggregated: readonly number[];
+}
+
+/** A ledger with nothing in it: what a session starts from. */
+export const EMPTY_LEDGER: UsageLedger = Object.freeze({
+  models: Object.freeze([]),
+  model: Object.freeze([]),
+  cost: Object.freeze([]),
+  input: Object.freeze([]),
+  output: Object.freeze([]),
+  reasoning: Object.freeze([]),
+  cacheRead: Object.freeze([]),
+  cacheWrite: Object.freeze([]),
+  aggregated: Object.freeze([]),
+});
+
+/** The key a history list's ledger rides under: this module's own, set before the list freezes. */
+const LEDGER = "__fleetUsage";
+
+/**
+ * Links one list to its ledger. The list must not be frozen yet; a frozen list that came back
+ * through the store is relinked by copying it first, in the adapter.
+ *
+ * @param list the entry's list, about to be frozen
+ * @param ledger the usage of the messages it no longer carries
+ */
+export function withLedger<T>(list: T[], ledger: UsageLedger): readonly T[] {
+  Object.defineProperty(list, LEDGER, { value: ledger });
+  return list;
+}
+
+/** The ledger of one history list, when it carries one. */
+export function ledgerOf(list: readonly unknown[]): UsageLedger | undefined {
+  // SAFETY: the property is this module's own, set by `withLedger` on the entry's list.
+  return (list as { readonly __fleetUsage?: UsageLedger }).__fleetUsage;
+}
+
+/**
+ * The usage one message carries, if any: only completed assistant turns and finished
+ * compaction attempts have final usage. A streaming assistant has partial tokens and is
+ * skipped.
+ */
+export function usageRow(message: SessionMessageInfo): UsageRecord | undefined {
+  if (message.type === "assistant") {
+    if (message.time.completed === undefined || message.tokens === undefined) return undefined;
+    return {
+      tokens: message.tokens,
+      cost: message.cost,
+      model: message.model,
+      aggregated: false,
+    };
+  }
+  if (message.type !== "compaction" || message.status === "running") return undefined;
+  if (message.tokens === undefined) return undefined;
+  return {
+    tokens: message.tokens,
+    cost: message.cost,
+    model: "model" in message ? message.model : undefined,
+    aggregated: true,
+  };
+}
+
+/** One ledger column's entry, which every column has by construction. */
+function column(values: readonly number[], at: number): number {
+  // SAFETY: every column holds one entry per record, and `at` indexes them together.
+  return values[at] as number;
+}
+
+/** One record the ledger kept, in the shape the list's own records have. */
+function ledgerRecord(ledger: UsageLedger, at: number): UsageRecord {
+  const model = column(ledger.model, at);
+  const cost = column(ledger.cost, at);
+  return {
+    tokens: {
+      input: column(ledger.input, at),
+      output: column(ledger.output, at),
+      reasoning: column(ledger.reasoning, at),
+      cache: { read: column(ledger.cacheRead, at), write: column(ledger.cacheWrite, at) },
+    },
+    cost: Number.isNaN(cost) ? undefined : cost,
+    model: model < 0 ? undefined : ledger.models[model],
+    aggregated: column(ledger.aggregated, at) === 1,
+  };
+}
+
+/**
  * Only completed assistant turns and finished compaction attempts carry final
  * usage. A streaming assistant has partial tokens and is skipped. A message id
  * appears once: the host filters loaded pages against the window but not
  * duplicates inside one fetched batch, so the last payload of a repeated id
- * wins.
+ * wins. A thinned list carries the usage of the messages it dropped in its
+ * ledger, appended after its own records: those ids were dropped once and are
+ * filtered from every later page, so no id appears in both.
  *
  * The answer is remembered per frozen list: an overlay only touches open
  * messages, which carry no final usage, so a merged list answers the read's.
@@ -408,26 +510,14 @@ export const usageRecords = memoPastOverlay(
   (messages: readonly SessionMessageInfo[]): UsageRecord[] => {
     const records = new Map<string, UsageRecord>();
     for (const message of messages) {
-      if (message.type === "assistant") {
-        if (message.time.completed === undefined || message.tokens === undefined) continue;
-        records.set(message.id, {
-          tokens: message.tokens,
-          cost: message.cost,
-          model: message.model,
-          aggregated: false,
-        });
-        continue;
-      }
-      if (message.type !== "compaction" || message.status === "running") continue;
-      if (message.tokens === undefined) continue;
-      records.set(message.id, {
-        tokens: message.tokens,
-        cost: message.cost,
-        model: "model" in message ? message.model : undefined,
-        aggregated: true,
-      });
+      const row = usageRow(message);
+      if (row !== undefined) records.set(message.id, row);
     }
-    return [...records.values()];
+    const kept = [...records.values()];
+    const ledger = ledgerOf(messages);
+    if (ledger === undefined) return kept;
+    for (let at = 0; at < ledger.model.length; at += 1) kept.push(ledgerRecord(ledger, at));
+    return kept;
   },
 );
 

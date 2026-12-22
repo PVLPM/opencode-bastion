@@ -6,7 +6,12 @@ import {
   buildFleetRead,
   buildLanesRead,
 } from "../../../../src/modules/agent-fleet/data/read";
-import { slimMessage } from "../../../../src/modules/agent-fleet/model/transcript";
+import { slimMessage, thinMessages } from "../../../../src/modules/agent-fleet/model/transcript";
+import {
+  EMPTY_LEDGER,
+  usageRecords,
+  withLedger,
+} from "../../../../src/modules/agent-fleet/model/pricing";
 import {
   makeAgent,
   makeAssistant,
@@ -263,5 +268,143 @@ describe("slimMessage", () => {
     expect(part.state.metadata).toEqual({ sessionID: CHILD });
     expect(part.state.content).toHaveLength(1);
     expect(JSON.stringify(part.state)).not.toContain("synthetic payload");
+  });
+});
+
+/** One long synthetic session: a prompt, many completed turns with usage, and an idle. */
+function longSession(length: number, id: string): SessionMessageInfo[] {
+  const list: SessionMessageInfo[] = [makeUser(1, `task ${id}`)];
+  for (let index = 1; index < length - 1; index += 1) {
+    list.push(
+      makeAssistant({
+        id: `${id}-a${index}`,
+        created: index * 10,
+        completed: index * 10 + 5,
+        tokens: tokens(index),
+        cost: index % 3 === 0 ? 0 : 0.01,
+        content: [makeTool({ id: `${id}-t${index}`, name: "read", status: "completed" })],
+      }),
+    );
+  }
+  list.push(makeIdle("succeeded", undefined, length * 10));
+  return list;
+}
+
+/** One list as the walk holds it: thinned, frozen, carrying its ledger. */
+function heldThinned(
+  messages: readonly SessionMessageInfo[],
+  pageSize: number,
+): readonly SessionMessageInfo[] {
+  let held: readonly SessionMessageInfo[] = Object.freeze([]);
+  let dropped: readonly string[] = Object.freeze([]);
+  let ledger = EMPTY_LEDGER;
+  // The walk reads newest first and prepends what it gathers; thinning runs at every write.
+  for (let end = messages.length; end > 0; end -= pageSize) {
+    const page = messages.slice(Math.max(0, end - pageSize), end);
+    held = page.concat(held);
+    const thinned = thinMessages(held, dropped, ledger, pageSize);
+    dropped = thinned.dropped;
+    ledger = thinned.ledger;
+    held = Object.freeze(withLedger(thinned.kept, ledger));
+  }
+  return held;
+}
+
+/** One session's read adapter over one transcript. */
+function singleSession(transcript: readonly SessionMessageInfo[]): FleetReadData {
+  const info = makeSession({ id: ROOT, title: "Root", agent: "build", created: 1 });
+  return {
+    session: {
+      get: (id) => (id === ROOT ? info : undefined),
+      root: () => ROOT,
+      family: () => [ROOT],
+      cost: () => info.cost,
+      status: () => "idle",
+      message: { list: () => transcript },
+      permission: { list: () => [] },
+      form: { list: () => [] },
+    },
+    location: {
+      agent: { list: () => [makeAgent({ id: "build", name: "Build" })] },
+      model: { list: () => [makeModel({ id: "claude", providerID: "anthropic" })] },
+      provider: { list: () => [makeProvider({ id: "anthropic", name: "Anthropic" })] },
+    },
+  };
+}
+
+/** The two views one transcript derives, through its own read adapter. */
+function derived(transcript: readonly SessionMessageInfo[]) {
+  const data = singleSession(transcript);
+  const root = data.session.get(ROOT);
+  if (root === undefined) throw new Error("the fixture lost its session");
+  const fleet = buildFleetRead({
+    data,
+    root,
+    children: [],
+    descendants: [],
+    currentID: ROOT,
+    connected: true,
+    complete: true,
+    lines: () => undefined,
+    prices,
+  });
+  const lanes = buildLanesRead({ data, root, children: [] }, fleet);
+  return { fleet, lanes };
+}
+
+describe("thinMessages", () => {
+  it("derives the same fleet and lanes for every page split", () => {
+    const messages = [
+      ...longSession(40, "root"),
+      makeUser(500, "second"),
+      makeAssistant({ id: "open", created: 510, content: [{ type: "text", text: BIG }] }),
+    ];
+    const whole = derived(messages);
+    for (let pageSize = 1; pageSize <= messages.length; pageSize += 1) {
+      expect(derived(heldThinned(messages, pageSize)), `page ${pageSize}`).toEqual(whole);
+    }
+  });
+
+  it("keeps a bounded number of message objects as a transcript grows", () => {
+    const retained = (length: number) =>
+      heldThinned(longSession(length, `ses${length}`), 50).length;
+    const short = retained(250);
+    const long = retained(2_500);
+    // The tail, the stretch ends and the readers' messages: never one per transcript message.
+    expect(long).toBeLessThan(100);
+    expect(long).toBeLessThanOrEqual(short + 4);
+  });
+
+  it("counts a dropped message's usage once, in its price", () => {
+    const messages = longSession(200, "priced");
+    const whole = buildFleetRead({
+      data: singleSession(messages),
+      root: makeSession({ id: ROOT, created: 1 }),
+      children: [],
+      descendants: [],
+      currentID: ROOT,
+      connected: true,
+      complete: true,
+      lines: () => undefined,
+      prices,
+    });
+    const thinned = heldThinned(messages, 50);
+    const after = buildFleetRead({
+      data: singleSession(thinned),
+      root: makeSession({ id: ROOT, created: 1 }),
+      children: [],
+      descendants: [],
+      currentID: ROOT,
+      connected: true,
+      complete: true,
+      lines: () => undefined,
+      prices,
+    });
+    expect(after.totalCost).toEqual(whole.totalCost);
+    // The same records, in the same set: the ledger's follow the list's, so only the order differs,
+    // and no reader depends on it (they sum or test the set).
+    const sorted = (list: ReturnType<typeof usageRecords>) =>
+      [...list].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    expect(sorted(usageRecords(thinned))).toEqual(sorted(usageRecords(messages)));
   });
 });
