@@ -30,6 +30,8 @@ interface Motion {
 interface ConnectionsModule {
   readonly BRANCH_INDENT: number;
   readonly CARD_HEIGHT: number;
+  readonly SPINE_X: number;
+  readonly CORNER: number;
   readonly wireLayout: (
     members: ReadonlyArray<Readonly<{ sessionID: string }>>,
     activeCount: number,
@@ -169,5 +171,115 @@ describe("card-wire beams", () => {
     expect(keyed(node, "card-beam-glow:out:a")).toBeUndefined();
     // The rail itself still draws: only the unmeasurable travelling dot pauses.
     expect(keyed(node, "wire-elbow-a")).toBeDefined();
+  });
+});
+
+interface CanvasOp {
+  readonly kind: string;
+  readonly points?: ReadonlyArray<ReadonlyArray<number>>;
+  readonly center?: ReadonlyArray<number>;
+  readonly width?: number;
+  readonly cap?: string;
+}
+
+/** The draw operations of a canvas node. */
+function drawOps(node: Node): ReadonlyArray<CanvasOp> {
+  const value = node.props["shapes"];
+  if (!Array.isArray(value)) throw new Error("the node draws nothing");
+  // SAFETY: a canvas's shapes prop is the CanvasOp list the module built; CanvasOp declares only
+  // the fields these tests read, and each one is asserted where it is used.
+  return value as unknown as ReadonlyArray<CanvasOp>;
+}
+
+/** A node's pin offsets. */
+function pin(node: Node): Readonly<Record<string, number>> {
+  const value = node.props["pin"];
+  if (value === undefined || Array.isArray(value)) throw new Error("the node has no pin");
+  // SAFETY: UiPin is a record of numeric offsets, and the wire only ever pins numbers.
+  return value as Readonly<Record<string, number>>;
+}
+
+function offset(node: Node, name: string): number {
+  const value = pin(node)[name];
+  if (value === undefined) throw new Error(`the node has no pin ${name}`);
+  return value;
+}
+
+/** The x of a spine canvas's one vertical line. */
+function lineX(node: Node): number {
+  const x = drawOps(node)[0]?.points?.[0]?.[0];
+  if (x === undefined) throw new Error("the node draws no line");
+  return x;
+}
+
+describe("card-wire alignment", () => {
+  const noBeams: Motion = {
+    beams: () => [],
+    beamProgress: () => undefined,
+    beamOpacity: () => undefined,
+  };
+
+  function child(id: string): Node {
+    const ui = recordingUi();
+    const layout = connections.wireLayout(MEMBERS, 1);
+    const row = required(
+      layout.rows.find((entry) => entry.sessionID === id),
+      `row ${id}`,
+    );
+    return connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, noBeams, true);
+  }
+
+  it("centres the circle, the spine and the elbow on one x", () => {
+    const ui = recordingUi();
+    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true);
+    const circle = required(keyed(root, "wire-node"), "wire-node");
+    const ring = required(drawOps(circle)[0], "ring");
+    // Every rail canvas starts at the gutter's left edge, so one local x is one shared x.
+    expect(offset(circle, "left")).toBe(0);
+    expect(required(ring.center?.[0], "ring x")).toBe(connections.SPINE_X);
+
+    const node = child("a");
+    for (const key of ["wire-spine-top-line-a", "wire-spine-bottom-line-a"]) {
+      const spine = required(keyed(node, key), key);
+      expect(offset(spine, "left")).toBe(0);
+      expect(lineX(spine)).toBe(connections.SPINE_X);
+    }
+    const elbowNode = required(keyed(node, "wire-elbow-a"), "elbow");
+    expect(elbowNode.props["pin"]).toBeUndefined();
+    const elbow = required(drawOps(elbowNode)[0], "elbow");
+    expect(elbow.points?.[0]?.[0]).toBe(connections.SPINE_X);
+
+    const group = connections.groupRow(ui.ui, ui.ui.box({ key: "group" }));
+    const groupLine = required(keyed(group, "wire-group-line"), "wire-group-line");
+    expect(lineX(groupLine)).toBe(connections.SPINE_X);
+    expect(drawOps(groupLine)[0]?.width).toBe(
+      drawOps(required(keyed(node, "wire-elbow-a"), "elbow"))[0]?.width,
+    );
+  });
+
+  it("butts each piece against the next with no doubled stroke", () => {
+    const node = child("a");
+    const top = required(keyed(node, "wire-spine-top-line-a"), "top");
+    const bottom = required(keyed(node, "wire-spine-bottom-line-a"), "bottom");
+    const elbow = required(keyed(node, "wire-elbow-a"), "elbow");
+
+    // The top spine ends at the elbow's top edge; the elbow carries the spine down to its
+    // centre line; the bottom spine starts exactly there.
+    expect(offset(top, "bottom")).toBe(0);
+    expect(offset(bottom, "top")).toBe(-connections.CORNER);
+    for (const piece of [top, bottom, elbow]) {
+      expect(drawOps(piece)).toHaveLength(1);
+      expect(drawOps(piece)[0]?.cap).toBe("butt");
+    }
+    const points = required(drawOps(elbow)[0]?.points, "elbow points");
+    expect(points[0]).toEqual([connections.SPINE_X, connections.CORNER]);
+    expect(points[1]).toEqual([connections.SPINE_X, 0]);
+    expect(points.at(-1)).toEqual([connections.BRANCH_INDENT - 1, connections.CORNER]);
+
+    // The last card's elbow ends the rail: no vertical run below it and no bottom spine.
+    const last = child("b");
+    expect(keyed(last, "wire-spine-bottom-line-b")).toBeUndefined();
+    const lastElbow = required(keyed(last, "wire-elbow-b"), "last elbow");
+    expect(drawOps(lastElbow)[0]?.points?.[0]).toEqual([connections.SPINE_X, 0]);
   });
 });

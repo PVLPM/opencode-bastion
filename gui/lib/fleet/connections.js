@@ -20,6 +20,7 @@ const { COLLAPSED_HEIGHT: CARD_HEIGHT } = require("./card.js");
 const SPINE_X = 10.5;
 const CORNER = 8;
 const NODE_RADIUS = 3;
+const WIRE = 1.5;
 const BRANCH_INDENT = 22;
 const CARD_GAP = 6;
 const GROUP_HEIGHT = 20;
@@ -124,10 +125,22 @@ function wirePoints(layout, sessionID, direction) {
   return points;
 }
 
-/** @returns {number[][]} */
-function elbowPoints() {
+/**
+ * One elbow, from the spine to the card's centre line. The vertical run through the canvas's top
+ * half keeps the spine unbroken when it continues below; it is the same stroke operation as the
+ * curve, so the overlapping start never draws twice.
+ *
+ * @param {boolean} continues whether the spine goes on below this elbow
+ * @returns {number[][]}
+ */
+function elbowPoints(continues) {
   /** @type {number[][]} */
-  const points = [[SPINE_X, 0]];
+  const points = continues
+    ? [
+        [SPINE_X, CORNER],
+        [SPINE_X, 0],
+      ]
+    : [[SPINE_X, 0]];
   quadratic(points, [SPINE_X, 0], [SPINE_X, CORNER], [SPINE_X + CORNER, CORNER]);
   points.push([BRANCH_INDENT - 1, CORNER]);
   return points;
@@ -142,6 +155,10 @@ function wireTone(quiet) {
 }
 
 /**
+ * The rail is drawn entirely on canvases, never on snapped boxes: every piece is antialiased from
+ * the same SPINE_X, so the circle, the spine and the elbows land on the same subpixel at every
+ * display scale. Pieces abut with butt caps, so no translucent stroke is drawn twice.
+ *
  * @param {UiLibrary} ui
  * @param {string} key
  * @param {boolean} quiet
@@ -150,15 +167,29 @@ function wireTone(quiet) {
  */
 function spineLine(ui, key, quiet, pin) {
   const tone = wireTone(quiet);
-  return ui.box({
+  /** @type {UiCanvasProps} */
+  const props = {
     key,
     role: "none",
-    w: 1.5,
+    w: BRANCH_INDENT,
+    viewBox: [BRANCH_INDENT, 1],
     pin,
-    radius: 0.75,
-    fill: tone.color,
     opacity: tone.opacity,
-  });
+  };
+  props.shapes = [
+    {
+      kind: "polyline",
+      points: [
+        [SPINE_X, 0],
+        [SPINE_X, 1],
+      ],
+      color: tone.color,
+      width: WIRE,
+      cap: "butt",
+      join: "bevel",
+    },
+  ];
+  return ui.canvas(props);
 }
 
 /**
@@ -169,6 +200,29 @@ function spineLine(ui, key, quiet, pin) {
  */
 function rootRow(ui, card, live) {
   const tone = wireTone(!live);
+  // The ring's outer diameter is 7.5; the canvas is a whole 8 so the antialiased edge is not
+  // clipped, and it spans the gutter like every other rail canvas so all their boxes snap alike.
+  const size = 8;
+  /** @type {UiCanvasProps} */
+  const node = {
+    key: "wire-node",
+    role: "none",
+    w: BRANCH_INDENT,
+    h: size,
+    viewBox: [BRANCH_INDENT, size],
+    pin: { left: 0, bottom: -size / 2 },
+    opacity: tone.opacity,
+  };
+  node.shapes = [
+    {
+      kind: "circle",
+      center: [SPINE_X, size / 2],
+      radius: NODE_RADIUS,
+      fill: "bg-base",
+      stroke: tone.color,
+      strokeWidth: WIRE,
+    },
+  ];
   const gutter = ui.frame(
     {
       key: "wire-root",
@@ -176,20 +230,7 @@ function rootRow(ui, card, live) {
       w: BRANCH_INDENT,
       pin: { left: 0, top: 0, bottom: 0 },
     },
-    [
-      ui.box({
-        key: "wire-node",
-        role: "none",
-        w: NODE_RADIUS * 2,
-        h: NODE_RADIUS * 2,
-        radius: NODE_RADIUS,
-        pin: { left: SPINE_X - NODE_RADIUS, bottom: -NODE_RADIUS },
-        fill: "bg-base",
-        border: tone.color,
-        borderWidth: 1.5,
-        opacity: tone.opacity,
-      }),
-    ],
+    [ui.canvas(node)],
   );
   return ui.box({ key: "card-row-root", w: "full", layout: true }, [gutter, card]);
 }
@@ -209,7 +250,7 @@ function groupRow(ui, node) {
       // the spine then lines up with the root's at SPINE_X instead of running under the cards.
       pin: { left: -BRANCH_INDENT, top: 0, bottom: 0 },
     },
-    [spineLine(ui, "wire-group-line", true, { left: 9.75, top: -CARD_GAP, bottom: 0 })],
+    [spineLine(ui, "wire-group-line", true, { left: 0, top: -CARD_GAP, bottom: 0 })],
   );
   return ui.box({ key: "finished-row", w: "full", layout: true }, [gutter, node]);
 }
@@ -227,9 +268,10 @@ function groupRow(ui, node) {
  */
 function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
   const id = row.sessionID;
+  const hasNext = row.index < layout.rows.length - 1;
   const top = ui.frame({ key: `wire-spine-top-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 }, [
     spineLine(ui, `wire-spine-top-line-${id}`, row.index > layout.lastActive, {
-      left: 9.75,
+      left: 0,
       top: -CARD_GAP,
       bottom: 0,
     }),
@@ -247,21 +289,20 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
   elbowProps.shapes = [
     {
       kind: "polyline",
-      points: elbowPoints(),
+      points: elbowPoints(hasNext),
       color: elbowTone.color,
-      width: 1.5,
-      cap: "round",
-      join: "round",
+      width: WIRE,
+      cap: "butt",
+      join: "bevel",
     },
   ];
   const elbow = ui.canvas(elbowProps);
-  const hasNext = row.index < layout.rows.length - 1;
   const bottom = ui.frame(
     { key: `wire-spine-bottom-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 },
     hasNext
       ? [
           spineLine(ui, `wire-spine-bottom-line-${id}`, row.index >= layout.lastActive, {
-            left: 9.75,
+            left: 0,
             top: -CORNER,
             bottom: 0,
           }),
