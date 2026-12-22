@@ -23,6 +23,14 @@ const NODE_RADIUS = 3;
 const WIRE = 1.5;
 const BRANCH_INDENT = 22;
 const CARD_GAP = 6;
+/** The root dot's radius: its 3-point circle plus half the 1.5 stroke, the old ring's outer edge. */
+const DOT_RADIUS = NODE_RADIUS + WIRE / 2;
+/**
+ * How far below a row's top the rail pieces meet. The first piece starts at the root dot's lower
+ * edge instead of its centre, and each later piece starts where the previous one ends, so no
+ * stroke enters the dot and no two pieces overlap.
+ */
+const SEAM = CARD_GAP - DOT_RADIUS;
 const GROUP_HEIGHT = 20;
 const LIST_TOP = 2;
 const CURVE_SAMPLES = 16;
@@ -92,7 +100,7 @@ function wirePoints(layout, sessionID, direction) {
   if (row === undefined) return [];
   const from = layout.nodeY;
   const to = row.centerY;
-  const reach = BRANCH_INDENT - 1;
+  const reach = BRANCH_INDENT;
   if (direction === "out") {
     if (to - from < CORNER)
       return [
@@ -126,7 +134,7 @@ function wirePoints(layout, sessionID, direction) {
 }
 
 /**
- * One elbow, from the spine to the card's centre line. The vertical run through the canvas's top
+ * One elbow, from the spine to the card's left edge. The vertical run through the canvas's top
  * half keeps the spine unbroken when it continues below; it is the same stroke operation as the
  * curve, so the overlapping start never draws twice.
  *
@@ -142,7 +150,7 @@ function elbowPoints(continues) {
       ]
     : [[SPINE_X, 0]];
   quadratic(points, [SPINE_X, 0], [SPINE_X, CORNER], [SPINE_X + CORNER, CORNER]);
-  points.push([BRANCH_INDENT - 1, CORNER]);
+  points.push([BRANCH_INDENT, CORNER]);
   return points;
 }
 
@@ -156,16 +164,17 @@ function wireTone(quiet) {
 
 /**
  * The rail is drawn entirely on canvases, never on snapped boxes: every piece is antialiased from
- * the same SPINE_X, so the circle, the spine and the elbows land on the same subpixel at every
+ * the same SPINE_X, so the dot, the spine and the elbows land on the same subpixel at every
  * display scale. Pieces abut with butt caps, so no translucent stroke is drawn twice.
  *
  * @param {UiLibrary} ui
  * @param {string} key
  * @param {boolean} quiet
  * @param {UiPin} pin
+ * @param {number} [height] a fixed height, when the pin does not stretch the canvas
  * @returns {UiNode}
  */
-function spineLine(ui, key, quiet, pin) {
+function spineLine(ui, key, quiet, pin, height) {
   const tone = wireTone(quiet);
   /** @type {UiCanvasProps} */
   const props = {
@@ -176,6 +185,7 @@ function spineLine(ui, key, quiet, pin) {
     pin,
     opacity: tone.opacity,
   };
+  if (height !== undefined) props.h = height;
   props.shapes = [
     {
       kind: "polyline",
@@ -200,39 +210,42 @@ function spineLine(ui, key, quiet, pin) {
  */
 function rootRow(ui, card, live) {
   const tone = wireTone(!live);
-  // The ring's outer diameter is 7.5; the canvas is a whole 8 so the antialiased edge is not
-  // clipped, and it spans the gutter like every other rail canvas so all their boxes snap alike.
+  // The dot is 7.5 across; an 8-point box keeps its antialiased edge unclipped. Both canvases
+  // span the gutter at left 0, like every spine canvas, so all their boxes snap alike.
   const size = 8;
-  /** @type {UiCanvasProps} */
-  const node = {
-    key: "wire-node",
-    role: "none",
-    w: BRANCH_INDENT,
-    h: size,
-    viewBox: [BRANCH_INDENT, size],
-    pin: { left: 0, bottom: -size / 2 },
-    opacity: tone.opacity,
-  };
-  node.shapes = [
-    {
-      kind: "circle",
-      center: [SPINE_X, size / 2],
-      radius: NODE_RADIUS,
-      fill: "bg-base",
-      stroke: tone.color,
-      strokeWidth: WIRE,
-    },
-  ];
+  /**
+   * @param {string} key
+   * @param {Color} fill
+   * @param {number} [opacity]
+   * @returns {UiNode}
+   */
+  function disc(key, fill, opacity) {
+    /** @type {UiCanvasProps} */
+    const props = {
+      key,
+      role: "none",
+      w: BRANCH_INDENT,
+      h: size,
+      viewBox: [BRANCH_INDENT, size],
+      pin: { left: 0, top: 0 },
+    };
+    if (opacity !== undefined) props.opacity = opacity;
+    props.shapes = [{ kind: "circle", center: [SPINE_X, size / 2], radius: DOT_RADIUS, fill }];
+    return ui.canvas(props);
+  }
+  // The opaque disc goes first: the dot's 0.85 accent must not let the card's border show through.
   const gutter = ui.frame(
     {
       key: "wire-root",
       role: "none",
       w: BRANCH_INDENT,
-      pin: { left: 0, top: 0, bottom: 0 },
+      h: size,
+      pin: { left: 0, bottom: -size / 2 },
     },
-    [ui.canvas(node)],
+    [disc("wire-node-fill", "bg-base"), disc("wire-node", tone.color, tone.opacity)],
   );
-  return ui.box({ key: "card-row-root", w: "full", layout: true }, [gutter, card]);
+  // The gutter comes after the card so the dot paints over the card's bottom border.
+  return ui.box({ key: "card-row-root", w: "full", layout: true }, [card, gutter]);
 }
 
 /**
@@ -250,7 +263,7 @@ function groupRow(ui, node) {
       // the spine then lines up with the root's at SPINE_X instead of running under the cards.
       pin: { left: -BRANCH_INDENT, top: 0, bottom: 0 },
     },
-    [spineLine(ui, "wire-group-line", true, { left: 0, top: -CARD_GAP, bottom: 0 })],
+    [spineLine(ui, "wire-group-line", true, { left: 0, top: -SEAM, bottom: -DOT_RADIUS })],
   );
   return ui.box({ key: "finished-row", w: "full", layout: true }, [gutter, node]);
 }
@@ -269,13 +282,26 @@ function groupRow(ui, node) {
 function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
   const id = row.sessionID;
   const hasNext = row.index < layout.rows.length - 1;
-  const top = ui.frame({ key: `wire-spine-top-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 }, [
+  const lastActive = row.index === layout.lastActive;
+  /** @type {UiNode[]} */
+  const topChildren = [
     spineLine(ui, `wire-spine-top-line-${id}`, row.index > layout.lastActive, {
       left: 0,
-      top: -CARD_GAP,
+      top: -SEAM,
       bottom: 0,
     }),
-  ]);
+  ];
+  // The last active card's quiet tail: from this elbow's top edge down to its centre line. It
+  // sits in the same frame before the elbow, so the accent curve draws over it, never cut by it.
+  if (lastActive && hasNext) {
+    topChildren.push(
+      spineLine(ui, `wire-spine-tail-${id}`, true, { left: 0, bottom: -CORNER }, CORNER),
+    );
+  }
+  const top = ui.frame(
+    { key: `wire-spine-top-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 },
+    topChildren,
+  );
   const elbowTone = wireTone(row.inactive);
   /** @type {UiCanvasProps} */
   const elbowProps = {
@@ -289,7 +315,9 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
   elbowProps.shapes = [
     {
       kind: "polyline",
-      points: elbowPoints(hasNext),
+      // The last active card's elbow leaves the vertical to the quiet tail above it, as 0.2.2's
+      // separate spine tail did, so the accent stroke never runs on into finished agents.
+      points: elbowPoints(hasNext && !lastActive),
       color: elbowTone.color,
       width: WIRE,
       cap: "butt",
@@ -304,7 +332,7 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
           spineLine(ui, `wire-spine-bottom-line-${id}`, row.index >= layout.lastActive, {
             left: 0,
             top: -CORNER,
-            bottom: 0,
+            bottom: -DOT_RADIUS,
           }),
         ]
       : [],

@@ -89,17 +89,17 @@ describe("card-wire geometry", () => {
     const other = connections.wirePoints(layout, "b", "out");
 
     expect(out[0]).toEqual([10.5, 75]);
-    expect(out.at(-1)).toEqual([21, 118.5]);
-    expect(back[0]).toEqual([21, 118.5]);
+    expect(out.at(-1)).toEqual([22, 118.5]);
+    expect(back[0]).toEqual([22, 118.5]);
     expect(back.at(-1)).toEqual([10.5, 75]);
-    expect(other.at(-1)).toEqual([21, 223.5]);
+    expect(other.at(-1)).toEqual([22, 223.5]);
   });
 });
 
 describe("card-wire beams", () => {
   it.each([
-    { direction: "out", start: [8, -8.5], end: [18.5, 35] },
-    { direction: "in", start: [18.5, 35], end: [8, -8.5] },
+    { direction: "out", start: [8, -8.5], end: [19.5, 35] },
+    { direction: "in", start: [19.5, 35], end: [8, -8.5] },
   ] as const)("travels $direction from the matching root and card endpoints", ({
     direction,
     start,
@@ -178,8 +178,12 @@ interface CanvasOp {
   readonly kind: string;
   readonly points?: ReadonlyArray<ReadonlyArray<number>>;
   readonly center?: ReadonlyArray<number>;
+  readonly radius?: number;
   readonly width?: number;
   readonly cap?: string;
+  readonly color?: string;
+  readonly fill?: string;
+  readonly stroke?: string;
 }
 
 /** The draw operations of a canvas node. */
@@ -218,10 +222,20 @@ describe("card-wire alignment", () => {
     beamProgress: () => undefined,
     beamOpacity: () => undefined,
   };
+  const FOUR = [
+    { sessionID: "root" },
+    { sessionID: "a" },
+    { sessionID: "b" },
+    { sessionID: "c" },
+  ] as const;
 
-  function child(id: string): Node {
+  function child(
+    id: string,
+    members: ReadonlyArray<Readonly<{ sessionID: string }>> = MEMBERS,
+    activeCount = 1,
+  ): Node {
     const ui = recordingUi();
-    const layout = connections.wireLayout(MEMBERS, 1);
+    const layout = connections.wireLayout(members, activeCount);
     const row = required(
       layout.rows.find((entry) => entry.sessionID === id),
       `row ${id}`,
@@ -229,14 +243,37 @@ describe("card-wire alignment", () => {
     return connections.childRow(ui.ui, ui.ui.box({ key: "card" }), layout, row, noBeams, true);
   }
 
-  it("centres the circle, the spine and the elbow on one x", () => {
+  it("centres the filled dot, the spine and the elbow on one x", () => {
     const ui = recordingUi();
-    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true);
+    const card = ui.ui.box({ key: "card" });
+    const root = connections.rootRow(ui.ui, card, true);
     const circle = required(keyed(root, "wire-node"), "wire-node");
-    const ring = required(drawOps(circle)[0], "ring");
+    const dot = required(drawOps(circle)[0], "dot");
     // Every rail canvas starts at the gutter's left edge, so one local x is one shared x.
     expect(offset(circle, "left")).toBe(0);
-    expect(required(ring.center?.[0], "ring x")).toBe(connections.SPINE_X);
+    expect(required(dot.center?.[0], "dot x")).toBe(connections.SPINE_X);
+    // A filled dot in the wire's own colour, not a ring.
+    expect(dot.fill).toBe("accent");
+    expect(dot.stroke).toBeUndefined();
+    expect(circle.props["opacity"]).toBe(0.85);
+
+    // The opaque backing disc is the dot's size and is drawn before it.
+    const backing = required(keyed(root, "wire-node-fill"), "wire-node-fill");
+    expect(backing.props["opacity"]).toBeUndefined();
+    expect(required(drawOps(backing)[0], "backing").radius).toBe(dot.radius);
+    // The gutter comes after the card, so the dot paints over the card's bottom border.
+    expect(root.children.map((entry) => entry.props["key"])).toEqual(["card", "wire-root"]);
+    const gutter = required(keyed(root, "wire-root"), "wire-root");
+    expect(gutter.children.map((entry) => entry.props["key"])).toEqual([
+      "wire-node-fill",
+      "wire-node",
+    ]);
+
+    const quietDot = required(
+      drawOps(required(keyed(connections.rootRow(ui.ui, card, false), "wire-node"), "quiet"))[0],
+      "quiet dot",
+    );
+    expect(quietDot.fill).toBe("icon-weaker");
 
     const node = child("a");
     for (const key of ["wire-spine-top-line-a", "wire-spine-bottom-line-a"]) {
@@ -258,23 +295,60 @@ describe("card-wire alignment", () => {
   });
 
   it("butts each piece against the next with no doubled stroke", () => {
+    const ui = recordingUi();
+    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true);
+    const dotRadius = required(drawOps(required(keyed(root, "wire-node"), "dot"))[0], "dot").radius;
+    const seam = connections.CARD_GAP - required(dotRadius, "dot radius");
     const node = child("a");
     const top = required(keyed(node, "wire-spine-top-line-a"), "top");
     const bottom = required(keyed(node, "wire-spine-bottom-line-a"), "bottom");
     const elbow = required(keyed(node, "wire-elbow-a"), "elbow");
 
-    // The top spine ends at the elbow's top edge; the elbow carries the spine down to its
-    // centre line; the bottom spine starts exactly there.
+    // The first rail piece starts at the dot's lower edge and each later one where the previous
+    // ended; the top spine ends at the elbow's top edge and the bottom spine continues from there.
+    expect(offset(top, "top")).toBe(-seam);
     expect(offset(top, "bottom")).toBe(0);
-    expect(offset(bottom, "top")).toBe(-connections.CORNER);
+    expect(offset(bottom, "bottom")).toBe(-required(dotRadius, "dot radius"));
     for (const piece of [top, bottom, elbow]) {
       expect(drawOps(piece)).toHaveLength(1);
       expect(drawOps(piece)[0]?.cap).toBe("butt");
     }
-    const points = required(drawOps(elbow)[0]?.points, "elbow points");
-    expect(points[0]).toEqual([connections.SPINE_X, connections.CORNER]);
-    expect(points[1]).toEqual([connections.SPINE_X, 0]);
-    expect(points.at(-1)).toEqual([connections.BRANCH_INDENT - 1, connections.CORNER]);
+
+    // This row is the last active one: its elbow leaves the vertical to the quiet tail, a stub
+    // from the elbow's top edge to its centre line inside the top frame, under the accent curve.
+    const tail = required(keyed(node, "wire-spine-tail-a"), "tail");
+    expect(offset(tail, "bottom")).toBe(-connections.CORNER);
+    expect(tail.props["h"]).toBe(connections.CORNER);
+    expect(drawOps(tail)[0]?.color).toBe("icon-weaker");
+    expect(drawOps(tail)[0]?.cap).toBe("butt");
+    expect(drawOps(bottom)[0]?.color).toBe("icon-weaker");
+    expect(drawOps(elbow)[0]?.color).toBe("accent");
+    expect(drawOps(elbow)[0]?.points?.[0]).toEqual([connections.SPINE_X, 0]);
+    expect(drawOps(elbow)[0]?.points?.at(-1)).toEqual([
+      connections.BRANCH_INDENT,
+      connections.CORNER,
+    ]);
+    // The elbow keeps the middle of the row; the tail is inside the frame drawn before it.
+    const gutter = required(keyed(node, "wire-a"), "gutter");
+    expect(gutter.children.map((entry) => entry.props["key"])).toEqual([
+      "wire-spine-top-a",
+      "wire-elbow-a",
+      "wire-spine-bottom-a",
+    ]);
+    const topFrame = required(keyed(node, "wire-spine-top-a"), "top frame");
+    expect(topFrame.children.map((entry) => entry.props["key"])).toEqual([
+      "wire-spine-top-line-a",
+      "wire-spine-tail-a",
+    ]);
+
+    // A row that is active but not the last keeps the vertical in its own accent elbow.
+    const middle = child("a", FOUR, 2);
+    expect(
+      drawOps(required(keyed(middle, "wire-elbow-a"), "middle elbow"))[0]?.points?.[0],
+    ).toEqual([connections.SPINE_X, connections.CORNER]);
+    expect(
+      offset(required(keyed(middle, "wire-spine-bottom-line-a"), "middle bottom"), "top"),
+    ).toBe(-connections.CORNER);
 
     // The last card's elbow ends the rail: no vertical run below it and no bottom spine.
     const last = child("b");
