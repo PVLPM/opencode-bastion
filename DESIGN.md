@@ -73,6 +73,9 @@ token was not enough. The table below is that mapping.
 | `--bn-raised`                                | `--v2-elevation-raised`                          | `0 0 0 0.5px #ffffff29`           |
 | `--bn-surface`                               | `--v2-background-bg-base`                        | `#161616`                         |
 
+In the Psychoscript view `--bn-accent` is the contract's `text-interactive` token
+(`#a2bcff` dark, `#3b5cf6` light); the contract's `accent` is the button fill.
+
 - `--bn-wire` is the accent at 85%; `--bn-wire-quiet` is `--bn-icon-faint`.
 - Under `[data-color-scheme="dark"]`, cards move from the base surface to layer
   01, sunken surfaces mix layer 01 with the base, faint text resolves to

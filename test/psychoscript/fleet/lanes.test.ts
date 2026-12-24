@@ -713,13 +713,16 @@ describe("the mounted lanes region", () => {
       border: "border-base",
       borderWidth: 1,
     });
-    expect(background("child-running")?.props).toMatchObject({ fill: "accent", opacity: 0.16 });
+    expect(background("child-running")?.props).toMatchObject({
+      fill: "text-interactive",
+      opacity: 0.16,
+    });
     expect(background("child-waiting")?.props).toMatchObject({ fill: "status-warning" });
     expect(background("child-failed")?.props).toMatchObject({ fill: "status-danger" });
     // An interrupted execution is drawn by the dashed-unknown layer, not a filled box.
     expect(background("child-unknown")).toBeUndefined();
     expect(findKey(tree, "lane-block-border:child-running")?.props).toMatchObject({
-      border: "accent",
+      border: "text-interactive",
       borderWidth: 1,
       opacity: 0.42,
     });
@@ -728,7 +731,7 @@ describe("the mounted lanes region", () => {
     const canvasOps = (key: string) =>
       findKey(tree, key)?.props["shapes"] as unknown as ReadonlyArray<CanvasOpView>;
     expect(canvasOps("lanes-block-edges")).toContainEqual(
-      expect.objectContaining({ kind: "rect", fill: "accent" }),
+      expect.objectContaining({ kind: "rect", fill: "text-interactive" }),
     );
     expect(canvasOps("lanes-block-edges")).toContainEqual(
       expect.objectContaining({ kind: "polygon", fill: "status-warning" }),
@@ -790,7 +793,7 @@ describe("the mounted lanes region", () => {
       "shapes"
     ] as unknown as ReadonlyArray<CanvasOpView>;
     expect(accentOps).toContainEqual(
-      expect.objectContaining({ kind: "polyline", color: "accent" }),
+      expect.objectContaining({ kind: "polyline", color: "text-interactive" }),
     );
   });
 

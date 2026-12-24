@@ -159,7 +159,11 @@ function elbowPoints(continues) {
  * @returns {Readonly<{ color: Color, opacity: number }>}
  */
 function wireTone(quiet) {
-  return quiet ? { color: "icon-weaker", opacity: 1 } : { color: "accent", opacity: 0.85 };
+  // The contract's text-interactive token is the host accent text (#a2bcff dark, #3b5cf6 light,
+  // as 0.2.2 drew it); its accent token is the button fill and differs in dark.
+  return quiet
+    ? { color: "icon-weaker", opacity: 1 }
+    : { color: "text-interactive", opacity: 0.85 };
 }
 
 /**
@@ -385,7 +389,7 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
           h: 9,
           pin: { left: x - 4.5, top: y - 4.5 },
           radial: 4.5,
-          gradient: ["accent", "bg-base"],
+          gradient: ["text-interactive", "bg-base"],
           opacity: 0.22 * opacity,
         }),
         ui.box({
@@ -395,7 +399,7 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
           h: 5,
           radius: 3,
           pin: { left: x - 2.5, top: y - 2.5 },
-          fill: "accent",
+          fill: "text-interactive",
           shadow: "raised",
           opacity,
         }),

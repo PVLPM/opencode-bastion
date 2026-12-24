@@ -440,7 +440,9 @@ function validZoom(value) {
  * @returns {Readonly<{ fill: Color, border: Color, text: Color }>}
  */
 function blockTone(status) {
-  if (status === "running") return { fill: "accent", border: "accent", text: "text-strong" };
+  if (status === "running") {
+    return { fill: "text-interactive", border: "text-interactive", text: "text-strong" };
+  }
   if (status === "waiting") {
     return { fill: "status-warning", border: "status-warning", text: "text-strong" };
   }
@@ -1333,7 +1335,7 @@ function createLanesRegion(deps) {
             w: 1,
             h: Math.max(0, measured.height - 16),
             pin: { left: nowX, top: 16 },
-            fill: "accent",
+            fill: "text-interactive",
             opacity: 0.8,
           }),
         );
@@ -1604,7 +1606,7 @@ function createLanesRegion(deps) {
             w: 24,
             h: 3,
             radius: 1.5,
-            fill: drag === undefined ? "border-strong" : "accent",
+            fill: drag === undefined ? "border-strong" : "text-interactive",
             opacity: drag === undefined ? 0.32 : 0.7,
           }),
         ],

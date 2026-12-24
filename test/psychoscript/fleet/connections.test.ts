@@ -119,7 +119,7 @@ describe("card-wire beams", () => {
       w: 5,
       h: 5,
       radius: 3,
-      fill: "accent",
+      fill: "text-interactive",
       pin: { left: start[0], top: start[1] },
       opacity: 1,
     });
@@ -254,7 +254,7 @@ describe("card-wire alignment", () => {
     expect(offset(circle, "left")).toBe(0);
     expect(required(dot.center?.[0], "dot x")).toBe(connections.SPINE_X);
     // A filled dot in the wire's own colour, not a ring.
-    expect(dot.fill).toBe("accent");
+    expect(dot.fill).toBe("text-interactive");
     expect(dot.stroke).toBeUndefined();
     expect(circle.props["opacity"]).toBe(0.85);
 
@@ -335,7 +335,7 @@ describe("card-wire alignment", () => {
     expect(drawOps(tail)[0]?.color).toBe("icon-weaker");
     expect(drawOps(tail)[0]?.cap).toBe("butt");
     expect(drawOps(bottom)[0]?.color).toBe("icon-weaker");
-    expect(drawOps(elbow)[0]?.color).toBe("accent");
+    expect(drawOps(elbow)[0]?.color).toBe("text-interactive");
     expect(drawOps(elbow)[0]?.points?.[0]).toEqual([connections.SPINE_X, 0]);
     expect(drawOps(elbow)[0]?.points?.at(-1)).toEqual([
       connections.BRANCH_INDENT,

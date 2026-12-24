@@ -247,7 +247,7 @@ function plot(ui, title, values, scaleText, label, scale) {
     ops.push({
       kind: "path",
       d: segment,
-      stroke: "accent",
+      stroke: "text-interactive",
       strokeWidth: 1.5,
       join: "round",
       cap: "round",
