@@ -15,9 +15,10 @@
 //   siblings). So a part moves along the transcript's own ladder and never back, an event is
 //   applied once by its `(type, message, tool)` key, and an event whose assistant message the read
 //   has already moved past is dropped.
-// - **A batch fires no beam.** A beam is an observation of a transition while someone could see
-//   it, so a delivery of more than one event, a hidden window and the first delivery after a wake
-//   all update the state and advance the detector without creating one.
+// - **An unwatched transition fires no beam.** A beam is an observation of a transition while
+//   someone could see it, so a hidden window and the first delivery after a wake update the state
+//   and advance the detector without creating one. A delivery of several events is no such case:
+//   busy agents' events share deliveries, and 0.2.2 drew their beams.
 // - **The overlay stands in only while its message is open.** A step boundary names the
 //   `messagesVersion` it saw and the adapter re-reads that session once; a message the read shows
 //   completed is the read's, so what the events knew about it is dropped there and no event is what
@@ -261,7 +262,7 @@ function laterLine(part, live) {
  * @typedef {Readonly<{ parts: Map<string, OverlayPart>, published: Set<string> }>} MessageOverlay
  *
  * The end of one delivery, as the host schedules it: `task.defer` runs at the end of the current
- * handler or event batch (`api.md:45-55`), which is what makes a batch countable.
+ * handler or event batch (`api.md:45-55`), which is what makes a batch one flush.
  *
  * @typedef {(run: () => void) => void} Defer
  */
@@ -287,14 +288,13 @@ function createFleetLive(ctx, data, defer, onBeam) {
   let familyRoot = null;
   /** The window's own visibility, latched from `App.VisibilityChanged` (`api.md:394`). */
   let visible = true;
-  /** The first delivery after a wake or a restore is a batch, whatever it carries. */
+  /** The first delivery after a wake or a restore is a catch-up: nobody watched what it carries. */
   let woke = false;
   /** Whether the subscription is in place: one for the window half's life (§3.4.2 change 5). */
   let started = false;
   /** Whether this batch's `flush` is already queued. */
   let armed = false;
-  /** How many events this batch delivered, and whether any of them wrote something. */
-  let count = 0;
+  /** Whether any event of this batch wrote something. */
   let wrote = false;
   /** The state the beam detector compared against last, once a delivery has advanced it. */
   /** @type {Calls | undefined} */
@@ -988,13 +988,12 @@ function createFleetLive(ctx, data, defer, onBeam) {
 
   /**
    * One delivered event, applied to the projection. The delivery is closed at the end of the host's
-   * own batch, where `defer` runs it, so the count a flush sees is the batch's.
+   * own batch, where `defer` runs it.
    *
    * @param {ServerEvent} event
    * @returns {void}
    */
   function receive(event) {
-    count += 1;
     const payload = payloadOf(event);
     const sessionID = payload.sessionID;
     if (sessionID !== undefined) {
@@ -1014,17 +1013,14 @@ function createFleetLive(ctx, data, defer, onBeam) {
   }
 
   /**
-   * The end of one delivery. What the batch is worth is decided here rather than per event: a batch
-   * updates the state, advances the detector and fires no beam (change 4), and the redraw it asks
-   * for is one.
+   * The end of one delivery. The detector compares the state before and after the whole batch, and
+   * the redraw the batch asks for is one.
    *
    * @returns {void}
    */
   function flush() {
     armed = false;
-    const delivered = count;
-    count = 0;
-    const silent = !visible || woke || delivered > 1;
+    const silent = !visible || woke;
     woke = false;
     const arrived = returns;
     returns = [];
@@ -1052,7 +1048,6 @@ function createFleetLive(ctx, data, defer, onBeam) {
     if (subscription !== undefined) subscription.Disconnect();
     subscription = undefined;
     armed = false;
-    count = 0;
     reset(null);
   }
 

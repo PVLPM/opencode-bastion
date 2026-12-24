@@ -536,6 +536,26 @@ describe("the live layer", () => {
     expect(harness.beams).toHaveLength(2);
   });
 
+  it("draws the beams of a launch and a return whose events share a delivery", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+
+    harness.deliver([
+      startedEvent(TOOL, "subagent", STEP_MESSAGE),
+      calledEvent({ agent: "build", description: "Pulse test" }, TOOL, STEP_MESSAGE),
+      progressEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+      successEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+    ]);
+    expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["out"]);
+
+    harness.deliver([
+      subagentReturn(CHILD, "msg_return_1"),
+      startedEvent("tool_2", "subagent", STEP_MESSAGE),
+    ]);
+    expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["out", "in"]);
+  });
+
   it("draws no second beam when the read lands carrying the call the overlay already showed", async () => {
     const harness = await started({
       seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
