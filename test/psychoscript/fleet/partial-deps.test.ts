@@ -189,6 +189,12 @@ function register(deps: FleetDeps): Registered {
           ReducedMotionChanged: signal,
           Announce: () => undefined,
         };
+      if (name === "Theme")
+        return {
+          Current: () => ({ id: "stub", name: "Stub", scheme: "dark" }),
+          Resolve: (color: string) => (color === "icon-base" ? "#dbdbdbff" : "#808080ff"),
+          Changed: signal,
+        };
       return { Warn: () => undefined };
     },
     Disposing: { Connect: () => ({ Connected: true, Disconnect: () => undefined }) },

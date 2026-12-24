@@ -344,6 +344,12 @@ interface AppService {
   readonly Announce: (message: string, politeness?: string) => void;
 }
 
+interface ThemeService {
+  readonly Current: () => Readonly<{ id: string; name: string; scheme: "light" | "dark" }>;
+  readonly Resolve: (color: string) => string;
+  readonly Changed: StubSignal<undefined>;
+}
+
 type Service =
   | ServerService
   | ConsoleService
@@ -354,7 +360,8 @@ type Service =
   | StoreService
   | SystemService
   | TabsService
-  | I18nService;
+  | I18nService
+  | ThemeService;
 
 interface ScriptSignal {
   readonly Fire: () => void;
@@ -913,6 +920,18 @@ export function createStubHost(options: StubOptions): StubHost {
     Number: (value) => new Intl.NumberFormat(undefined).format(value),
   };
 
+  const themeInfo = { id: "stub", name: "Stub", scheme: "dark" } as const;
+  const themeChanged = stubSignal<undefined>();
+  const ThemeService: ThemeService = {
+    Current: () => themeInfo,
+    Resolve: (color) => {
+      if (color === "icon-base") return "#dbdbdbff";
+      if (color === "icon-weak") return "#808080ff";
+      return "#000000ff";
+    },
+    Changed: themeChanged,
+  };
+
   const ctx: StubContext = {
     AddCommand: (spec) => {
       contributions.push({ kind: "command", spec });
@@ -999,6 +1018,7 @@ export function createStubHost(options: StubOptions): StubHost {
       if (name === "Models") return ModelsService;
       if (name === "Store") return StoreService;
       if (name === "System") return SystemService;
+      if (name === "Theme") return ThemeService;
       throw new Error(`the stub host has no ${name} service`);
     },
   };

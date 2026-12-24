@@ -205,13 +205,13 @@ the OS reduced-motion preference show the final value immediately. The estimate
 
 The card follows the marks OpenCode puts on a session tab, never a word pill.
 
-| Status  | Mark                          | Color                                         | Accessible name                                           |
-| ------- | ----------------------------- | --------------------------------------------- | --------------------------------------------------------- |
-| Running | Soft Radar, 14×14             | `--bn-radar-color` (muted; base icon in dark) | `Running`, or `Running: Retrying (attempt N)`             |
-| Waiting | 7px dot                       | `--bn-warn`                                   | `Needs you: Waiting for permission` / `… for your answer` |
-| Failed  | 7px dot                       | `--bn-danger`                                 | `Failed: rate limit` (safe category only)                 |
-| Done    | `check-small`, 14×14          | `--bn-icon-muted`                             | `Done`                                                    |
-| Unknown | 7px hollow ring, 1.5px border | `--bn-icon-muted`                             | `Unknown`, or `Unknown: Interrupted`                      |
+| Status  | Mark                          | Color                            | Accessible name                                           |
+| ------- | ----------------------------- | -------------------------------- | --------------------------------------------------------- |
+| Running | Soft Radar canvas, 14×14      | `icon-weak`; `icon-base` in dark | `Running`, or `Running: Retrying (attempt N)`             |
+| Waiting | 7px dot                       | `--bn-warn`                      | `Needs you: Waiting for permission` / `… for your answer` |
+| Failed  | 7px dot                       | `--bn-danger`                    | `Failed: rate limit` (safe category only)                 |
+| Done    | `check-small`, 14×14          | `--bn-icon-muted`                | `Done`                                                    |
+| Unknown | 7px hollow ring, 1.5px border | `--bn-icon-muted`                | `Unknown`, or `Unknown: Interrupted`                      |
 
 Waiting and failed share a dot shape and differ by tone and by their accessible
 name, which is also the tooltip. A real status change settles the new glyph in
@@ -220,15 +220,24 @@ revision that leaves the primitive status unchanged animates nothing — the sta
 memo is the rule, not the fleet object. It does not animate at all when motion is
 reduced.
 
+The running mark is a 14×14 `ui.canvas` of 25 2pt rounded-square dots on the
+reference 16pt grid (1, 4, 7, 10, 13 on both axes). Its phase is the wall clock
+modulo 1.8 s, so a lit head sweeps clockwise around each ring at one 1.8 s turn
+whatever rate the host redraws at: dots rest at 0.2 opacity and light to 1 with
+the reference's fading trail, and the centre dot stays at 0.64. One shared timer
+chain at about 30 steps a second redraws every running card while the panel is
+drawn, the window is shown and a member is running; it stops when any of those
+(or motion) drops.
+
 Status evidence is fixed:
 
-| Status  | Evidence                                                         |
-| ------- | ---------------------------------------------------------------- |
-| Waiting | pending permission or form for that session                      |
-| Running | executing or a running background job, not waiting               |
-| Failed  | idle outcome `failed`, or the last assistant message's error     |
-| Done    | idle outcome `succeeded`                                         |
-| Unknown | idle without outcome, `interrupted`, or missing data             |
+| Status  | Evidence                                                     |
+| ------- | ------------------------------------------------------------ |
+| Waiting | pending permission or form for that session                  |
+| Running | executing or a running background job, not waiting           |
+| Failed  | idle outcome `failed`, or the last assistant message's error |
+| Done    | idle outcome `succeeded`                                     |
+| Unknown | idle without outcome, `interrupted`, or missing data         |
 
 A background job is a shell, subagent or other job the host still lists after a
 turn moved on: the TUI's `data.job.list`, the GUI's job route. A job below the
@@ -607,7 +616,7 @@ element) or the OS preference. When it is on:
 
 - the ticker does not slide and does not keep a leaving line;
 - no beams are rendered;
-- the Soft Radar shows its still frame;
+- the Soft Radar holds its phase-0 frame (head at 12 o'clock) and its wake never runs;
 - details open and close without height or fade motion and the chevron jumps to its end angle;
 - FLIP, status-change and rolling-metric animations are skipped;
 - the scale indicator jumps to the selected item;

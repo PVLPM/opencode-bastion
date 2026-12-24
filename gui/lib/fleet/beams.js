@@ -33,6 +33,8 @@ const HEIGHT_MS = 240;
 const LABEL_MS = 240;
 const LABEL_DELAY_MS = 80;
 const LIVE_MS = 1000;
+/** The running mark's wake: about 30 steps a second while a running card is drawn. */
+const MARK_STEP_SECONDS = 1 / 30;
 
 /**
  * A key that runs whether or not the lanes region is collapsed: the lanes' own height, and a
@@ -383,6 +385,69 @@ function createFrameLoop(deps) {
   });
 }
 
+/**
+ * One shared wake for every running mark: a timer chain at about 30 steps a second, armed only
+ * while the panel is visible, motion is not reduced and a running card is drawn. Each step fires
+ * a redraw, and the cards read their 1.8 s phase from the wall clock, so a late or scarce wake
+ * cannot stretch the turn. The loop stops the moment any of those conditions is false.
+ *
+ * @param {Readonly<{
+ *   after: (seconds: number, run: () => void) => TaskHandle,
+ *   stop: (handle: TaskHandle) => void,
+ *   fire: () => void,
+ *   visible: () => boolean,
+ *   reduced: () => boolean,
+ *   marks: () => boolean,
+ * }>} deps
+ * @returns {Readonly<{ sync: () => void, running: () => boolean, dispose: () => void }>}
+ */
+function createMarkLoop(deps) {
+  /** @type {TaskHandle | null} */
+  let handle = null;
+  let disposed = false;
+  /** @returns {boolean} */
+  function wanted() {
+    return !disposed && deps.visible() && !deps.reduced() && deps.marks();
+  }
+  /** @returns {void} */
+  function stopHandle() {
+    if (handle === null) return;
+    deps.stop(handle);
+    handle = null;
+  }
+  /** @returns {void} */
+  function arm() {
+    if (handle !== null || !wanted()) return;
+    handle = deps.after(MARK_STEP_SECONDS, tick);
+  }
+  /** @returns {void} */
+  function tick() {
+    handle = null;
+    if (!wanted()) return;
+    deps.fire();
+    arm();
+  }
+  return Object.freeze({
+    /** @returns {void} */
+    sync() {
+      if (!wanted()) {
+        stopHandle();
+        return;
+      }
+      arm();
+    },
+    /** @returns {boolean} */
+    running() {
+      return handle !== null;
+    },
+    /** @returns {void} */
+    dispose() {
+      disposed = true;
+      stopHandle();
+    },
+  });
+}
+
 module.exports = {
   BEAM_MS,
   BEAM_EXPIRY_MS,
@@ -396,6 +461,8 @@ module.exports = {
   LABEL_DELAY_MS,
   LABEL_MS,
   LIVE_MS,
+  MARK_STEP_SECONDS,
   createFrameLoop,
+  createMarkLoop,
   transitionEase,
 };

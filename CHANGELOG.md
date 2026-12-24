@@ -19,8 +19,9 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   history in memory for the family on screen, released when its last window
   closes. This is the GUI's only exception to reading the host store.
 - **Running mark.** The card's running Soft Radar now sweeps clockwise like
-  OpenCode's, its outer and inner rings overlaid from two icons because the host
-  allows sixteen animations per icon.
+  OpenCode's at one 1.8-second turn, drawn as a 14×14 canvas of 25 dots from the
+  wall clock so the host's idle frame pacing no longer stretches it; one shared
+  30 Hz wake redraws every running card while the panel is shown.
 - **Agent name.** A session without a chosen agent now shows the agent that
   actually runs it, instead of "Unknown".
 - **Cost after a failed compaction.** A compaction that names no model is now

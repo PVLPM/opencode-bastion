@@ -1,18 +1,18 @@
 # Third-party notices
 
 This package ships one folder of third-party artwork: `gui/icons/`, the provider
-marks and the running mark. Both upstream projects are MIT-licensed, and their
-licences are reproduced in full below. Everything else in the package is this
-project's own work, under [`LICENSE`](LICENSE).
+marks and the Claude Agent mark. The running mark is drawn in code
+(`gui/lib/fleet/radar.js`) from OpenCode's Soft Radar geometry. Both upstream
+projects are MIT-licensed, and their licences are reproduced in full below.
+Everything else in the package is this project's own work, under
+[`LICENSE`](LICENSE).
 
 The vendoring record is `docs/third-party/provider-marks.md`, which also holds
 the two upstream licence texts copied here; that directory is development-only
 and is not shipped, so this file is what travels with the marks in `gui/icons/`.
-`gui/icons/radar.svg` and `gui/icons/radar-core.svg` are a redrawing of the
-host's running mark (see its section). `scripts/check-gui-folder.mjs` fails if
-`package.json` `files` stops
-naming this notice, and `scripts/verify-package-contents.mjs` fails if the packed
-tarball does not contain it.
+`scripts/check-gui-folder.mjs` fails if `package.json` `files` stops naming this
+notice, and `scripts/verify-package-contents.mjs` fails if the packed tarball does
+not contain it.
 
 ## models.dev — provider marks
 
@@ -71,12 +71,12 @@ SOFTWARE.
   (`out/renderer/assets/sprite-*.svg`), unchanged apart from the `<symbol>`
   wrapper becoming `<svg>`. models.dev serves a generic fallback for that
   provider id, so the host's own artwork is what the Claude Agent provider shows.
-- `gui/icons/radar.svg` and `gui/icons/radar-core.svg` draw the host's "Soft
-  Radar" activity mark, the dot grid `packages/ui` generates in
-  `spinner-radar.ts`: `radar.svg` carries the outer ring and `radar-core.svg`
-  the inner ring and steady centre, with the sweep written as SMIL so a host
-  that holds the animation under reduced motion still draws its first frame.
-  The plugin SDK does not expose that mark.
+- `gui/lib/fleet/radar.js` draws the host's "Soft Radar" activity mark, the dot
+  grid `packages/ui` generates in `spinner-radar.ts`: a 5×5 grid of rounded
+  dots with the reference's fading clockwise sweep, 0.2 rest and steady 0.64
+  centre. It is built as canvas operations from the wall clock's phase over the
+  reference's 1.8 s turn; the plugin SDK does not expose that mark as a node.
+  The layout, opacity envelope and timing are OpenCode's.
 
 Both are OpenCode's artwork (MIT, Copyright (c) 2025 opencode):
 

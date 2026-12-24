@@ -40,6 +40,7 @@ interface BeamsModule {
   readonly LABEL_MS: number;
   readonly LABEL_DELAY_MS: number;
   readonly LIVE_MS: number;
+  readonly MARK_STEP_SECONDS: number;
   readonly transitionEase: (progress: number, curve: Curve) => number;
   readonly createFrameLoop: (deps: {
     readonly wait: () => Promise<number>;
@@ -52,6 +53,20 @@ interface BeamsModule {
     readonly after: (seconds: number, run: () => void) => number;
     readonly stop: (handle: number) => void;
   }) => FrameLoop;
+  readonly createMarkLoop: (deps: {
+    readonly after: (seconds: number, run: () => void) => number;
+    readonly stop: (handle: number) => void;
+    readonly fire: () => void;
+    readonly visible: () => boolean;
+    readonly reduced: () => boolean;
+    readonly marks: () => boolean;
+  }) => MarkLoop;
+}
+
+interface MarkLoop {
+  readonly sync: () => void;
+  readonly running: () => boolean;
+  readonly dispose: () => void;
 }
 
 // SAFETY: the Psychoscript view is CommonJS; this is the surface the tests exercise.
@@ -294,5 +309,85 @@ describe("the one shared frame loop", () => {
     expect(host.loop.value("details:ses_child", 1)).toBe(1);
     expect(host.loop.active()).toBe(false);
     expect(motion.DETAILS_CLOSE_MS).toBe(240);
+  });
+
+  it("keeps one shared 30 Hz wake for every running mark, only while wanted", () => {
+    const timers = new Map<number, { readonly seconds: number; readonly run: () => void }>();
+    const fire = vi.fn();
+    let next = 1;
+    let shown = true;
+    let reduce = false;
+    let marks = false;
+    const loop = motion.createMarkLoop({
+      after: (seconds, run) => {
+        const id = next;
+        next += 1;
+        timers.set(id, { seconds, run });
+        return id;
+      },
+      stop: (handle) => {
+        timers.delete(handle);
+      },
+      fire,
+      visible: () => shown,
+      reduced: () => reduce,
+      marks: () => marks,
+    });
+    const runDue = () => {
+      const due = [...timers.entries()];
+      timers.clear();
+      for (const [, entry] of due) entry.run();
+    };
+
+    // Nothing running, hidden or reduced: no wake at all.
+    loop.sync();
+    expect(timers.size).toBe(0);
+    marks = true;
+    shown = false;
+    loop.sync();
+    expect(timers.size).toBe(0);
+    shown = true;
+    reduce = true;
+    loop.sync();
+    expect(timers.size).toBe(0);
+
+    // Wanted: one wake at about 30 steps a second, however many marks read it.
+    reduce = false;
+    loop.sync();
+    loop.sync();
+    expect(timers.size).toBe(1);
+    expect([...timers.values()][0]?.seconds).toBeCloseTo(1 / 30, 10);
+    expect(motion.MARK_STEP_SECONDS).toBeCloseTo(1 / 30, 10);
+    expect(loop.running()).toBe(true);
+
+    runDue();
+    expect(fire).toHaveBeenCalledTimes(1);
+    expect(timers.size).toBe(1);
+    runDue();
+    expect(fire).toHaveBeenCalledTimes(2);
+    expect(timers.size).toBe(1);
+
+    // Hiding, reduced motion, nothing running and disposal each stop the wake.
+    shown = false;
+    loop.sync();
+    expect(timers.size).toBe(0);
+    expect(loop.running()).toBe(false);
+    shown = true;
+    loop.sync();
+    expect(timers.size).toBe(1);
+    reduce = true;
+    loop.sync();
+    expect(timers.size).toBe(0);
+    reduce = false;
+    marks = false;
+    loop.sync();
+    expect(timers.size).toBe(0);
+    marks = true;
+    loop.sync();
+    expect(timers.size).toBe(1);
+    loop.dispose();
+    expect(timers.size).toBe(0);
+    loop.sync();
+    expect(timers.size).toBe(0);
   });
 });

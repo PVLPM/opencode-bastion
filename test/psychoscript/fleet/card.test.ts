@@ -26,7 +26,17 @@ interface CardAt {
   readonly detailsRevealed: boolean;
   readonly detailsProgress: number;
   readonly detailsRotate: number;
+  readonly markPhase: number;
+  readonly markInk: string;
   readonly toggleDetails: (sessionID: string) => void;
+}
+
+/** The fields these tests read from one canvas op; the contract's CanvasOp carries more. */
+interface MarkOp {
+  readonly kind: string;
+  readonly rect?: ReadonlyArray<number>;
+  readonly radius?: number;
+  readonly fill?: string;
 }
 
 interface CardModule {
@@ -135,6 +145,7 @@ describe("one built card", () => {
       progress?: number;
       rotate?: number;
     }> = { open: false, revealed: false },
+    mark: Readonly<{ phase?: number; ink?: string }> = {},
   ): Node {
     const ui = recordingUi();
     return card.buildCard(ui.ui, agent(overrides), {
@@ -148,8 +159,20 @@ describe("one built card", () => {
       detailsRevealed: details.revealed,
       detailsProgress: details.progress ?? (details.open ? 1 : 0),
       detailsRotate: details.rotate ?? (details.open ? 180 : 0),
+      markPhase: mark.phase ?? 0,
+      markInk: mark.ink ?? (dark ? "#dbdbdbff" : "#808080ff"),
       toggleDetails: () => undefined,
     });
+  }
+
+  /** One running mark's draw operations, as the contract's CanvasOp list. */
+  function markOps(drawn: Node): ReadonlyArray<MarkOp> {
+    const glyph = ofKind(drawn, "canvas").find((node) => node.props["key"] === "running");
+    const ops = glyph?.props["shapes"];
+    if (!Array.isArray(ops)) throw new Error("the running mark draws nothing");
+    // SAFETY: a canvas's shapes prop is the CanvasOp list the card built; MarkOp declares only the
+    // fields these tests read, and each one is asserted where it is used.
+    return ops as unknown as ReadonlyArray<MarkOp>;
   }
 
   it.each([
@@ -169,21 +192,58 @@ describe("one built card", () => {
     expect(texts(drawn)).toContain("0% · 0 of 200.0k");
   });
 
-  it("draws the running Soft Radar as two overlays in one 14px box", () => {
-    const drawn = build(560);
-    const glyph = ofKind(drawn, "box").find(
-      (node) => node.props["key"] === "running" && node.props["w"] === 14,
-    );
+  it("draws the running Soft Radar as one 14px canvas of 25 rounded-square dots", () => {
+    const drawn = build(560, { status: "running" });
+    const glyphs = ofKind(drawn, "canvas").filter((node) => node.props["key"] === "running");
+    expect(glyphs).toHaveLength(1);
+    const glyph = glyphs[0];
+    expect(glyph?.props["w"]).toBe(14);
     expect(glyph?.props["h"]).toBe(14);
-    expect(glyph?.children.map((child) => child.name)).toEqual([
-      "opencode-bastion:radar",
-      "opencode-bastion:radar-core",
-    ]);
-    for (const icon of glyph?.children ?? []) {
-      expect(icon.kind).toBe("icon");
-      expect(icon.props["size"]).toBe(14);
-      expect(icon.props["pin"]).toEqual({ left: 0, top: 0 });
+    expect(glyph?.props["viewBox"]).toEqual([16, 16]);
+    const ops = markOps(drawn);
+    expect(ops).toHaveLength(25);
+    const places = new Set<string>();
+    for (const op of ops) {
+      expect(op.kind).toBe("rect");
+      expect(op.radius).toBe(0.48);
+      const rect = op.rect ?? [];
+      expect(rect.slice(2)).toEqual([2, 2]);
+      places.add(`${rect[0]},${rect[1]}`);
+      expect(String(op.fill).startsWith("#808080")).toBe(true);
     }
+    expect(places.size).toBe(25);
+    // The 5x5 grid sits on the reference 16pt square: 1, 4, 7, 10, 13 on both axes.
+    expect([...places].sort()).toEqual(
+      [1, 4, 7, 10, 13].flatMap((y) => [1, 4, 7, 10, 13].map((x) => `${x},${y}`)).sort(),
+    );
+    // No radar icons remain on the card.
+    expect(
+      ofKind(drawn, "icon").some((node) => node.name?.startsWith("opencode-bastion:radar")),
+    ).toBe(false);
+  });
+
+  it("lights the head at 12 o'clock at phase 0 and moves it a half turn at 0.5", () => {
+    const at = (x: number, y: number) => (op: MarkOp) => op.rect?.[0] === x && op.rect?.[1] === y;
+    const top = markOps(
+      build(560, { status: "running" }, false, { open: false, revealed: false }, { phase: 0 }),
+    ).find(at(7, 1));
+    const bottomAtStart = markOps(
+      build(560, { status: "running" }, false, { open: false, revealed: false }, { phase: 0 }),
+    ).find(at(7, 13));
+    expect(top?.fill).toBe("#808080ff");
+    expect(String(bottomAtStart?.fill)).not.toBe("#808080ff");
+
+    const half = { open: false, revealed: false };
+    const shifted = build(560, { status: "running" }, false, half, { phase: 0.5 });
+    const ops = markOps(shifted);
+    const bottom = ops.find(at(7, 13));
+    const topAtHalf = ops.find(at(7, 1));
+    expect(bottom?.fill).toBe("#808080ff");
+    expect(String(topAtHalf?.fill)).not.toBe("#808080ff");
+
+    // The steady centre dot stays at the reference's 0.64 in every phase: 0.64 * 255 -> 163.
+    const centre = ops.find(at(7, 7));
+    expect(centre?.fill).toBe("#808080a3");
   });
 
   it.each([
@@ -214,17 +274,14 @@ describe("one built card", () => {
   });
 
   it.each([
-    { dark: false, color: "icon-weak" },
-    { dark: true, color: "icon-base" },
-  ])("uses $color for both radar rings when dark is $dark", ({ dark, color }) => {
+    { dark: false, ink: "#808080ff" },
+    { dark: true, ink: "#dbdbdbff" },
+  ])("fills the running mark with the resolved ink (dark: $dark)", ({ dark, ink }) => {
     const drawn = build(560, { status: "running" }, dark);
-    const glyph = ofKind(drawn, "box").find(
-      (node) => node.props["key"] === "running" && node.props["w"] === 14,
-    );
-    const icons = ofKind(glyph ?? null, "icon");
-    expect(icons).toHaveLength(2);
-    for (const icon of icons) {
-      expect(icon.props["color"]).toBe(color);
+    const ops = markOps(drawn);
+    expect(ops).toHaveLength(25);
+    for (const op of ops) {
+      expect(String(op.fill).slice(0, 7)).toBe(ink.slice(0, 7));
     }
   });
 
@@ -303,6 +360,8 @@ describe("one built card", () => {
       detailsRevealed: true,
       detailsProgress: 0,
       detailsRotate: 0,
+      markPhase: 0,
+      markInk: "#808080ff",
       toggleDetails: (sessionID) => toggles.push(sessionID),
     });
     const control = ofKind(drawn, "frame").find((node) => node.props["key"] === "details-toggle");

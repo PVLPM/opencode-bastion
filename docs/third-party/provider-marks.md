@@ -24,16 +24,13 @@ moonshotai, openai, opencode, openrouter, xai and zai.
 
 # Running mark
 
-`gui/icons/radar.svg` and `gui/icons/radar-core.svg` draw OpenCode's "Soft
-Radar" AI activity mark, the 5×5 dot grid `packages/ui` generates in
-`spinner-radar.ts`: a lit head sweeps clockwise around each square ring with a
-fading trail, resting at 0.2 and lighting to 1, and the centre dot stays steady
-at 0.64. The sweep is written as SMIL with the reference's 1.8 s loop and each
-dot's phase taken from its clockwise angle from 12 o'clock, so a host that
-holds the animation under reduced motion draws the first frame with the head at
-12 o'clock. The plugin SDK does not expose that component. The host allows at
-most sixteen animations per SVG icon, so the 24 moving dots are split over two
-overlaid files: `radar.svg` carries the 16-dot outer ring and `radar-core.svg`
-the 8-dot inner ring plus the static centre. The artwork is OpenCode's, under
-`OPENCODE-MIT.txt`; `THIRD_PARTY_NOTICES.md` carries the same attribution for
-the shipped package.
+`gui/lib/fleet/radar.js` draws OpenCode's "Soft Radar" AI activity mark, the
+5×5 dot grid `packages/ui` generates in `spinner-radar.ts`: a lit head sweeps
+clockwise around each square ring with a fading trail, resting at 0.2 and
+lighting to 1, and the centre dot stays steady at 0.64. The layout and opacity
+envelope are that reference's; the phase is the wall clock modulo its 1.8 s
+turn, so the sweep is independent of the host's animation clock. The plugin SDK
+does not expose the reference component, so the mark is drawn as 25
+rounded-square canvas operations (`radarOps`) rather than vendored SVG. The
+artwork and geometry are OpenCode's, under `OPENCODE-MIT.txt`;
+`THIRD_PARTY_NOTICES.md` carries the same attribution for the shipped package.

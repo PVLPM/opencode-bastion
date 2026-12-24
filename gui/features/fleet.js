@@ -28,8 +28,10 @@ const {
   DETAILS_OPEN_MS,
   DETAILS_ROTATE_MS,
   createFrameLoop,
+  createMarkLoop,
 } = require("../lib/fleet/beams");
 const { buildCard } = require("../lib/fleet/card");
+const { radarPhase } = require("../lib/fleet/radar");
 const {
   CARD_HEIGHT,
   childRow,
@@ -299,6 +301,7 @@ function memoNode(view, key, version, build) {
  *   detailsOpen: (sessionID: string) => boolean,
  *   detailsProgress: (sessionID: string) => number,
  *   detailsRotate: (sessionID: string) => number,
+ *   markPhase: number,
  *   openable: (sessionID: string) => boolean,
  *   reducedMotion: boolean,
  * }>} at
@@ -312,6 +315,16 @@ function cardRows(fleet, at) {
   // Only details that are open make a row taller than the rail's fixed metrics; a card that was
   // opened once and closed again measures as a collapsed one.
   const expanded = rows.some((member) => at.detailsOpen(member.sessionID));
+  /**
+   * A running member's mark sweeps on the wall clock, so its row version carries the phase and
+   * the host rebuilds that row on each step; a row without a running mark keeps its node.
+   *
+   * @param {FleetView["root"]} member
+   * @returns {string}
+   */
+  function markVersion(member) {
+    return member.status === "running" ? at.markPhase.toFixed(4) : "";
+  }
   /**
    * How a member's details block is drawn right now: whether it is revealed, the frame loop's
    * progress and the chevron's angle. It changes every animated frame, so the row rebuilds.
@@ -351,7 +364,7 @@ function cardRows(fleet, at) {
     // setting, whether the session can open, and this row's beam markers.
     return {
       key: member.sessionID,
-      version: `${at.versions.get(member.sessionID) ?? ""}:${wire.index}:${wire.top}:${wire.inactive ? 1 : 0}:${layout.lastActive}:${layout.rows.length}:${expanded ? 1 : 0}:${at.reducedMotion ? 1 : 0}:${at.openable(member.sessionID) ? 1 : 0}:${detailsVersion(member.sessionID)}:${beamVersion(member.sessionID)}`,
+      version: `${at.versions.get(member.sessionID) ?? ""}:${wire.index}:${wire.top}:${wire.inactive ? 1 : 0}:${layout.lastActive}:${layout.rows.length}:${expanded ? 1 : 0}:${at.reducedMotion ? 1 : 0}:${at.openable(member.sessionID) ? 1 : 0}:${detailsVersion(member.sessionID)}:${markVersion(member)}:${beamVersion(member.sessionID)}`,
       member,
       index,
       wire,
@@ -364,7 +377,7 @@ function cardRows(fleet, at) {
   if (root !== undefined) {
     items.push({
       key: "root",
-      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${activeCount + inactiveCount > 0}:${at.openable(root.sessionID) ? 1 : 0}:${detailsVersion(root.sessionID)}`,
+      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${activeCount + inactiveCount > 0}:${at.openable(root.sessionID) ? 1 : 0}:${detailsVersion(root.sessionID)}:${markVersion(root)}`,
       member: root,
       index: 0,
       wire: undefined,
@@ -417,6 +430,8 @@ function cardRows(fleet, at) {
  *   detailsRevealed: (sessionID: string) => boolean,
  *   detailsProgress: (sessionID: string) => number,
  *   detailsRotate: (sessionID: string) => number,
+ *   markPhase: number,
+ *   markInk: string,
  *   toggleDetails: (sessionID: string) => void,
  *   scrollTo: number | undefined,
  *   onVisibleRows: (event: UiEvent) => void,
@@ -437,6 +452,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
     detailsOpen: at.detailsOpen,
     detailsProgress: at.detailsProgress,
     detailsRotate: at.detailsRotate,
+    markPhase: at.markPhase,
     openable: at.openable,
     reducedMotion,
   });
@@ -457,6 +473,8 @@ function familyPanel(ui, fleet, lanesNode, at) {
       detailsRevealed: at.detailsRevealed(member.sessionID),
       detailsProgress: at.detailsProgress(member.sessionID),
       detailsRotate: at.detailsRotate(member.sessionID),
+      markPhase: at.markPhase,
+      markInk: at.markInk,
       toggleDetails: at.toggleDetails,
     });
   }
@@ -473,6 +491,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
       at.versions.get(member.sessionID) ?? "",
       at.detailsProgress(member.sessionID),
       at.detailsRotate(member.sessionID),
+      member.status === "running" ? at.markPhase.toFixed(4) : "",
     ]),
     beams.map((beam) => [
       beam.id,
@@ -603,6 +622,7 @@ function register(ctx, deps) {
   const Sessions = ctx.GetService("Sessions");
   const Store = ctx.GetService("Store");
   const App = ctx.GetService("App");
+  const Theme = ctx.GetService("Theme");
   const I18n = ctx.GetService("I18n");
   const Console = ctx.GetService("Console");
   // Fired once per tick, once per price settle and once per details toggle: the panel rebuilds,
@@ -618,6 +638,16 @@ function register(ctx, deps) {
     nowMs = System.Now();
     redraw.Fire();
   }
+  /** The theme whose resolved colours the panel's marks were read from. */
+  function themeIdentity() {
+    const info = Theme.Current();
+    return `${info.id}:${info.scheme}`;
+  }
+  let themeKey = themeIdentity();
+  Theme.Changed.Connect(() => {
+    themeKey = themeIdentity();
+    redrawNow();
+  });
   const clock = createFleetClock({
     after: (seconds, run) => task.delay(seconds, run),
     stop: (handle) => {
@@ -649,6 +679,22 @@ function register(ctx, deps) {
     stop: (handle) => {
       task.cancel(handle);
     },
+  });
+
+  // The running mark's shared wake: one timer chain for every running card, armed only while the
+  // panel is drawn, the window is shown, motion is not reduced and a member is running.
+  let markWanted = false;
+  const marks = createMarkLoop({
+    after: (seconds, run) => task.delay(seconds, run),
+    stop: (handle) => {
+      task.cancel(handle);
+    },
+    fire: () => {
+      redrawNow();
+    },
+    visible: () => drawing && visible && enabled(),
+    reduced: () => reduced,
+    marks: () => markWanted,
   });
 
   /**
@@ -858,6 +904,7 @@ function register(ctx, deps) {
   App.VisibilityChanged.Connect((shown) => {
     visible = shown;
     motion.sync();
+    marks.sync();
     if (!shown) {
       lanesRegion.hide();
       tip.close();
@@ -870,6 +917,7 @@ function register(ctx, deps) {
   App.ReducedMotionChanged.Connect((next) => {
     reduced = next;
     motion.sync();
+    marks.sync();
     redrawNow();
   });
 
@@ -1084,6 +1132,9 @@ function register(ctx, deps) {
    */
   function followClock(fleet) {
     clock.sync(clockWanted({ enabled: enabled(), drawing, visible, live: liveMembers(fleet) }));
+    markWanted =
+      fleet !== undefined && members(fleet).some((member) => member.status === "running");
+    marks.sync();
   }
 
   // A withdrawn half keeps no wake and no tip: the next window's clock starts its own.
@@ -1091,6 +1142,7 @@ function register(ctx, deps) {
     clock.dispose();
     lanesRegion.dispose();
     motion.dispose();
+    marks.dispose();
     tip.close();
     panelRecovery.dispose();
     lanesRecovery.dispose();
@@ -1125,6 +1177,7 @@ function register(ctx, deps) {
       lanesRegion.hide();
       clock.sync(false);
       motion.sync();
+      marks.sync();
       tip.close();
       live.fleet.panel(false);
     },
@@ -1169,10 +1222,12 @@ function register(ctx, deps) {
           const width = props.width;
           // Every input the frame reads is either in this version or read inside the build below.
           // Hidden renders never evaluate any of them afresh; showing takes one new version once.
-          const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${landed}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}`;
+          const version = `${shared.changed.Version()}:${redraw.Version()}:${seenVersion}:${landed}:${priceSettles}:${drawing}:${dark}:${width}:${props.height}:${reduced}:${themeKey}`;
           seenFrame = version;
           return view.Memo(MEMO, version, () => {
             const now = nowMs;
+            const markPhase = reduced ? 0 : radarPhase(now);
+            const markInk = dark ? Theme.Resolve("icon-base") : Theme.Resolve("icon-weak");
             const parts = fleetParts(landed);
             const fleet = parts?.fleet;
             shownFleet = fleet;
@@ -1213,6 +1268,8 @@ function register(ctx, deps) {
                 Object.hasOwn(details, sessionID),
               detailsProgress,
               detailsRotate,
+              markPhase,
+              markInk,
               toggleDetails,
               scrollTo: pendingRow === undefined ? undefined : pendingRow.index,
               onVisibleRows,

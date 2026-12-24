@@ -549,7 +549,7 @@ describe("the Agent Fleet panel", () => {
     );
 
     await draw(mounted);
-    expect(mounted.task.pendingDelays()).toBe(1);
+    expect(mounted.task.pendingDelaysOf(1)).toBe(1);
 
     mounted.host.connected.fire(false);
     const drawn = await draw(mounted);

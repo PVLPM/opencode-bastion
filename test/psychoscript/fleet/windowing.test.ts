@@ -50,6 +50,7 @@ function rowsOf(
     detailsOpen: () => false,
     detailsProgress: () => 0,
     detailsRotate: () => 0,
+    markPhase: 0,
     openable: () => true,
     reducedMotion: false,
   }).items;

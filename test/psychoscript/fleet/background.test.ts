@@ -78,7 +78,7 @@ describe("a background shell after the turn ended", () => {
     expect(words).not.toContain("Finished");
     expect(words.join(" ")).not.toContain("secret");
     expect(texts(cardOf(tree, CHILD) ?? null)).toContain("Background shell");
-    expect(mounted.task.pendingDelays()).toBe(0);
+    expect(mounted.task.pendingDelaysOf(1)).toBe(0);
   });
 
   it("is finished again once the job event says so", async () => {

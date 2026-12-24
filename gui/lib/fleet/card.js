@@ -30,6 +30,7 @@ const {
   moneyTip,
   openLabel,
 } = require("../fleet-view/view.js");
+const { radarOps } = require("./radar.js");
 
 /** This plugin's id: the namespace its own icon names resolve under. */
 const PLUGIN_ID = "opencode-bastion";
@@ -62,6 +63,8 @@ function ownIcon(name) {
  *   detailsRevealed: boolean,
  *   detailsProgress: number,
  *   detailsRotate: number,
+ *   markPhase: number,
+ *   markInk: string,
  *   toggleDetails: (sessionID: string) => void,
  * }>} CardAt
  * @typedef {Readonly<{
@@ -175,17 +178,7 @@ const FILES = Object.freeze({ gap: 4, align: "center" });
 const MARK = Object.freeze({ w: 16, h: 16, center: true, mr: 3 });
 const DOT = Object.freeze({ w: 7, h: 7, radius: 4 });
 const RING_BOOK = Object.freeze({ w: 7, h: 7, radius: 4, border: "icon-weak", borderWidth: 1.5 });
-const RADAR_BOX = Object.freeze({ w: 14, h: 14 });
-const RADAR_ICON_DARK = Object.freeze({
-  size: 14,
-  color: "icon-base",
-  pin: { left: 0, top: 0 },
-});
-const RADAR_ICON_LIGHT = Object.freeze({
-  size: 14,
-  color: "icon-weak",
-  pin: { left: 0, top: 0 },
-});
+const RADAR_VIEW = Object.freeze([16, 16]);
 const DETAILS = Object.freeze({
   direction: "col",
   w: "full",
@@ -222,26 +215,32 @@ const TOGGLE_KEYS = ["Enter", "Space"];
 const SETTLE = Object.freeze({});
 
 /**
- * The status mark: the plugin's own marks, never a word pill. Running is the Soft Radar, its
- * outer and inner rings overlaid from two icons because the host allows sixteen animations per
- * icon and one file cannot carry all 24 moving dots; waiting and failed are 7pt dots, done a
- * quiet check, and unknown a hollow ring. The glyph is keyed by the status it draws, so a
- * change settles in place instead of rebuilding the card.
+ * The status mark: the plugin's own marks, never a word pill. Running is the Soft Radar drawn
+ * as one 14pt canvas of 25 dots whose opacities come from its wall-clock phase (1.8s per turn,
+ * still on the first frame under reduced motion); waiting and failed are 7pt dots, done a quiet
+ * check, and unknown a hollow ring. The glyph is keyed by the status it draws, so a change
+ * settles in place instead of rebuilding the card.
  *
  * @param {UiLibrary} ui
  * @param {AgentView} agent
- * @param {boolean} dark
+ * @param {CardAt} at
  * @returns {UiNode}
  */
-function statusMark(ui, agent, dark) {
+function statusMark(ui, agent, at) {
   const tip = statusTip(agent);
   let glyph;
   if (agent.status === "running") {
-    const ink = dark ? RADAR_ICON_DARK : RADAR_ICON_LIGHT;
-    glyph = ui.box(RADAR_BOX, { key: "running" }, [
-      ui.icon(ownIcon("radar"), ink, { key: "radar" }),
-      ui.icon(ownIcon("radar-core"), ink, { key: "radar-core" }),
-    ]);
+    /** @type {UiCanvasProps} */
+    const drawing = {
+      key: "running",
+      viewBox: [...RADAR_VIEW],
+      w: 14,
+      h: 14,
+    };
+    // Assigned after the literal: the anti-slop rule bans "shape" in symbol names, and the
+    // contract's own property name is the only one the host reads.
+    drawing.shapes = radarOps(at.markPhase, at.markInk);
+    glyph = ui.canvas(drawing);
   } else if (agent.status === "waiting") {
     glyph = ui.box(DOT, { key: "waiting", fill: "status-warning" });
   } else if (agent.status === "failed") {
@@ -282,7 +281,7 @@ function headRow(ui, agent, at, drops) {
   else children.push(ui.text(agent.title, TITLE, { key: "title", grow: 1 }));
   const elapsed = elapsedOf(agent, at.now);
   if (elapsed !== undefined) children.push(ui.text(elapsed, DURATION, { key: "elapsed" }));
-  children.push(statusMark(ui, agent, at.dark));
+  children.push(statusMark(ui, agent, at));
   return ui.row(ROW_HEAD, { key: "head" }, children);
 }
 

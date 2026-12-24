@@ -222,6 +222,7 @@ interface FakeTask {
   /** Runs queued work without advancing a frame wait, leaving its pending state observable. */
   readonly flush: () => Promise<void>;
   readonly pendingDelays: () => number;
+  readonly pendingDelaysOf: (seconds: number) => number;
   readonly pendingFrames: () => number;
   readonly runDelays: (seconds: number) => void;
   readonly runFrame: (seconds: number) => Promise<void>;
@@ -307,6 +308,11 @@ function fakeTask(): FakeTask {
       throw new Error("the fake task queues never flushed");
     },
     pendingDelays: () => delays.size,
+    pendingDelaysOf: (seconds) => {
+      let count = 0;
+      for (const entry of delays.values()) if (entry.seconds === seconds) count += 1;
+      return count;
+    },
     pendingFrames: () => frames.length,
     runFrame: async (seconds) => {
       for (const resolve of frames.splice(0)) resolve(seconds);
@@ -400,6 +406,7 @@ interface FleetModule {
       detailsOpen: (sessionID: string) => boolean;
       detailsProgress: (sessionID: string) => number;
       detailsRotate: (sessionID: string) => number;
+      markPhase: number;
       openable: (sessionID: string) => boolean;
       reducedMotion: boolean;
     }>,
