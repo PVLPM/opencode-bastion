@@ -32,13 +32,25 @@
 // the `Payload` typedef below and written through `project`, so a shape correction is one typedef
 // and one projection rather than a hunt through the layer.
 
-const { detectBeams, subagentCalls, TOOL_STATE_RANK, underOverlay } = require("../model.bundle.js");
+const {
+  detectBeams,
+  jsonText,
+  subagentCalls,
+  TOOL_STATE_RANK,
+  underOverlay,
+} = require("../model.bundle.js");
 
 /** One prefix covers every event the projection reads: filtering by type in JS keeps one listener. */
 const SESSION_EVENTS = "session.";
 
 /** The three tool namespaces, spelled once: `session.tool.input.started` and its neighbours. */
 const TOOL_EVENTS = "session.tool.";
+
+/** How long a beam waits for its child's card row before it is dropped unseen. */
+const HELD_BEAM_MS = 10_000;
+
+/** The most beams held at once while no card row exists for their child yet. */
+const HELD_BEAM_MAX = 8;
 
 /**
  * The two namespaces a text or reasoning part's events live in: the ones whose part carries no id,
@@ -186,7 +198,23 @@ function laterLine(part, live) {
  *   metadata: ToolMetadata | undefined,
  *   cost: number | undefined,
  *   tokens: Member["tokens"] | undefined,
+ *   inboxID: string | undefined,
+ *   item: InboxItem | undefined,
  * }>} Payload
+ *
+ * The one thing the projection reads of an admitted inbox item: its kind, and for a subagent's
+ * returned result the metadata that names the child. Its text and description are never read or
+ * kept (AGENTS.md).
+ *
+ * @typedef {Readonly<{
+ *   type: string,
+ *   payload: Readonly<{
+ *     metadata?: Readonly<{
+ *       source?: Parameters<typeof jsonText>[0],
+ *       childID?: Parameters<typeof jsonText>[0],
+ *     }>,
+ *   }> | undefined,
+ * }>} InboxItem
  *
  * One overlay tool part's state: the transcript's own tag, with the input the events that reached it
  * carry. A streaming part's input is the raw fragment string (`session-message.ts:135-140`); every
@@ -271,6 +299,17 @@ function createFleetLive(ctx, data, defer, onBeam) {
   /** The state the beam detector compared against last, once a delivery has advanced it. */
   /** @type {Calls | undefined} */
   let previous;
+  /** The subagent calls whose success reported the child still running: 2.6.7 background launches. */
+  /** @type {Set<string>} */
+  const launched = new Set();
+  /** The child results this delivery carried, drained by its flush. */
+  /** @type {Array<Readonly<{ childID: string, inboxID: string | undefined }>>} */
+  let returns = [];
+  /** Beams seen for a child whose card the family does not hold yet, waiting for its row. */
+  /** @type {Array<Readonly<{ beam: Beam, at: number }>>} */
+  let heldBeams = [];
+  /** Numbers the inward beams of returned results that carry no inbox id. */
+  let returnSerial = 0;
 
   /** Every part this window has seen live: a session's assistant messages, each with its overlay. */
   /** @type {Map<string, Map<string, MessageOverlay>>} */
@@ -333,6 +372,9 @@ function createFleetLive(ctx, data, defer, onBeam) {
     rereading.clear();
     revisions.clear();
     mergedLists.clear();
+    launched.clear();
+    returns = [];
+    heldBeams = [];
     previous = undefined;
   }
 
@@ -467,6 +509,17 @@ function createFleetLive(ctx, data, defer, onBeam) {
     }
     const next = project(type, held, payload, at);
     if (next === undefined) return;
+    // 2.6.7's subagent tool returns as soon as its child is launched, with `metadata.status` still
+    // "running": that success is the launch, not the child returning. The call keeps looking
+    // running to the beam detector until the child's result reaches the root's inbox instead.
+    if (
+      type === "session.tool.success" &&
+      held.name === "subagent" &&
+      next.state.status === "completed" &&
+      next.state.metadata["status"] === "running"
+    ) {
+      launched.add(toolID);
+    }
     overlayOf(payload.sessionID, messageID).parts.set(place, next);
     bump(payload.sessionID);
     seen.add(key);
@@ -521,6 +574,31 @@ function createFleetLive(ctx, data, defer, onBeam) {
     bump(payload.sessionID);
     seen.add(key);
     wrote = true;
+  }
+
+  /**
+   * One `session.inbox.enqueued` delivery for the root: when it admits a synthetic subagent
+   * result, the child that returned is queued for this delivery's flush. Only the item's kind and
+   * its metadata's `source` and `childID` are read; the item's text and description are never
+   * read, kept or logged.
+   *
+   * @param {Payload} payload
+   * @returns {void}
+   */
+  function returned(payload) {
+    const item = payload.item;
+    if (item === undefined || item.type !== "synthetic") return;
+    const metadata = item.payload === undefined ? undefined : item.payload.metadata;
+    if (metadata === undefined || metadata.source !== "subagent") return;
+    const childID = jsonText(metadata.childID);
+    if (childID === undefined || childID === "") return;
+    const inboxID = payload.inboxID;
+    if (inboxID !== undefined) {
+      const key = "session.inbox.enqueued\n" + inboxID;
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    returns.push({ childID, inboxID });
   }
 
   /**
@@ -698,6 +776,63 @@ function createFleetLive(ctx, data, defer, onBeam) {
   }
 
   /**
+   * The subagent calls the beam detector compares: the merged transcript's own, plus the calls of
+   * steps whose assistant message the read has not carried yet. On 2.6.7 a step's tool events
+   * reach the window before the head read carries its assistant message, so the overlay is the
+   * only place the call exists until the step ends; without it a delegation is first seen once it
+   * has already completed and the outward beam is never observed.
+   *
+   * @param {string} sessionID
+   * @returns {Calls}
+   */
+  function callsOf(sessionID) {
+    const base = merged(sessionID);
+    const messages = parts.get(sessionID);
+    if (messages === undefined || messages.size === 0) return subagentCalls(base);
+    /** @type {Set<string>} */
+    const known = new Set();
+    for (const message of base) {
+      if (message.type === "assistant") known.add(message.id);
+    }
+    /** @type {TranscriptMessage[]} */
+    const pending = [];
+    for (const [id, overlay] of messages) {
+      if (known.has(id)) continue;
+      // SAFETY: `subagentCalls` reads only a message's type and each tool part's id, name, state
+      // status and metadata.sessionID; an overlay tool part carries those, and a line part of the
+      // overlay is not a subagent tool part and is skipped as a read's own line part is.
+      pending.push(
+        /** @type {TranscriptMessage} */ (
+          /** @type {unknown} */ ({ id, type: "assistant", content: [...overlay.parts.values()] })
+        ),
+      );
+    }
+    if (pending.length === 0) return subagentCalls(base);
+    return subagentCalls([...base, ...pending]);
+  }
+
+  /**
+   * The calls as the beam detector reads them: a background launch stays "running" until its
+   * result comes back. Its success carries `metadata.status: "running"` (the child was launched,
+   * not finished), so that completion is no inward beam; the return is observed in the root's
+   * inbox instead (`returned`).
+   *
+   * @param {string} sessionID
+   * @returns {Calls}
+   */
+  function detectorCalls(sessionID) {
+    const calls = callsOf(sessionID);
+    /** @type {Calls | undefined} */
+    let settled;
+    for (const [toolID, call] of calls) {
+      if (call.status !== "completed" || !launched.has(toolID)) continue;
+      if (settled === undefined) settled = new Map(calls);
+      settled.set(toolID, { ...call, status: "running" });
+    }
+    return settled ?? calls;
+  }
+
+  /**
    * One record with the digits a step's events reported. The read lands them at the step's end, and
    * the overlay is gone by then, so the digits are the same numbers either way.
    *
@@ -788,6 +923,70 @@ function createFleetLive(ctx, data, defer, onBeam) {
   }
 
   /**
+   * Hands one observed beam to the view, or holds it while the child's card row has not landed:
+   * the rail draws a beam only on a row it has, so a beam started before the family read names
+   * the child would spend its 680 ms unseen. A hold is bounded in count and time and dropped when
+   * the panel hides, the session changes or the projection resets.
+   *
+   * @param {Beam} beam
+   * @returns {void}
+   */
+  function emit(beam) {
+    if (inCards(beam.sessionID)) {
+      onBeam(beam);
+      return;
+    }
+    heldBeams = heldBeams.filter((held) => held.beam.id !== beam.id);
+    if (heldBeams.length >= HELD_BEAM_MAX) heldBeams.shift();
+    heldBeams.push({ beam, at: Date.now() });
+  }
+
+  /**
+   * Releases the held beams whose child has a card now, and drops those past the hold bound. The
+   * family read that adds the card fires `data.changed`, which is where this runs.
+   *
+   * @returns {void}
+   */
+  function releaseHeld() {
+    if (heldBeams.length === 0) return;
+    const at = Date.now();
+    /** @type {Beam[]} */
+    const ready = [];
+    /** @type {Array<Readonly<{ beam: Beam, at: number }>>} */
+    const waiting = [];
+    for (const held of heldBeams) {
+      if (at - held.at > HELD_BEAM_MS) continue;
+      if (inCards(held.beam.sessionID)) ready.push(held.beam);
+      else waiting.push(held);
+    }
+    heldBeams = waiting;
+    for (const beam of ready) onBeam(beam);
+  }
+
+  /**
+   * The inward beam for one returned result, identified by the inbox item that carried it so a
+   * replay of that item cannot draw a second one.
+   *
+   * @param {Readonly<{ childID: string, inboxID: string | undefined }>} result
+   * @returns {Beam}
+   */
+  function inward(result) {
+    if (result.inboxID !== undefined) {
+      return {
+        id: `in:${result.childID}:${result.inboxID}`,
+        sessionID: result.childID,
+        direction: "in",
+      };
+    }
+    returnSerial += 1;
+    return {
+      id: `in:${result.childID}:r${returnSerial}`,
+      sessionID: result.childID,
+      direction: "in",
+    };
+  }
+
+  /**
    * One delivered event, applied to the projection. The delivery is closed at the end of the host's
    * own batch, where `defer` runs it, so the count a flush sees is the batch's.
    *
@@ -805,6 +1004,8 @@ function createFleetLive(ctx, data, defer, onBeam) {
         tool(event.type, payload, Date.now());
       } else if (isLine(event.type) && inCards(sessionID)) {
         line(event.type, payload, Date.now());
+      } else if (event.type === "session.inbox.enqueued" && sessionID === familyRoot) {
+        returned(payload);
       }
     }
     if (armed) return;
@@ -825,15 +1026,19 @@ function createFleetLive(ctx, data, defer, onBeam) {
     count = 0;
     const silent = !visible || woke || delivered > 1;
     woke = false;
+    const arrived = returns;
+    returns = [];
     if (familyRoot !== null) {
       const root = familyRoot;
       const hydrated = subagentCalls(transcript(root));
-      const next = subagentCalls(merged(root));
+      const next = detectorCalls(root);
       if (previous === undefined) previous = hydrated;
       if (!silent) {
-        for (const beam of detectBeams(hydrated, previous, next)) onBeam(beam);
+        for (const beam of detectBeams(hydrated, previous, next)) emit(beam);
+        for (const result of arrived) emit(inward(result));
       }
       previous = next;
+      releaseHeld();
     }
     for (const sessionID of rereading) data.refresh(sessionID);
     rereading.clear();
@@ -872,6 +1077,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
     data.changed.Connect(() => {
       const root = routedRoot();
       if (root !== familyRoot) reset(root);
+      else releaseHeld();
     });
     Server.Connected.Connect((up) => {
       if (up) {
@@ -884,6 +1090,7 @@ function createFleetLive(ctx, data, defer, onBeam) {
     App.VisibilityChanged.Connect((shown) => {
       visible = shown;
       if (shown) woke = true;
+      else heldBeams = [];
     });
     ctx.Disposing.Connect(() => stop());
   }

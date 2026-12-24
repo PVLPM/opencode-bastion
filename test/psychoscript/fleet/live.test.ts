@@ -90,11 +90,14 @@ const SUCCESS = "session.tool.success";
 const USAGE = "session.usage.updated";
 const STEP_ENDED = "session.step.ended";
 const EXECUTION_SUCCEEDED = "session.execution.succeeded";
+const INBOX_ENQUEUED = "session.inbox.enqueued";
 const REASONING_STARTED = "session.reasoning.started";
 const REASONING_DELTA = "session.reasoning.delta";
 const REASONING_ENDED = "session.reasoning.ended";
 const TEXT_STARTED = "session.text.started";
 const TEXT_ENDED = "session.text.ended";
+/** The step whose assistant message carries a delegation on 2.6.7, absent from the read while it streams. */
+const STEP_MESSAGE = "msg_delegation";
 
 /** One server event, as a test hands it to the stub host's emitter. */
 type Event = Readonly<{ type: string; data: Json }>;
@@ -303,26 +306,65 @@ function view(harness: Harness): ReturnType<typeof buildFleetRead> {
 }
 
 /** The subagent tool's own events, as the server publishes them (§3.4.2's assumed shapes). */
-function startedEvent(id = TOOL, name = "subagent"): Event {
-  return { type: STARTED, data: { sessionID: ROOT, assistantMessageID: MESSAGE, id, name } };
+function startedEvent(id = TOOL, name = "subagent", messageID = MESSAGE): Event {
+  return { type: STARTED, data: { sessionID: ROOT, assistantMessageID: messageID, id, name } };
 }
 
-function calledEvent(input: Json, id = TOOL): Event {
-  return { type: CALLED, data: { sessionID: ROOT, assistantMessageID: MESSAGE, id, input } };
+function calledEvent(input: Json, id = TOOL, messageID = MESSAGE): Event {
+  return { type: CALLED, data: { sessionID: ROOT, assistantMessageID: messageID, id, input } };
 }
 
-function progressEvent(metadata: Json, id = TOOL): Event {
-  return { type: PROGRESS, data: { sessionID: ROOT, assistantMessageID: MESSAGE, id, metadata } };
+function progressEvent(metadata: Json, id = TOOL, messageID = MESSAGE): Event {
+  return { type: PROGRESS, data: { sessionID: ROOT, assistantMessageID: messageID, id, metadata } };
 }
 
-function successEvent(metadata: Json | undefined, id = TOOL): Event {
+function successEvent(metadata: Json | undefined, id = TOOL, messageID = MESSAGE): Event {
   const content: Json = [{ type: "text", text: "done" }];
   return {
     type: SUCCESS,
     data:
       metadata === undefined
-        ? { sessionID: ROOT, assistantMessageID: MESSAGE, id, content }
-        : { sessionID: ROOT, assistantMessageID: MESSAGE, id, content, metadata },
+        ? { sessionID: ROOT, assistantMessageID: messageID, id, content }
+        : { sessionID: ROOT, assistantMessageID: messageID, id, content, metadata },
+  };
+}
+
+/**
+ * One root inbox admission carrying a synthetic subagent result, as 2.6.7 publishes it. The text
+ * is synthetic and never read by the projection; only the metadata's source and childID are.
+ */
+function subagentReturn(childID = CHILD, inboxID = "msg_return_1"): Event {
+  return {
+    type: INBOX_ENQUEUED,
+    data: {
+      inboxID,
+      sessionID: ROOT,
+      item: {
+        type: "synthetic",
+        payload: {
+          text: '<background-result kind="subagent">child text</background-result>',
+          description: "Pulse test",
+          metadata: { source: "subagent", childID, agent: "build", state: "completed" },
+        },
+        delivery: "steer",
+      },
+    },
+  };
+}
+
+/** A completed subagent tool part as the read carries it: its metadata is slimmed to the child. */
+function subagentPart(id: string, childID: string): Json {
+  return {
+    id,
+    type: "tool",
+    name: "subagent",
+    state: {
+      status: "completed",
+      input: { agent: "build", description: "Pulse test" },
+      content: [{ type: "text", text: "done" }],
+      metadata: { sessionID: childID },
+    },
+    time: { created: 1_000, ran: 1_001 },
   };
 }
 
@@ -443,6 +485,200 @@ describe("the live layer", () => {
     expect(activity(harness)).toBe("Working…");
     // Nothing settled twice: the settle its own delivery reported is the only beam.
     expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["in"]);
+  });
+
+  it("draws one outward beam for a 2.6.7 background launch and no inward beam", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+
+    // The step's assistant message is not in the read yet: the tool events arrive first.
+    harness.deliver([startedEvent(TOOL, "subagent", STEP_MESSAGE)]);
+    harness.deliver([
+      calledEvent({ agent: "build", description: "Pulse test" }, TOOL, STEP_MESSAGE),
+    ]);
+    expect(harness.beams).toStrictEqual([]);
+
+    harness.deliver([progressEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE)]);
+    expect(harness.beams).toStrictEqual([
+      { id: `out:${CHILD}:${TOOL}`, sessionID: CHILD, direction: "out" },
+    ]);
+
+    // The success reports the child still running: it is the launch, not the child returning.
+    harness.deliver([successEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE)]);
+    expect(harness.beams).toStrictEqual([
+      { id: `out:${CHILD}:${TOOL}`, sessionID: CHILD, direction: "out" },
+    ]);
+  });
+
+  it("draws one inward beam when the child's result returns, and not for its launch", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    for (const event of [
+      startedEvent(TOOL, "subagent", STEP_MESSAGE),
+      calledEvent({ agent: "build", description: "Pulse test" }, TOOL, STEP_MESSAGE),
+      progressEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+      successEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+    ]) {
+      harness.deliver([event]);
+    }
+    expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["out"]);
+
+    harness.deliver([subagentReturn(CHILD, "msg_return_1")]);
+    expect(harness.beams).toStrictEqual([
+      { id: `out:${CHILD}:${TOOL}`, sessionID: CHILD, direction: "out" },
+      { id: `in:${CHILD}:msg_return_1`, sessionID: CHILD, direction: "in" },
+    ]);
+
+    // The same inbox item delivered again is a replay: no second result beam.
+    harness.deliver([subagentReturn(CHILD, "msg_return_1")]);
+    expect(harness.beams).toHaveLength(2);
+  });
+
+  it("draws no second beam when the read lands carrying the call the overlay already showed", async () => {
+    const harness = await started({
+      seed: (host) => host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined)),
+    });
+    for (const event of [
+      startedEvent(TOOL, "subagent", STEP_MESSAGE),
+      calledEvent({ agent: "build", description: "Pulse test" }, TOOL, STEP_MESSAGE),
+      progressEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+      successEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+    ]) {
+      harness.deliver([event]);
+    }
+    expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["out"]);
+
+    // The step ends and the head read lands with the completed call the overlay showed.
+    harness.host.answer(
+      HEAD,
+      page([assistant(STEP_MESSAGE, [subagentPart(TOOL, CHILD)], 1_100)], undefined),
+    );
+    harness.deliver([{ type: STEP_ENDED, data: { sessionID: ROOT } }]);
+    await harness.settle();
+    // A later delivery over the settled read draws nothing for the same call.
+    harness.deliver([successEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE)]);
+
+    expect(harness.beams.map((beam) => beam.direction)).toStrictEqual(["out"]);
+    expect(subagentCalls(messages(harness)).get(TOOL)?.status).toBe("completed");
+  });
+
+  it("draws no beam for a delegation that started before the window hydrated", async () => {
+    const harness = await started({
+      seed: (host) =>
+        host.answer(
+          HEAD,
+          page([assistant(STEP_MESSAGE, [subagentPart(TOOL, CHILD)], 1_100)], undefined),
+        ),
+    });
+    for (const event of [
+      startedEvent(TOOL, "subagent", STEP_MESSAGE),
+      calledEvent({ agent: "build", description: "Pulse test" }, TOOL, STEP_MESSAGE),
+      progressEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+      successEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+      { type: STEP_ENDED, data: { sessionID: ROOT } },
+    ]) {
+      harness.deliver([event]);
+    }
+    await harness.settle();
+
+    expect(harness.beams).toStrictEqual([]);
+  });
+
+  it("holds a beam until the child's card row lands, then draws it once", async () => {
+    const harness = await started({
+      seed: (host) => {
+        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
+        // The family read has not discovered the child yet when the delegation runs.
+        host.answer(FAMILY, page([], undefined));
+      },
+    });
+    for (const event of [
+      startedEvent(TOOL, "subagent", STEP_MESSAGE),
+      calledEvent({ agent: "build", description: "Pulse test" }, TOOL, STEP_MESSAGE),
+      progressEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+    ]) {
+      harness.deliver([event]);
+    }
+    // No card row exists yet, so the beam is held instead of being spent unseen.
+    expect(harness.beams).toStrictEqual([]);
+
+    // The family read that names the child lands: the held beam is handed over.
+    harness.host.answer(
+      FAMILY,
+      page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined),
+    );
+    harness.host.change(ROOT);
+    await harness.settle();
+
+    expect(harness.beams).toStrictEqual([
+      { id: `out:${CHILD}:${TOOL}`, sessionID: CHILD, direction: "out" },
+    ]);
+  });
+
+  it("drops a held beam when the panel hides or the route changes", async () => {
+    const second = "ses_child_2";
+    const harness = await started({
+      sessions: [session(ROOT, undefined), session(CHILD, ROOT), session(OTHER, undefined)],
+      seed: (host) => {
+        host.answer(HEAD, page([assistant(MESSAGE, [], undefined)], undefined));
+        host.answer(FAMILY, page([], undefined));
+        host.answer(`/api/session?parentID=${second}&limit=200`, page([], undefined));
+        host.answer(`/api/session/${second}/message?limit=50&order=desc`, page([], undefined));
+        host.answer(`/api/session/${OTHER}`, { data: answer({ id: OTHER }) });
+        host.answer(`/api/session?parentID=${OTHER}&limit=200`, page([], undefined));
+        host.answer(`/api/session/${OTHER}/message?limit=50&order=desc`, page([], undefined));
+      },
+    });
+    for (const event of [
+      startedEvent(TOOL, "subagent", STEP_MESSAGE),
+      calledEvent({ agent: "build", description: "Pulse test" }, TOOL, STEP_MESSAGE),
+      progressEvent({ sessionID: CHILD, status: "running" }, TOOL, STEP_MESSAGE),
+    ]) {
+      harness.deliver([event]);
+    }
+    // The child has no card yet: the outward beam is held.
+    expect(harness.beams).toStrictEqual([]);
+
+    // Hiding drops the held beam: showing again does not draw the old one.
+    harness.host.show(false);
+    harness.host.show(true);
+    harness.host.answer(
+      FAMILY,
+      page([answer({ id: CHILD, parentID: ROOT, agent: "build" })], undefined),
+    );
+    harness.host.change(ROOT);
+    await harness.settle();
+    expect(harness.beams).toStrictEqual([]);
+
+    // A second delegation waits for another child the family does not name yet; a route change
+    // drops that one too, so the family naming the child later draws nothing.
+    harness.deliver([startedEvent("tool_2", "subagent", STEP_MESSAGE)]);
+    harness.deliver([
+      calledEvent({ agent: "build", description: "Follow-up" }, "tool_2", STEP_MESSAGE),
+    ]);
+    harness.deliver([
+      progressEvent({ sessionID: second, status: "running" }, "tool_2", STEP_MESSAGE),
+    ]);
+    expect(harness.beams).toStrictEqual([]);
+    harness.host.routeTo(OTHER);
+    await harness.settle();
+    harness.host.routeTo(ROOT);
+    await harness.settle();
+    harness.host.answer(
+      FAMILY,
+      page(
+        [
+          answer({ id: CHILD, parentID: ROOT, agent: "build" }),
+          answer({ id: second, parentID: ROOT, agent: "build" }),
+        ],
+        undefined,
+      ),
+    );
+    harness.host.change(ROOT);
+    await harness.settle();
+    expect(harness.beams).toStrictEqual([]);
   });
 
   it("drops an event the read has already moved past", async () => {
@@ -804,9 +1040,9 @@ describe("the live layer", () => {
     // And the layer is live again: the next transition anyone can watch draws its dot.
     harness.deliver([startedEvent("tool_2")]);
     harness.deliver([calledEvent({ agent: "build" }, "tool_2")]);
-    harness.deliver([progressEvent({ sessionID: GRANDCHILD }, "tool_2")]);
+    harness.deliver([progressEvent({ sessionID: CHILD }, "tool_2")]);
     expect(harness.beams).toStrictEqual([
-      { id: `out:${GRANDCHILD}:tool_2`, sessionID: GRANDCHILD, direction: "out" },
+      { id: `out:${CHILD}:tool_2`, sessionID: CHILD, direction: "out" },
     ]);
   });
 
