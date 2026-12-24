@@ -10,6 +10,7 @@ import type {
   TokenUsageInfo,
 } from "@opencode/client/promise";
 
+import { backgroundWork, type JobRef } from "../model/background";
 import { buildFleet, sessionTitle, type SessionSnapshot } from "../model/fleet";
 import { deriveLanes, type LaneSession } from "../model/lanes";
 import {
@@ -21,7 +22,7 @@ import {
   type PriceTable,
   type UsageRecord,
 } from "../model/pricing";
-import { latestAssistant } from "../model/status";
+import { isTicking, latestAssistant } from "../model/status";
 import type { FleetView, LanesView, LineStats } from "../model/types";
 import { tokenTotal } from "../model/usage";
 
@@ -235,12 +236,18 @@ export interface FleetReadInput {
   readonly complete: boolean;
   readonly lines: (sessionID: string) => LineStats | undefined;
   readonly prices: PriceTable | undefined;
+  /** The host's running jobs for this family; undefined when unknown. */
+  readonly jobs?: readonly JobRef[] | undefined;
 }
 
 /** The fleet view both parts render, built from their own store. */
 export function buildFleetRead(input: FleetReadInput): FleetView {
   const { data } = input;
+  const parents = new Map<string, string | undefined>();
+  for (const info of [...input.children, ...input.descendants]) parents.set(info.id, info.parentID);
+  const work = backgroundWork(input.jobs, input.root.id, (id) => parents.get(id));
   const snapshot = (info: SessionInfo): SessionSnapshot => ({
+    background: work.get(info.id),
     info,
     running: data.session.status(info.id) === "running",
     messages: data.session.message.list(info.id),
@@ -305,18 +312,18 @@ interface LanesReadInput {
 
 /** The lanes view for the same family, following the fleet's statuses. */
 export function buildLanesRead(input: LanesReadInput, fleet: FleetView): LanesView {
-  const statuses = new Map<string, FleetView["root"]["status"]>();
+  const views = new Map<string, FleetView["root"]>();
   for (const agent of [fleet.root, ...fleet.active, ...fleet.inactive]) {
-    statuses.set(agent.sessionID, agent.status);
+    views.set(agent.sessionID, agent);
   }
   const laneSession = (info: SessionInfo): LaneSession => {
     // The lane follows the card statuses, which a disconnect demotes to
     // Unknown; the raw store status cannot outrank that.
-    const status = statuses.get(info.id);
+    const view = views.get(info.id);
     return {
       info,
-      running: status === "running" || status === "waiting",
-      waiting: status === "waiting",
+      running: view !== undefined && isTicking(view),
+      waiting: view?.status === "waiting",
       messages: input.data.session.message.list(info.id),
     };
   };

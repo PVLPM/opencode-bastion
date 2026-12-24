@@ -719,12 +719,10 @@ function createFleetLive(ctx, data, defer, onBeam) {
     const routed = data.family();
     if (routed === undefined || digits.size === 0) return routed;
     return {
+      ...routed,
       root: withDigits(routed.root),
       children: routed.children.map(withDigits),
       descendants: routed.descendants.map(withDigits),
-      currentID: routed.currentID,
-      complete: routed.complete,
-      connected: routed.connected,
     };
   }
 

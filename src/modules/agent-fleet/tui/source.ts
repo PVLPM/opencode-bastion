@@ -3,12 +3,17 @@ import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from
 
 import type { FleetReadData, FleetSyncData } from "../data/fleet-view";
 import { createFleetPart, type LineRefresh } from "../data/line-refresh";
+import type { JobRef } from "../model/background";
 import type { PriceTable } from "../model/pricing";
 import type { FleetView, LanesView } from "../model/types";
 import type { FirstUserMessages } from "./first-user";
 
 /** The TUI data slice: the shared read and sync shapes; the SDK types erase. */
-export type TuiFleetData = FleetReadData & FleetSyncData;
+export type TuiFleetData = FleetReadData &
+  FleetSyncData & {
+    /** Running jobs of a session and of those below it; a host without it has none to show. */
+    readonly job?: { list(sessionID: string): readonly JobRef[] };
+  };
 
 export interface TuiFleetHost {
   /** The module-lifetime diff cache; reopening the panel reuses its answers. */
@@ -122,6 +127,7 @@ export function createTuiFleetSource(
       root,
       children,
       descendants,
+      jobs: data.job?.list(rootID),
       scope: rootID,
       currentID: routedID,
       connected: true,

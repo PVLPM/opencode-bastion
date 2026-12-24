@@ -12,6 +12,7 @@ import { createFakeHost } from "../data/fake-host";
 import {
   makeAgent,
   makeAssistant,
+  makeIdle,
   makeModel,
   makeProvider,
   makeSession,
@@ -86,6 +87,39 @@ describe("createTuiFleetSource", () => {
         "ses-root",
         "ses-child",
       ]);
+    } finally {
+      source.dispose();
+    }
+  });
+
+  it("keeps a root running while its background subagent does", async () => {
+    const fake = createFakeHost({
+      routed: "ses-root",
+      sessions: [
+        {
+          info: makeSession({ id: "ses-root", created: 5, idle: 30 }),
+          messages: [
+            makeAssistant({ created: 20, completed: 29 }),
+            makeIdle("succeeded", undefined, 30),
+          ],
+        },
+        { info: makeSession({ id: "ses-child", parentID: "ses-root" }) },
+      ],
+    });
+    fake.setStatus("ses-child", "running");
+    fake.setJobs([{ id: "job-1", kind: "subagent", status: "running", sessionID: "ses-root" }]);
+    const source = mount(fake);
+    try {
+      await settle();
+      expect(source.fleet()?.root).toMatchObject({
+        status: "running",
+        background: true,
+        activity: "Background subagent",
+        endedAt: 30,
+      });
+
+      fake.setJobs([]);
+      expect(source.fleet()?.root).toMatchObject({ status: "done", background: false });
     } finally {
       source.dispose();
     }

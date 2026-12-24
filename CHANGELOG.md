@@ -26,6 +26,8 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
 - **Cost after a failed compaction.** A compaction that names no model is now
   estimated (`~`) by the model OpenCode would run it on, so one failed
   compaction no longer hides the card's cost and the family total.
+- **Background work.** An agent whose turn ended with a background shell or
+  subagent still running now shows as running, not finished.
 
 - **CPU and RAM popup.** Hovering the readout previews the charts and groups;
   clicking it, or pressing Enter on it, opens the popup whose groups expand. In

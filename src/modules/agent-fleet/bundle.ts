@@ -8,6 +8,7 @@ import * as monitor from "../resource-monitor/model/bundle";
 // `export *` over name-clash-free modules keeps the surface the modules' own, never a curated
 // copy that can drift.
 export * from "./model/activity";
+export * from "./model/background";
 export * from "./model/cost-copy";
 export * from "./model/delegations";
 export * from "./model/easing";

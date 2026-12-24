@@ -21,6 +21,8 @@ export interface SessionSnapshot {
   permissions: number;
   forms: number;
   lines: LineStats | undefined;
+  /** The activity words of the running background jobs that count for this session. */
+  background?: string | undefined;
 }
 
 export interface FleetInput {
@@ -223,8 +225,14 @@ function agentView(
   taskText: string | undefined,
   costs: ReadonlyMap<string, SessionPrice>,
 ): AgentView {
+  // The Desktop calls a session busy while anything below it runs; one with background work whose
+  // own transcript ends at an idle marker is not executing itself.
+  const executing =
+    snapshot.running &&
+    (snapshot.background === undefined ||
+      snapshot.messages[snapshot.messages.length - 1]?.type !== "idle");
   const derived = deriveStatus({
-    running: snapshot.running,
+    running: executing,
     permissions: snapshot.permissions,
     forms: snapshot.forms,
     info: snapshot.info,
@@ -232,9 +240,11 @@ function agentView(
   });
   // A disconnected host cannot confirm a live status; keep the historical
   // tokens, cost and task, but do not present stale activity as current.
-  const status = liveStatus(derived.status, input.connected);
-  const disconnected = status !== derived.status;
-  const interval = sessionInterval(snapshot.info, snapshot.running && !disconnected);
+  const work = executing || derived.status === "waiting" ? undefined : snapshot.background;
+  const own = work === undefined ? derived.status : "running";
+  const status = liveStatus(own, input.connected);
+  const disconnected = status !== own;
+  const interval = sessionInterval(snapshot.info, executing && !disconnected);
   const assistantModel = latestAssistantModel(snapshot.messages);
   const model = assistantModel ?? snapshot.info.model;
   return {
@@ -244,23 +254,25 @@ function agentView(
     model: input.modelLabel(snapshot.info.location, model),
     effort: assistantModel?.variant,
     status,
-    statusDetail: disconnected ? undefined : derived.detail,
+    background: work !== undefined && !disconnected,
+    statusDetail: disconnected || work !== undefined ? undefined : derived.detail,
     activity: disconnected
       ? undefined
-      : deriveActivity(snapshot.messages, derived.status, derived.detail),
+      : (work ?? deriveActivity(snapshot.messages, derived.status, derived.detail)),
     task,
     taskText,
     startedAt: interval.startedAt,
-    endedAt: disconnected
-      ? lastObservedAssistantAt(snapshot.messages, interval.startedAt)
-      : interval.endedAt,
+    endedAt:
+      disconnected && work === undefined
+        ? lastObservedAssistantAt(snapshot.messages, interval.startedAt)
+        : interval.endedAt,
     tokens: sessionTokens(snapshot.info.tokens),
     cost: costs.get(snapshot.info.id)?.money,
     context: contextUsage(snapshot.messages, (ref) =>
       input.contextLimit(snapshot.info.location, ref),
     ),
     lines: snapshot.lines,
-    errorKind: disconnected ? undefined : derived.errorKind,
+    errorKind: disconnected || work !== undefined ? undefined : derived.errorKind,
     current: snapshot.info.id === input.currentID,
   };
 }

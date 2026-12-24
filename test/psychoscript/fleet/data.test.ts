@@ -7,6 +7,7 @@ import {
   type FleetReadInput,
   buildFleetRead,
 } from "../../../src/modules/agent-fleet/data/read";
+import type { JobRef } from "../../../src/modules/agent-fleet/model/background";
 import type { SessionInfo } from "@opencode/client/promise";
 import { createStubHost, type Json, type StubHost, type StubSession } from "../stub-host";
 
@@ -30,8 +31,11 @@ interface FleetData extends FleetReadData {
         currentID: string;
         complete: boolean;
         connected: boolean;
+        jobs: ReadonlyArray<JobRef> | undefined;
       }>
     | undefined;
+  readonly background: () => ReadonlyMap<string, string>;
+  readonly root: () => string | null;
   readonly diff: (
     sessionID: string,
     range: Readonly<{ from: string; to: string; at: number }> | undefined,
@@ -255,6 +259,11 @@ function historyName(sessionID: string): string {
   return `fleet.history.v2.${SERVER}|${sessionID}`;
 }
 
+/** The read of a family's running jobs. */
+function jobsOf(root: string): string {
+  return `/api/experimental/job?sessionID=${root}&descendants=true&status=running`;
+}
+
 /**
  * One `messagesVersion` as the 2.6 host reports it: a hash of the session's messages
  * (session.rs:372-404), so its numeric order says nothing about which read is the later one.
@@ -392,6 +401,7 @@ describe("the family read", () => {
         );
         stub.answer(nestedOf(CHILD), page([], undefined));
         stub.answer(nestedOf("ses_child2"), page([], undefined));
+        stub.answer(jobsOf(ROOT), { data: [] });
       },
     });
     data.start();
@@ -579,6 +589,7 @@ describe("the family read", () => {
         stub.answer(nestedOf(CHILD), page([], undefined));
         stub.answer(`/api/session/${other}`, one({ id: other }));
         stub.answer(nestedOf(other), page([], undefined));
+        stub.answer(jobsOf(other), { data: [] });
       },
     });
     host.answer(`/api/session/${other}/message?limit=50&order=desc`, page([], undefined));
@@ -1155,6 +1166,8 @@ describe("the paged walk", () => {
     await startNext();
     host.holdNextRequest(older);
     await startNext();
+    // The job read the family pass asked for once its walk was queued.
+    await startNext();
     await startNext();
     const parked = startNext();
     // The subagent leaves the list while that page is out, so the read that drops it releases its
@@ -1512,6 +1525,153 @@ describe("a reconnect", () => {
     expect(data.session.get(ROOT)?.cost).toBe(0.5);
     expect(data.session.get(ROOT)?.outcome).toBe("succeeded");
     expect(host.requests().filter((path) => path === FAMILY).length).toBe(2);
+  });
+});
+
+describe("the background jobs", () => {
+  const JOBS = jobsOf(ROOT);
+  const OTHER = "ses_other";
+  const OTHER_JOBS = jobsOf(OTHER);
+
+  function wireJob(sessionID: string, status = "running", id = "job-1") {
+    return { id, kind: "shell", status, sessionID, command: "secret command", title: "secret" };
+  }
+
+  function listed(...jobs: ReadonlyArray<Json>): Json {
+    return { data: [...jobs] };
+  }
+
+  function jobReads(host: StubHost): number {
+    return host.requests().filter((path) => path.startsWith("/api/experimental/job")).length;
+  }
+
+  function event(host: StubHost, sessionID: string, status: string, id = "job-1"): void {
+    host.emit("experimental.job.updated", { info: wireJob(sessionID, status, id) });
+  }
+
+  async function shown(jobs: Json | undefined, options: Setup = familyOf()): Promise<Harness> {
+    const harness = setup(options);
+    if (jobs !== undefined) harness.host.answer(JOBS, jobs);
+    harness.data.start();
+    await harness.settle();
+    return harness;
+  }
+
+  it("asks once for the family's running jobs and keeps no command or title", async () => {
+    const { host, data } = await shown(listed(wireJob(CHILD)));
+
+    expect(host.requests().filter((path) => path === JOBS)).toHaveLength(1);
+    expect(data.family()?.jobs).toStrictEqual([
+      { id: "job-1", kind: "shell", status: "running", sessionID: CHILD },
+    ]);
+    expect([...data.background().keys()]).toStrictEqual([CHILD]);
+    expect(host.requestMethods().every((method) => method === "GET")).toBe(true);
+  });
+
+  const unknown = [
+    ["a host without the route", undefined],
+    ["an answer that is no job list", { data: "nope" }],
+  ] as const;
+
+  for (const [name, jobs] of unknown) {
+    it(`knows no jobs from ${name}`, async () => {
+      const { data } = await shown(jobs);
+      expect(data.family()?.jobs).toBeUndefined();
+      expect(data.background().size).toBe(0);
+    });
+  }
+
+  it("reads again on a job event and lets a finished job go", async () => {
+    const harness = await shown(listed(wireJob(CHILD)));
+    const { host, data, settle } = harness;
+    const version = data.changed.Version();
+
+    host.answer(JOBS, listed());
+    event(host, CHILD, "completed");
+    await settle();
+
+    expect(jobReads(host)).toBe(2);
+    expect(data.family()?.jobs).toStrictEqual([]);
+    expect(data.changed.Version()).toBeGreaterThan(version);
+  });
+
+  it("forgets the list when a re-read fails", async () => {
+    const { host, data, settle } = await shown(listed(wireJob(CHILD)));
+    host.refuse(JOBS);
+    event(host, CHILD, "completed");
+    await settle();
+    expect(data.family()?.jobs).toBeUndefined();
+  });
+
+  it("asks nothing for another family's job or for a running job it already holds", async () => {
+    const options = familyOf();
+    const { host, settle } = await shown(listed(wireJob(CHILD)), {
+      ...options,
+      sessions: [...(options.sessions ?? []), session(OTHER, undefined)],
+    });
+
+    event(host, OTHER, "running", "job-other");
+    event(host, CHILD, "running");
+    await settle();
+
+    expect(jobReads(host)).toBe(1);
+  });
+
+  it("coalesces a burst into one read on the wire and one after it", async () => {
+    const { host, data, settle, startNext } = await shown(listed());
+
+    host.holdNextRequest(JOBS);
+    event(host, ROOT, "running", "job-a");
+    const first = startNext();
+    event(host, ROOT, "running", "job-b");
+    event(host, ROOT, "running", "job-c");
+    event(host, CHILD, "running", "job-d");
+    expect(jobReads(host)).toBe(2);
+    host.answer(JOBS, listed(wireJob(ROOT)));
+    host.answerRequest();
+    await first;
+    await settle();
+
+    expect(jobReads(host)).toBe(3);
+    expect(data.family()?.jobs).toHaveLength(1);
+  });
+
+  it("ignores an answer that arrives after the family changed", async () => {
+    const options = familyOf();
+    const harness = setup({
+      ...options,
+      sessions: [...(options.sessions ?? []), session(OTHER, undefined)],
+    });
+    const { host, data, settle, startNext } = harness;
+    host.answer(JOBS, listed(wireJob(ROOT)));
+    host.answer(`/api/session/${OTHER}`, one({ id: OTHER }));
+    host.answer(nestedOf(OTHER), page([], undefined));
+    host.answer(OTHER_JOBS, listed());
+    host.holdNextRequest(JOBS);
+    data.start();
+    await startNext();
+    const jobs = startNext();
+    host.routeTo(OTHER);
+    host.answerRequest();
+    await jobs;
+    await settle();
+
+    expect(data.root()).toBe(OTHER);
+    expect(data.family()?.jobs).toStrictEqual([]);
+    expect(data.background().size).toBe(0);
+  });
+
+  it("drops its copy on a reconnect and reads the list again", async () => {
+    const { host, data, settle } = await shown(listed(wireJob(CHILD)));
+
+    host.connected.fire(false);
+    host.answer(JOBS, listed());
+    host.connected.fire(true);
+    expect(data.background().size).toBe(0);
+    await settle();
+
+    expect(jobReads(host)).toBe(2);
+    expect(data.family()?.jobs).toStrictEqual([]);
   });
 });
 

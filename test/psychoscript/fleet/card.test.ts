@@ -61,6 +61,7 @@ function agent(overrides: Partial<AgentView> = {}): AgentView {
     effort: "medium",
     status: "running",
     statusDetail: undefined,
+    background: false,
     activity: "Working…",
     task: "Fix the parser",
     taskText: "Fix the parser\nand keep the tests",

@@ -14,6 +14,7 @@ function agent(values: Partial<AgentView> & { readonly sessionID: string }): Age
     effort: undefined,
     status: "running",
     statusDetail: undefined,
+    background: false,
     activity: undefined,
     task: undefined,
     taskText: undefined,

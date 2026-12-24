@@ -31,9 +31,21 @@
 // instead of vanishing. Every read that answers "the newest state of X" is a `Server.Resource` keyed
 // by a version; only the two paged walks use `Server.RequestAsync`, because a cursor cannot be spelled
 // as one path.
+//
+// Background jobs are the one thing neither the store nor a transcript knows. The family's running
+// jobs are read once when it is shown, again when an `experimental.job` event or a reconnect says
+// they moved, one request on the wire at a time. Only ids, kinds, statuses and owners are kept.
 
 const { rootOf, rootWalk } = require("./root.js");
-const { EMPTY_LEDGER, thinMessages, withLedger, slimMessage } = require("../model.bundle.js");
+const {
+  EMPTY_LEDGER,
+  thinMessages,
+  withLedger,
+  slimMessage,
+  backgroundWork,
+  jobRef,
+  runningJobs,
+} = require("../model.bundle.js");
 
 /**
  * The message route's page size. A raw page is parsed inside the plugin VM and one tool output
@@ -53,6 +65,7 @@ const HOLDERS = "fleet.holders.v1";
 
 /** What `Server.Invalidate` drops on a reconnect: the family list and every session read (§3.3). */
 const SESSION_PREFIX = "/api/session";
+const JOB_PATH = "/api/experimental/job?sessionID=";
 
 /**
  * The server's own word that a location's catalog changed. A server that is still starting answers
@@ -168,6 +181,7 @@ const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
  *   currentID: string,
  *   complete: boolean,
  *   connected: boolean,
+ *   jobs: readonly import("../model.bundle.js").JobRef[] | undefined,
  * }>} Family
  */
 
@@ -178,6 +192,8 @@ const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
  * @typedef {Readonly<{
  *   start: () => void,
  *   changed: Redraw,
+ *   jobsChanged: Redraw,
+ *   background: () => ReadonlyMap<string, string>,
  *   panel: (active: boolean) => void,
  *   refresh: (sessionID: string) => void,
  *   landed: () => number,
@@ -362,6 +378,8 @@ function createFleetData(ctx, spawn, wait) {
 
   /** The redraw and version signal every view memo reads. */
   const changed = ctx.CreateSignal();
+  /** Moves only when the running jobs do: what the composer pill follows. */
+  const jobsChanged = ctx.CreateSignal();
   /** This window's token in the holder registry: minted once, for the life of the half. */
   const token = System.RandomId();
 
@@ -424,6 +442,16 @@ function createFleetData(ctx, spawn, wait) {
   let reading = false;
   /** Whether a change arrived during that read: it costs exactly one more read once it settles. */
   let pending = false;
+
+  /** The family's running jobs; undefined while unknown. */
+  /** @type {readonly import("../model.bundle.js").JobRef[] | undefined} */
+  let jobs;
+  let jobsReading = false;
+  let jobsPending = false;
+  /** Whether the list is owed a read the next family pass makes: a new family, or a reconnect. */
+  let jobsDue = false;
+  /** Outdates the job read on the wire: a family change or a reconnect. */
+  let jobsGeneration = 0;
 
   /** The sessions one pass has given up on, cleared by the next trigger. */
   const denied = new Set();
@@ -981,6 +1009,7 @@ function createFleetData(ctx, spawn, wait) {
         }
         changed.Fire();
         pump();
+        if (jobsDue) readJobs();
       } finally {
         reading = false;
         // One more read covers every change that arrived meanwhile, and the route is the one to
@@ -999,6 +1028,82 @@ function createFleetData(ctx, spawn, wait) {
       reading = false;
       throw error;
     }
+  }
+
+  /**
+   * @param {readonly import("../model.bundle.js").JobRef[] | undefined} next
+   * @returns {void}
+   */
+  function keepJobs(next) {
+    /** @param {typeof jobs} list */
+    const key = (list) =>
+      list?.map((job) => job.id + " " + job.kind + " " + job.sessionID).join("\n");
+    if (key(jobs) === key(next)) return;
+    jobs = next;
+    jobsChanged.Fire();
+    changed.Fire();
+  }
+
+  /**
+   * Reads the family's running jobs, one request at a time: what moves while one is on the wire is
+   * one more read after it. A refused, failed or unexpected answer leaves them unknown.
+   *
+   * @returns {void}
+   */
+  function readJobs() {
+    if (jobsReading) {
+      jobsPending = true;
+      return;
+    }
+    const root = rootID;
+    if (root === null) return;
+    jobsReading = true;
+    jobsDue = false;
+    const generation = jobsGeneration;
+    const run = async () => {
+      let answered;
+      try {
+        const answer = await Server.RequestAsync(
+          "GET",
+          JOB_PATH + encodeURIComponent(root) + "&descendants=true&status=running",
+        );
+        if (answer.ok) answered = runningJobs(answer.json);
+      } finally {
+        jobsReading = false;
+        if (generation === jobsGeneration) keepJobs(answered);
+        if (jobsPending) {
+          jobsPending = false;
+          readJobs();
+        }
+      }
+    };
+    try {
+      spawn(run);
+    } catch (error) {
+      jobsReading = false;
+      throw error;
+    }
+  }
+
+  /**
+   * One job moved. A session the store places under another root is none of this family's, and a
+   * progress report of a job already held changes nothing that is kept.
+   *
+   * @param {import("../model.bundle.js").JobRef | undefined} job
+   * @returns {void}
+   */
+  function jobEvent(job) {
+    if (rootID === null) return;
+    if (job !== undefined) {
+      const owner = held(job.sessionID) ? undefined : Sessions.Get(job.sessionID);
+      if (owner !== undefined && owner !== null) {
+        const walk = rootWalk(owner, (id) => Sessions.Get(id));
+        if (walk.pending === undefined && walk.root.id !== rootID) return;
+      }
+      const known = jobs?.some((entry) => entry.id === job.id) === true;
+      if (job.status === "running" && known && !jobsReading) return;
+    }
+    readJobs();
   }
 
   /**
@@ -1272,6 +1377,9 @@ function createFleetData(ctx, spawn, wait) {
     paged = [];
     nested = new Map();
     ready = false;
+    jobsGeneration += 1;
+    jobsDue = true;
+    keepJobs(undefined);
     denied.clear();
     again.clear();
     rootID = root;
@@ -1391,6 +1499,10 @@ function createFleetData(ctx, spawn, wait) {
     if (up) {
       Server.Invalidate(SESSION_PREFIX);
       epoch += 1;
+      // A server restart loses jobs without an event, so the held list says nothing any more.
+      jobsGeneration += 1;
+      jobsDue = true;
+      keepJobs(undefined);
       for (const [sessionID, entry] of entries) {
         if (entry.count > 0) again.add(sessionID);
       }
@@ -1422,6 +1534,7 @@ function createFleetData(ctx, spawn, wait) {
     };
     Models.Changed.Connect(recatalog);
     for (const type of CATALOG_EVENTS) Server.OnEvent(type).Connect(recatalog);
+    Server.OnEvent("experimental.job").Connect((event) => jobEvent(jobRef(event.data?.info)));
     Server.Connected.Connect((up) => reconnect(up));
     App.VisibilityChanged.Connect((shown) => {
       visible = shown;
@@ -1437,6 +1550,8 @@ function createFleetData(ctx, spawn, wait) {
       meta.clear();
       entries.clear();
       awaited.clear();
+      jobsGeneration += 1;
+      jobs = undefined;
     });
     route(routed);
     pump();
@@ -1445,6 +1560,19 @@ function createFleetData(ctx, spawn, wait) {
   return {
     start,
     changed,
+    jobsChanged,
+    /**
+     * The activity words of each card with a running background job, from the records this window
+     * holds: an owner it cannot place counts for the root.
+     *
+     * @returns {ReadonlyMap<string, string>}
+     */
+    background: () =>
+      backgroundWork(
+        jobs,
+        rootID ?? "",
+        (id) => meta.get(id)?.parentID ?? Sessions.Get(id)?.parentId,
+      ),
     /**
      * The root of the family the route shows, or null while it names none or its ancestors are
      * still being resolved: the one root the panel, the pill and the live layer read.
@@ -1514,6 +1642,7 @@ function createFleetData(ctx, spawn, wait) {
         currentID: routedID === "" ? root.id : routedID,
         complete: ready,
         connected,
+        jobs,
       };
     },
     /**

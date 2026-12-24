@@ -46,6 +46,7 @@ const {
   buildLanesRead,
   formatMoney,
   formatTokenMetric,
+  isTicking,
   latestLineRange,
   sumLines,
 } = require("../lib/model.bundle.js");
@@ -543,8 +544,8 @@ function emptyPanel(ui) {
  */
 function liveMembers(fleet) {
   if (fleet === undefined) return 0;
-  const rootLive = fleet.root.status === "running" || fleet.root.status === "waiting";
-  return fleet.active.length + (rootLive ? 1 : 0);
+  // Only a member whose time still runs needs the clock; background-only work does not.
+  return [fleet.root, ...fleet.active].filter((agent) => isTicking(agent)).length;
 }
 
 /**
@@ -954,6 +955,7 @@ function register(ctx, deps) {
         currentID: family.currentID,
         connected: family.connected,
         complete: family.complete,
+        jobs: family.jobs,
         lines: linesOf,
         prices: pricedTable ?? NO_PRICE_TABLE,
       })
@@ -1013,7 +1015,13 @@ function register(ctx, deps) {
     lanesRecovery.dispose();
   });
 
-  attachPill(ctx, { enabled, panelId: PANEL_ID, root: () => data.root() });
+  attachPill(ctx, {
+    enabled,
+    panelId: PANEL_ID,
+    root: () => data.root(),
+    background: () => data.background(),
+    jobsChanged: data.jobsChanged,
+  });
 
   return ctx.AddPanel({
     id: PANEL_ID,

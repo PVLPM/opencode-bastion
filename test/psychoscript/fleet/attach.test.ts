@@ -22,6 +22,8 @@ interface AttachOptions {
   readonly enabled: () => boolean;
   readonly panelId: string;
   readonly root: () => string | null;
+  readonly background: () => ReadonlyMap<string, string>;
+  readonly jobsChanged: Readonly<{ Version: () => number }>;
 }
 
 interface AttachModule {
@@ -101,6 +103,9 @@ function setup(options: {
   readonly rootOutcome?: string;
   readonly children?: ReadonlyArray<Json>;
   readonly root?: () => string | null;
+  /** The members the adapter's job list names. */
+  readonly background?: () => ReadonlyMap<string, string>;
+  readonly jobsChanged?: ReturnType<StubHost["ctx"]["CreateSignal"]>;
 }): Harness {
   const host = createStubHost({
     settings: { agentFleet: true, resourceMonitor: true },
@@ -117,6 +122,8 @@ function setup(options: {
     panelId: "fleet",
     // The family root the adapter resolves; these cases all sit in the one family.
     root: options.root ?? (() => ROOT),
+    background: options.background ?? (() => new Map()),
+    jobsChanged: options.jobsChanged ?? host.ctx.CreateSignal(),
   });
   const pill = host.pill();
   if (pill?.show === undefined || pill.run === undefined)
@@ -405,6 +412,48 @@ describe("the pill contribution", () => {
 
     expect(show(CHILD_A)?.label).toBe("2 agents · 1 running");
     expect(show(ROOT)).toBeUndefined();
+  });
+});
+
+describe("the pill with background jobs", () => {
+  const family = [
+    session({ id: ROOT, status: "idle" }),
+    session({ id: CHILD_A, parentId: ROOT, status: "idle" }),
+    session({ id: CHILD_B, parentId: ROOT, status: "waiting-question" }),
+  ];
+  const children = [outcomeInfo(CHILD_A, "succeeded")];
+  const work = (...ids: string[]) => new Map(ids.map((id) => [id, "Background shell"]));
+
+  const cases: ReadonlyArray<readonly [string, ReadonlyMap<string, string>, string]> = [
+    ["a finished child's job", work(CHILD_A), "3 agents · 1 needs you"],
+    ["no jobs", work(), "3 agents · 1 needs you"],
+  ];
+
+  for (const [name, background, label] of cases) {
+    it(`keeps waiting first with ${name}`, () => {
+      const { show } = setup({
+        sessions: family,
+        routed: ROOT,
+        children,
+        background: () => background,
+      });
+      expect(show(ROOT)?.label).toBe(label);
+    });
+  }
+
+  it("counts a finished root and child as running while their jobs run", () => {
+    let background = work(ROOT, CHILD_A);
+    const { show } = setup({
+      sessions: family.slice(0, 2),
+      routed: ROOT,
+      rootOutcome: "succeeded",
+      children,
+      background: () => background,
+    });
+    expect(show(ROOT)?.label).toBe("2 agents · 2 running");
+
+    background = work();
+    expect(show(ROOT)).toMatchObject({ label: "2 agents", icon: "check-small" });
   });
 });
 

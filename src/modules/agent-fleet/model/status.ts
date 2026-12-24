@@ -7,7 +7,7 @@ import type {
 } from "@opencode/client/promise";
 
 import { memoPastOverlay } from "./memo";
-import type { AgentStatus, ErrorKind } from "./types";
+import type { AgentStatus, AgentView, ErrorKind } from "./types";
 
 export type StatusInfo =
   | SessionInfo
@@ -154,6 +154,14 @@ function idleStatus(input: StatusInput): StatusResult {
 export function liveStatus(status: AgentStatus, connected: boolean): AgentStatus {
   if (connected) return status;
   return status === "running" || status === "waiting" ? "unknown" : status;
+}
+
+/**
+ * Whether a member's time still runs: it waits, or it executes. One that only has background work
+ * left ended its turn, so no clock runs for it.
+ */
+export function isTicking(agent: Pick<AgentView, "status" | "background">): boolean {
+  return agent.status === "waiting" || (agent.status === "running" && !agent.background);
 }
 
 export function deriveStatus(input: StatusInput): StatusResult {

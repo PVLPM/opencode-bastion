@@ -222,10 +222,18 @@ Status evidence is fixed:
 | Status  | Evidence                                                         |
 | ------- | ---------------------------------------------------------------- |
 | Waiting | pending permission or form for that session                      |
-| Running | `status(id) === "running"` and not waiting; retrying is a detail |
+| Running | executing or a running background job, not waiting               |
 | Failed  | idle outcome `failed`, or the last assistant message's error     |
 | Done    | idle outcome `succeeded`                                         |
 | Unknown | idle without outcome, `interrupted`, or missing data             |
+
+A background job is a shell, subagent or other job the host still lists after a
+turn moved on: the TUI's `data.job.list`, the GUI's job route. A job below the
+cards counts for the nearest card above it. When it is all that is left, the
+activity line reads `Background shell`, `2 background shells`,
+`Background subagent` or `Background job`; the elapsed time and the lane block
+stay closed at the turn's end, and no clock runs for it. An unreadable job list
+changes nothing.
 
 A disconnected host cannot confirm a live state: Running and Needs you fall back
 to Unknown until the connection returns. Recorded cost, tokens, task and timeline

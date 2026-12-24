@@ -2,6 +2,7 @@
 // its family is doing and opens the fleet panel. Its line is the bundle's `pillView`; its fleet is
 // built from records alone — `Sessions.List()` for membership, busy and detailed status, plus the
 // family list's `outcome`/`time` — never a message page, and never gated on the panel being open.
+// The one thing records do not carry, a running background job, comes from the data adapter.
 //
 // `show` is synchronous and side-effect free: the family list is a `Server.Resource` ticket keyed
 // by a signal this half fires on `Sessions.Changed`, so what it reads is the host's cached answer,
@@ -38,7 +39,8 @@ const { createRecovery } = require("../recover.js");
  * }>} OutcomeRecord
  *
  * @typedef {Readonly<{ enabled: () => boolean, panelId: string,
- *   root: () => string | null }>} PillOptions
+ *   root: () => string | null, background: () => ReadonlyMap<string, string>,
+ *   jobsChanged: Readonly<{ Version: () => number }> }>} PillOptions
  */
 
 /**
@@ -90,16 +92,22 @@ function statusOf(session, outcome, idleAt, connected = true) {
  * @param {number | undefined} idleAt
  * @param {string} currentID
  * @param {boolean} connected
+ * @param {boolean} background whether a background job of this member is still running
  * @returns {AgentView}
  */
-function memberView(session, outcome, idleAt, currentID, connected) {
+function memberView(session, outcome, idleAt, currentID, connected, background) {
+  const own = statusOf(session, outcome, idleAt, connected);
+  // A running job keeps a member running; one that waits for the user still says so.
+  const working = background && connected && own !== "waiting";
   return {
     sessionID: session.id,
     agent: capitalize(session.agent ?? "agent"),
     title: session.title,
     model: undefined,
     effort: undefined,
-    status: statusOf(session, outcome, idleAt, connected),
+    status: working ? "running" : own,
+    // The pill counts statuses and draws no clock, so it never asks which kind of running.
+    background: false,
     statusDetail: undefined,
     activity: undefined,
     task: undefined,
@@ -210,6 +218,7 @@ function attachPill(ctx, options) {
       readFamily("/api/session?parentID=" + encodeURIComponent(root.id) + "&limit=200")
     );
     for (const item of page?.data ?? []) outcomes.set(item.id, item);
+    const work = options.background();
 
     /**
      * @param {SessionRecord} session
@@ -217,7 +226,9 @@ function attachPill(ctx, options) {
      */
     function viewOf(session) {
       const record = outcomes.get(session.id);
-      return memberView(session, record?.outcome, record?.time?.idle, routed.id, connected);
+      const idle = record?.time?.idle;
+      const busy = work.has(session.id);
+      return memberView(session, record?.outcome, idle, routed.id, connected, busy);
     }
     /** @type {AgentView[]} */
     const active = [];
@@ -234,6 +245,8 @@ function attachPill(ctx, options) {
   return ctx.AddComposerPill({
     id: "agent-status",
     show: (props) => {
+      // The host runs `show` again when this moves: a job changes no session record.
+      options.jobsChanged.Version();
       if (recovery.blocked()) return undefined;
       return recovery.guard(
         () => {

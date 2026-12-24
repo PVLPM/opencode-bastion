@@ -78,7 +78,10 @@ code navigation. Each worktree keeps its own local index:
   store (opencode.d.ts:12252-12273): `gui/lib/fleet/live.js` subscribes once with
   `Server.OnEvent` to project the session events the host sends, and
   `gui/lib/fleet/data.js` re-reads a location catalog when the server announces
-  it changed and pages each transcript with `Server.RequestAsync`,
+  it changed, reads the family's running background jobs
+  (`GET /api/experimental/job`) when the family is shown, on `experimental.job`
+  events and on reconnect, keeping only their ids, kinds, statuses and owners,
+  and pages each transcript with `Server.RequestAsync`,
   keeping the pages in `Store.Memory("fleet.history.v2.<server>|<session>")`.
   That entry copies nothing the store syncs, because no messages are synced, and
   each page is slimmed at the boundary to what the model reads

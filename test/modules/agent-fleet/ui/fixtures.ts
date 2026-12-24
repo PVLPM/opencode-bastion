@@ -20,6 +20,7 @@ function testAgent(init: AgentInit): AgentView {
     effort: undefined,
     status: "running",
     statusDetail: undefined,
+    background: false,
     activity: undefined,
     task: undefined,
     taskText: init.task,

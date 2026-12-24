@@ -14,6 +14,7 @@ const {
   formatDuration,
   formatElapsed,
   formatTokens,
+  isTicking,
   padClockHour,
   statusLabel,
 } = require("../model.bundle.js");
@@ -120,8 +121,7 @@ function activityOf(agent) {
  * @returns {string | undefined}
  */
 function elapsedOf(agent, now) {
-  const live = agent.status === "running" || agent.status === "waiting";
-  return formatElapsed(agent.startedAt, agent.endedAt, now, live);
+  return formatElapsed(agent.startedAt, agent.endedAt, now, isTicking(agent));
 }
 
 /**
@@ -301,8 +301,7 @@ function blockTip(lane, block, i18n) {
  * @returns {import("../memo-version.js").MemoVersion}
  */
 function memberVersion(agent, now, dark, width, detailsOpen, detailsRevealed) {
-  const live = agent.status === "running" || agent.status === "waiting";
-  const second = live ? Math.floor(now / 1000) : 0;
+  const second = isTicking(agent) ? Math.floor(now / 1000) : 0;
   return [
     agent.sessionID,
     agent.agent,
@@ -313,6 +312,7 @@ function memberVersion(agent, now, dark, width, detailsOpen, detailsRevealed) {
     agent.model?.name,
     agent.effort,
     agent.status,
+    agent.background,
     agent.statusDetail,
     agent.activity,
     agent.task,

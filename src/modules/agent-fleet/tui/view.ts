@@ -1,4 +1,5 @@
 import { formatElapsed, formatMoney, formatTokenMetric } from "../model/format";
+import { isTicking } from "../model/status";
 import type { AgentStatus, AgentView, FleetView, LanesView } from "../model/types";
 
 /**
@@ -121,8 +122,7 @@ function contextPart(agent: AgentView): string | undefined {
 }
 
 function headRow(agent: AgentView, now: number, width: number): TuiLine {
-  const live = agent.status === "running" || agent.status === "waiting";
-  const elapsed = formatElapsed(agent.startedAt, agent.endedAt, now, live);
+  const elapsed = formatElapsed(agent.startedAt, agent.endedAt, now, isTicking(agent));
   const name = clip(agent.agent, AGENT_COLUMN).padEnd(AGENT_COLUMN, " ");
   const status = STATUS_LABEL[agent.status].padEnd(STATUS_COLUMN, " ");
   const metrics: string[] = [];
