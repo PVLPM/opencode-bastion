@@ -22,7 +22,7 @@ export interface LaneSession {
 export interface LanesInput {
   readonly root: LaneSession;
   readonly children: readonly LaneSession[];
-  agentName(info: SessionInfo): string;
+  agentName(info: SessionInfo, messages: readonly SessionMessageInfo[]): string;
   title(info: SessionInfo): string | undefined;
 }
 
@@ -290,7 +290,7 @@ function laneView(
 ): Lane {
   return {
     sessionID: session.info.id,
-    agent: input.agentName(session.info),
+    agent: input.agentName(session.info, session.messages),
     title: input.title(session.info),
     root,
     blocks,

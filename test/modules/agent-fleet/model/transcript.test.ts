@@ -1,4 +1,4 @@
-import type { SessionMessageInfo, TokenUsageInfo } from "@opencode/client/promise";
+import type { AgentInfo, SessionMessageInfo, TokenUsageInfo } from "@opencode/client/promise";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -406,5 +406,115 @@ describe("thinMessages", () => {
     const sorted = (list: ReturnType<typeof usageRecords>) =>
       [...list].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     expect(sorted(usageRecords(thinned))).toEqual(sorted(usageRecords(messages)));
+  });
+});
+
+describe("agent naming", () => {
+  const build = makeAgent({ id: "build", name: "build" });
+  const plan = makeAgent({ id: "plan", name: "plan" });
+  const catalog = [build, plan];
+
+  function named(options: {
+    agent?: string;
+    messages?: readonly SessionMessageInfo[];
+    agents?: AgentInfo[];
+  }) {
+    const info =
+      options.agent === undefined
+        ? makeSession({ id: ROOT })
+        : makeSession({ id: ROOT, agent: options.agent });
+    const data: FleetReadData = {
+      session: {
+        get: (id) => (id === ROOT ? info : undefined),
+        root: () => ROOT,
+        family: () => [ROOT],
+        cost: () => info.cost,
+        status: () => "running",
+        message: { list: () => options.messages ?? [] },
+        permission: { list: () => [] },
+        form: { list: () => [] },
+      },
+      location: {
+        agent: { list: () => options.agents ?? catalog },
+        model: { list: () => [] },
+        provider: { list: () => [] },
+      },
+    };
+    const fleet = buildFleetRead({
+      data,
+      root: info,
+      children: [],
+      descendants: [],
+      currentID: ROOT,
+      connected: true,
+      complete: true,
+      lines: () => undefined,
+      prices: undefined,
+    });
+    const lanes = buildLanesRead({ data, root: info, children: [] }, fleet);
+    return {
+      fleet: fleet.root.agent,
+      lanes: lanes.lanes.find((lane) => lane.root)?.agent,
+    };
+  }
+
+  it.each([
+    [
+      "the session's chosen agent",
+      {
+        agent: "build",
+        messages: [makeAssistant({ agent: "plan" })],
+        agents: [plan, build],
+      },
+      "Build",
+    ],
+    [
+      "the latest assistant message's agent",
+      {
+        agent: "",
+        messages: [
+          makeAssistant({ id: "m1", agent: "build" }),
+          makeAssistant({ id: "m2", agent: "plan" }),
+        ],
+      },
+      "Plan",
+    ],
+    [
+      "an uncatalogued agent id, capitalized",
+      { messages: [makeAssistant({ agent: "custom" })], agents: [] },
+      "Custom",
+    ],
+    ["the catalog's first default agent", { messages: [], agents: [plan, build] }, "Plan"],
+    [
+      "an all-mode first default agent",
+      { messages: [], agents: [makeAgent({ id: "build", name: "build", mode: "all" }), plan] },
+      "Build",
+    ],
+    [
+      "the neutral word for a hidden first entry",
+      {
+        messages: [],
+        agents: [makeAgent({ id: "hidden", name: "hidden", hidden: true }), build],
+      },
+      "Agent",
+    ],
+    [
+      "the neutral word for a subagent first entry",
+      {
+        messages: [],
+        agents: [makeAgent({ id: "explore", name: "explore", mode: "subagent" }), build],
+      },
+      "Agent",
+    ],
+    ["the neutral word when no agent is named or loaded", { messages: [], agents: [] }, "Agent"],
+    [
+      "the neutral word when the session names an empty agent and none is loaded",
+      { agent: "", messages: [makeAssistant({ agent: "" })], agents: [] },
+      "Agent",
+    ],
+  ] as ReadonlyArray<
+    readonly [string, Parameters<typeof named>[0], string]
+  >)("names %s", (_name, options, expected) => {
+    expect(named(options)).toEqual({ fleet: expected, lanes: expected });
   });
 });

@@ -29,7 +29,7 @@ export interface FleetInput {
   /** Every descendant at any depth; feeds the family total, never a live card. */
   descendants: SessionSnapshot[];
   currentID: string;
-  agentName(info: SessionInfo): string;
+  agentName(info: SessionInfo, messages: readonly SessionMessageInfo[]): string;
   modelLabel(location: SessionInfo["location"], ref?: ModelRef): ModelLabel | undefined;
   contextLimit(location: SessionInfo["location"], ref?: ModelRef): number | undefined;
   /** Estimated dollars for one usage record, or undefined when its route is unpriceable. */
@@ -227,7 +227,7 @@ function agentView(
   const model = assistantModel ?? snapshot.info.model;
   return {
     sessionID: snapshot.info.id,
-    agent: input.agentName(snapshot.info),
+    agent: input.agentName(snapshot.info, snapshot.messages),
     title: sessionTitle(snapshot.info.title),
     model: input.modelLabel(snapshot.info.location, model),
     effort: assistantModel?.variant,

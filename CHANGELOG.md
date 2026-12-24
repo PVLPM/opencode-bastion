@@ -21,6 +21,8 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
 - **Running mark.** The card's running Soft Radar now sweeps clockwise like
   OpenCode's, its outer and inner rings overlaid from two icons because the host
   allows sixteen animations per icon.
+- **Agent name.** A session without a chosen agent now shows the agent that
+  actually runs it, instead of "Unknown".
 
 - **CPU and RAM popup.** Hovering the readout previews the charts and groups;
   clicking it, or pressing Enter on it, opens the popup whose groups expand. In

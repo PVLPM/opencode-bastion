@@ -20,6 +20,7 @@ import {
   type PriceTable,
   type UsageRecord,
 } from "../model/pricing";
+import { latestAssistant } from "../model/status";
 import type { FleetView, LanesView, LineStats } from "../model/types";
 import { tokenTotal } from "../model/usage";
 
@@ -107,13 +108,30 @@ export function modelRoutes(
   };
 }
 
-/** The display name of one agent, from its location's catalog. */
+function nonEmpty(value: string | undefined): string | undefined {
+  return value === undefined || value === "" ? undefined : value;
+}
+
+/**
+ * The display name of one agent, from its location's catalog. A session with no chosen agent is
+ * named by the agent the latest assistant turn reports, then the catalog's default (its first
+ * entry, when that entry is a visible primary), and only then by the neutral word.
+ */
 function agentNameFor(
   agents: readonly AgentInfo[] | undefined,
   agentID: string | undefined,
+  messages: readonly SessionMessageInfo[],
 ): string {
-  const agent = agents?.find((entry) => entry.id === agentID);
-  return capitalize(agent?.name ?? agentID ?? "unknown");
+  const chosen = nonEmpty(agentID) ?? nonEmpty(latestAssistant(messages)?.agent);
+  if (chosen !== undefined) {
+    const agent = agents?.find((entry) => entry.id === chosen);
+    return capitalize(agent?.name ?? chosen);
+  }
+  const first = agents?.[0];
+  if (first !== undefined && first.mode !== "subagent" && !first.hidden) {
+    return capitalize(nonEmpty(first.name) ?? first.id);
+  }
+  return "Agent";
 }
 
 /** The display name of one provider, from its location's catalog. */
@@ -247,8 +265,8 @@ export function buildFleetRead(input: FleetReadInput): FleetView {
   const providersAt = oncePerLocation((location: LocationRef) =>
     data.location.provider.list(location),
   );
-  const agentName = (info: SessionInfo): string =>
-    agentNameFor(agentsAt(info.location), info.agent);
+  const agentName = (info: SessionInfo, messages: readonly SessionMessageInfo[]): string =>
+    agentNameFor(agentsAt(info.location), info.agent, messages);
   const providerName = (location: LocationRef, providerID: string): string =>
     providerNameFor(providersAt(location), providerID);
   return buildFleet({
@@ -307,7 +325,7 @@ export function buildLanesRead(input: LanesReadInput, fleet: FleetView): LanesVi
   return deriveLanes({
     root: laneSession(input.root),
     children: input.children.map(laneSession),
-    agentName: (info) => agentNameFor(agentsAt(info.location), info.agent),
+    agentName: (info, messages) => agentNameFor(agentsAt(info.location), info.agent, messages),
     title: (info) => sessionTitle(info.title),
   });
 }

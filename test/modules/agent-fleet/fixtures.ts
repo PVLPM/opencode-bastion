@@ -78,6 +78,7 @@ export interface AssistantValues {
   id?: string;
   created?: number;
   completed?: number;
+  agent?: string;
   content?: SessionMessageAssistant["content"];
   model?: ModelRef;
   tokens?: TokenUsageInfo;
@@ -93,7 +94,7 @@ export function makeAssistant(values: AssistantValues = {}): SessionMessageAssis
     id: values.id ?? "msg-assistant",
     time,
     type: "assistant",
-    agent: "orchestrator",
+    agent: values.agent ?? "orchestrator",
     model: values.model ?? { id: "claude", providerID: "anthropic" },
     content: values.content ?? [],
   };
@@ -246,6 +247,8 @@ export function makeSynthetic(values: SyntheticValues = {}): SessionMessageSynth
 export interface AgentValues {
   id?: string;
   name?: string;
+  mode?: AgentInfo["mode"];
+  hidden?: boolean;
 }
 
 export function makeAgent(values: AgentValues = {}): AgentInfo {
@@ -253,8 +256,8 @@ export function makeAgent(values: AgentValues = {}): AgentInfo {
     id: values.id ?? "build",
     name: values.name ?? "build",
     request: { settings: {}, headers: {}, body: {} },
-    mode: "primary",
-    hidden: false,
+    mode: values.mode ?? "primary",
+    hidden: values.hidden ?? false,
     permissions: [],
   };
 }

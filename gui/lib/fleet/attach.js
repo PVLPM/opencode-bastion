@@ -95,7 +95,7 @@ function statusOf(session, outcome, idleAt, connected = true) {
 function memberView(session, outcome, idleAt, currentID, connected) {
   return {
     sessionID: session.id,
-    agent: capitalize(session.agent ?? "unknown"),
+    agent: capitalize(session.agent ?? "agent"),
     title: session.title,
     model: undefined,
     effort: undefined,
