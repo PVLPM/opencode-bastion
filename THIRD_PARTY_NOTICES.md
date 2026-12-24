@@ -8,8 +8,9 @@ project's own work, under [`LICENSE`](LICENSE).
 The vendoring record is `docs/third-party/provider-marks.md`, which also holds
 the two upstream licence texts copied here; that directory is development-only
 and is not shipped, so this file is what travels with the marks in `gui/icons/`.
-`gui/icons/radar.svg` is a redrawing of the host's running mark (see its
-section). `scripts/check-gui-folder.mjs` fails if `package.json` `files` stops
+`gui/icons/radar.svg` and `gui/icons/radar-core.svg` are a redrawing of the
+host's running mark (see its section). `scripts/check-gui-folder.mjs` fails if
+`package.json` `files` stops
 naming this notice, and `scripts/verify-package-contents.mjs` fails if the packed
 tarball does not contain it.
 
@@ -70,10 +71,12 @@ SOFTWARE.
   (`out/renderer/assets/sprite-*.svg`), unchanged apart from the `<symbol>`
   wrapper becoming `<svg>`. models.dev serves a generic fallback for that
   provider id, so the host's own artwork is what the Claude Agent provider shows.
-- `gui/icons/radar.svg` draws the host's "Soft Radar" activity mark, the dot grid
-  `packages/ui` generates in `spinner-radar.ts`, with the sweep written as SMIL
-  so a host that holds the animation under reduced motion still draws its first
-  frame. The plugin SDK does not expose that mark.
+- `gui/icons/radar.svg` and `gui/icons/radar-core.svg` draw the host's "Soft
+  Radar" activity mark, the dot grid `packages/ui` generates in
+  `spinner-radar.ts`: `radar.svg` carries the outer ring and `radar-core.svg`
+  the inner ring and steady centre, with the sweep written as SMIL so a host
+  that holds the animation under reduced motion still draws its first frame.
+  The plugin SDK does not expose that mark.
 
 Both are OpenCode's artwork (MIT, Copyright (c) 2025 opencode):
 

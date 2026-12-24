@@ -159,10 +159,21 @@ describe("one built card", () => {
     expect(texts(drawn)).toContain("0% · 0 of 200.0k");
   });
 
-  it("draws the running Soft Radar at its reference size", () => {
+  it("draws the running Soft Radar as two overlays in one 14px box", () => {
     const drawn = build(560);
-    const radar = ofKind(drawn, "icon").find((node) => node.name === "opencode-bastion:radar");
-    expect(radar?.props["size"]).toBe(14);
+    const glyph = ofKind(drawn, "box").find(
+      (node) => node.props["key"] === "running" && node.props["w"] === 14,
+    );
+    expect(glyph?.props["h"]).toBe(14);
+    expect(glyph?.children.map((child) => child.name)).toEqual([
+      "opencode-bastion:radar",
+      "opencode-bastion:radar-core",
+    ]);
+    for (const icon of glyph?.children ?? []) {
+      expect(icon.kind).toBe("icon");
+      expect(icon.props["size"]).toBe(14);
+      expect(icon.props["pin"]).toEqual({ left: 0, top: 0 });
+    }
   });
 
   it.each([
@@ -195,10 +206,16 @@ describe("one built card", () => {
   it.each([
     { dark: false, color: "icon-weak" },
     { dark: true, color: "icon-base" },
-  ])("uses $color for the radar when dark is $dark", ({ dark, color }) => {
+  ])("uses $color for both radar rings when dark is $dark", ({ dark, color }) => {
     const drawn = build(560, { status: "running" }, dark);
-    const radar = ofKind(drawn, "icon").find((node) => node.name === "opencode-bastion:radar");
-    expect(radar?.props["color"]).toBe(color);
+    const glyph = ofKind(drawn, "box").find(
+      (node) => node.props["key"] === "running" && node.props["w"] === 14,
+    );
+    const icons = ofKind(glyph ?? null, "icon");
+    expect(icons).toHaveLength(2);
+    for (const icon of icons) {
+      expect(icon.props["color"]).toBe(color);
+    }
   });
 
   it("settles a changed status from the reference scale and timing", () => {

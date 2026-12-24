@@ -18,6 +18,9 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   window subscribes once to session events and keeps each transcript's paged
   history in memory for the family on screen, released when its last window
   closes. This is the GUI's only exception to reading the host store.
+- **Running mark.** The card's running Soft Radar now sweeps clockwise like
+  OpenCode's, its outer and inner rings overlaid from two icons because the host
+  allows sixteen animations per icon.
 
 - **CPU and RAM popup.** Hovering the readout previews the charts and groups;
   clicking it, or pressing Enter on it, opens the popup whose groups expand. In

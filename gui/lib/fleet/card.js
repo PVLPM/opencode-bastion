@@ -173,6 +173,17 @@ const FILES = Object.freeze({ gap: 4, align: "center" });
 const MARK = Object.freeze({ w: 16, h: 16, center: true, mr: 3 });
 const DOT = Object.freeze({ w: 7, h: 7, radius: 4 });
 const RING_BOOK = Object.freeze({ w: 7, h: 7, radius: 4, border: "icon-weak", borderWidth: 1.5 });
+const RADAR_BOX = Object.freeze({ w: 14, h: 14 });
+const RADAR_ICON_DARK = Object.freeze({
+  size: 14,
+  color: "icon-base",
+  pin: { left: 0, top: 0 },
+});
+const RADAR_ICON_LIGHT = Object.freeze({
+  size: 14,
+  color: "icon-weak",
+  pin: { left: 0, top: 0 },
+});
 const DETAILS = Object.freeze({
   direction: "col",
   w: "full",
@@ -194,9 +205,11 @@ const OPEN_KEYS = ["Enter"];
 const SETTLE = Object.freeze({});
 
 /**
- * The status mark: the plugin's own marks, never a word pill. Running is the Soft Radar, waiting
- * and failed are 7pt dots, done a quiet check, and unknown a hollow ring. The glyph is keyed by
- * the status it draws, so a change settles in place instead of rebuilding the card.
+ * The status mark: the plugin's own marks, never a word pill. Running is the Soft Radar, its
+ * outer and inner rings overlaid from two icons because the host allows sixteen animations per
+ * icon and one file cannot carry all 24 moving dots; waiting and failed are 7pt dots, done a
+ * quiet check, and unknown a hollow ring. The glyph is keyed by the status it draws, so a
+ * change settles in place instead of rebuilding the card.
  *
  * @param {UiLibrary} ui
  * @param {AgentView} agent
@@ -207,11 +220,11 @@ function statusMark(ui, agent, dark) {
   const tip = statusTip(agent);
   let glyph;
   if (agent.status === "running") {
-    glyph = ui.icon(
-      ownIcon("radar"),
-      { size: 14, color: dark ? "icon-base" : "icon-weak" },
-      { key: "running" },
-    );
+    const ink = dark ? RADAR_ICON_DARK : RADAR_ICON_LIGHT;
+    glyph = ui.box(RADAR_BOX, { key: "running" }, [
+      ui.icon(ownIcon("radar"), ink, { key: "radar" }),
+      ui.icon(ownIcon("radar-core"), ink, { key: "radar-core" }),
+    ]);
   } else if (agent.status === "waiting") {
     glyph = ui.box(DOT, { key: "waiting", fill: "status-warning" });
   } else if (agent.status === "failed") {
