@@ -32,6 +32,8 @@ export interface FleetInput {
   agentName(info: SessionInfo, messages: readonly SessionMessageInfo[]): string;
   modelLabel(location: SessionInfo["location"], ref?: ModelRef): ModelLabel | undefined;
   contextLimit(location: SessionInfo["location"], ref?: ModelRef): number | undefined;
+  /** The model this location's compaction agent is configured with, when it names one. */
+  compactionModel?(location: SessionInfo["location"]): ModelRef | undefined;
   /** Estimated dollars for one usage record, or undefined when its route is unpriceable. */
   price(
     info: SessionInfo,
@@ -65,6 +67,7 @@ const memberPrices = new WeakMap<
     readonly base: number;
     readonly tokens: TokenUsageInfo;
     readonly key: object | undefined;
+    readonly fallback: string;
     readonly price: SessionPrice;
   }
 >();
@@ -75,13 +78,20 @@ function memberCost(input: FleetInput, snapshot: SessionSnapshot): SessionPrice 
   const base = snapshot.info.cost;
   const tokens = snapshot.info.tokens;
   const key = input.priceKey;
+  const compaction = input.compactionModel?.(snapshot.info.location);
+  const session = snapshot.info.model;
+  // The catalog and the session can name another model while records and table stay.
+  const fallback = [compaction?.providerID, compaction?.id, session?.providerID, session?.id].join(
+    "\n",
+  );
   const held = memberPrices.get(records);
   if (
     key !== undefined &&
     held !== undefined &&
     held.base === base &&
     held.tokens === tokens &&
-    held.key === key
+    held.key === key &&
+    held.fallback === fallback
   ) {
     return held.price;
   }
@@ -89,9 +99,11 @@ function memberCost(input: FleetInput, snapshot: SessionSnapshot): SessionPrice 
     base,
     tokens,
     records,
+    compactionModel: compaction,
+    sessionModel: session,
     price: (ref, usage, aggregated) => input.price(snapshot.info, ref, usage, aggregated),
   });
-  if (key !== undefined) memberPrices.set(records, { base, tokens, key, price });
+  if (key !== undefined) memberPrices.set(records, { base, tokens, key, fallback, price });
   return price;
 }
 

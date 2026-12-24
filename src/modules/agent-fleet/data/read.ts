@@ -13,6 +13,7 @@ import type {
 import { buildFleet, sessionTitle, type SessionSnapshot } from "../model/fleet";
 import { deriveLanes, type LaneSession } from "../model/lanes";
 import {
+  compactionModel,
   resolveTariff,
   usageCost,
   usageRecords,
@@ -286,6 +287,7 @@ export function buildFleetRead(input: FleetReadInput): FleetView {
           },
     contextLimit: (location, ref) =>
       ref === undefined ? undefined : route(location, ref)?.limit.context,
+    compactionModel: (location) => compactionModel(agentsAt(location)),
     price: (info, ref, tokens, aggregated) =>
       priceUsage(route, tariffs, input.prices, info, ref, tokens, aggregated),
     priceKey: input.prices,

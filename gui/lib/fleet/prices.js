@@ -52,7 +52,15 @@
 /** @type {ModelBundle} */
 const model = require("../model.bundle.js");
 
-const { modelRoutes, needsEstimate, parsePriceTable, tariffProviders, usageRecords } = model;
+const {
+  compactionModel,
+  modelRoutes,
+  needsEstimate,
+  parsePriceTable,
+  tariffProviders,
+  usageModel,
+  usageRecords,
+} = model;
 
 /** The longest id one `prices.table` call may name: the RPC's own `maxLength` (`src/rpc.ts`). */
 const MAX_PROVIDER_ID_LENGTH = 64;
@@ -145,7 +153,8 @@ function nameable(providerID) {
 }
 
 /**
- * One member's wanted ids, remembered while its records, model and location are the same. A walk
+ * One member's wanted ids, remembered while its records, model, location and compaction model are
+ * the same. A walk
  * re-pages one session at a time, so the other members' answers cannot have changed.
  *
  * @typedef {Readonly<{
@@ -153,6 +162,8 @@ function nameable(providerID) {
  *   modelID: string | undefined,
  *   providerID: string | undefined,
  *   directory: string,
+ *   compactionID: string | undefined,
+ *   compactionProviderID: string | undefined,
  *   ids: readonly string[],
  * }>} WantedMemo
  */
@@ -161,14 +172,15 @@ function nameable(providerID) {
  * The ids one family is asked for: for every member, exactly the providers its tariff resolution may
  * read (`tariffProviders`) — its own, and the canonical one a billing alias or a gateway's model
  * resolves to — plus the same for the model each usage record names, because the estimate prices a
- * record's own route and a session that switched models mid-run prices through both. Sorted so one
+ * record's own route and a session that switched models mid-run prices through both; a compaction
+ * that names none counts the route `usageModel` prices it by. Sorted so one
  * family always asks the same list, and whole: an id past the RPC's `maxItems` waits for a later call
  * of the same attempt instead of being dropped, because a route whose own body is never asked for
  * prices through the canonical fallback the whole table does not take. The one id dropped is one the
  * RPC could not name, and models.dev publishes no such id, so a whole table has no entry for it
  * either and that route prices exactly as it did from that table.
  *
- * `remembered` is the caller's per-member memo: with it, a member whose records, model and location
+ * `remembered` is the caller's per-member memo: with it, a member whose `WantedMemo` inputs
  * hold keeps its answer instead of walking every record again.
  *
  * @param {FleetReadData} data
@@ -187,13 +199,18 @@ function wantedProviders(data, members, remembered) {
     const modelID = member.model?.id;
     const providerID = member.model?.providerID;
     const directory = member.location.directory;
+    const compaction = compactionModel(data.location.agent.list(member.location));
+    const compactionID = compaction?.id;
+    const compactionProviderID = compaction?.providerID;
     const held = remembered?.get(member.id);
     if (
       held !== undefined &&
       held.records === records &&
       held.modelID === modelID &&
       held.providerID === providerID &&
-      held.directory === directory
+      held.directory === directory &&
+      held.compactionID === compactionID &&
+      held.compactionProviderID === compactionProviderID
     ) {
       for (const id of held.ids) wanted.add(id);
       continue;
@@ -213,10 +230,19 @@ function wantedProviders(data, members, remembered) {
     }
     if (member.model !== undefined) want(member.location, member.model);
     for (const record of records) {
-      if (record.model !== undefined) want(member.location, record.model);
+      const ref = usageModel(record, compaction, member.model);
+      if (ref !== undefined) want(member.location, ref);
     }
     for (const id of own) wanted.add(id);
-    remembered?.set(member.id, { records, modelID, providerID, directory, ids: [...own] });
+    remembered?.set(member.id, {
+      records,
+      modelID,
+      providerID,
+      directory,
+      compactionID,
+      compactionProviderID,
+      ids: [...own],
+    });
   }
   return [...wanted].sort();
 }

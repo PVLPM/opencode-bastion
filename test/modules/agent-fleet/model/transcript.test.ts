@@ -15,6 +15,7 @@ import {
 import {
   makeAgent,
   makeAssistant,
+  makeCompactionFailed,
   makeCompactionCompleted,
   makeCompactionRunning,
   makeError,
@@ -151,7 +152,14 @@ function readData(transcripts: ReadonlyMap<string, readonly SessionMessageInfo[]
   };
 }
 
-const prices = { anthropic: { models: { claude: { cost: { input: 3, output: 15 } } } } };
+const prices = {
+  anthropic: {
+    models: {
+      claude: { cost: { input: 3, output: 15 } },
+      switched: { cost: { input: 7, output: 15 } },
+    },
+  },
+};
 
 function views(transcripts: ReadonlyMap<string, readonly SessionMessageInfo[]>) {
   const data = readData(transcripts);
@@ -353,6 +361,43 @@ function derived(transcript: readonly SessionMessageInfo[]) {
 }
 
 describe("thinMessages", () => {
+  it("prices a modelless compaction the same, whatever was dropped or paged", () => {
+    const turns = (from: number, model: string) =>
+      Array.from({ length: 6 }, (_, at) =>
+        makeAssistant({
+          id: `${model}-${from}-${at}`,
+          created: from + at,
+          completed: from + at,
+          cost: 0,
+          tokens: tokens(1),
+          model: { id: model, providerID: "anthropic" },
+        }),
+      );
+    const messages = [
+      makeUser(1),
+      ...turns(10, "claude"),
+      makeCompactionFailed({ id: "first", created: 20, tokens: tokens(9) }),
+      ...turns(30, "switched"),
+      makeCompactionFailed({ id: "second", created: 40, tokens: tokens(9) }),
+      ...turns(50, "claude"),
+    ];
+    const modelsOf = (list: readonly SessionMessageInfo[]) =>
+      usageRecords(list)
+        .filter((record) => record.aggregated)
+        .map((record) => record.earlier?.id);
+    const whole = derived(messages).fleet.root.cost;
+    expect(whole).toBeDefined();
+    for (let pageSize = 1; pageSize <= messages.length; pageSize += 1) {
+      const held = heldThinned(messages, pageSize);
+      expect(modelsOf(held), `page ${pageSize}`).toEqual(["claude", "switched"]);
+      // The ledger's records follow the list's, so only the float summation order differs.
+      expect(derived(held).fleet.root.cost?.usd, `page ${pageSize}`).toBeCloseTo(
+        whole?.usd ?? 0,
+        12,
+      );
+    }
+  });
+
   it("derives the same fleet and lanes for every page split", () => {
     const messages = [
       ...longSession(40, "root"),

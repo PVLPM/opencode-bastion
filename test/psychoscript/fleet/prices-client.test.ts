@@ -5,9 +5,16 @@ import { describe, expect, it } from "vitest";
 import type { FleetReadData } from "../../../src/modules/agent-fleet/data/read";
 import { resolveTariff, type PriceTable } from "../../../src/modules/agent-fleet/model/pricing";
 import { BastionRpc } from "../../../src/rpc";
-import type { ModelInfo, SessionInfo, SessionMessageInfo } from "@opencode/client/promise";
+import type {
+  AgentInfo,
+  ModelInfo,
+  SessionInfo,
+  SessionMessageInfo,
+} from "@opencode/client/promise";
 import {
+  makeAgent,
   makeAssistant,
+  makeCompactionFailed,
   makeModel,
   makeSession,
   makeTokens,
@@ -139,6 +146,7 @@ function fakeTransport(): FakeTransport {
 function fakeData(
   models: ModelInfo[] = [],
   messages: readonly SessionMessageInfo[] = [],
+  agents: () => AgentInfo[] | undefined = () => undefined,
 ): FleetReadData {
   return {
     session: {
@@ -152,7 +160,7 @@ function fakeData(
       form: { list: () => undefined },
     },
     location: {
-      agent: { list: () => undefined },
+      agent: { list: agents },
       model: { list: () => models },
       provider: { list: () => undefined },
     },
@@ -264,6 +272,22 @@ describe("wantedProviders and the call it decides", () => {
     createClient(network).prices(data, [needingEstimate("ses_root", "openai")]);
 
     expect(network.calls()).toEqual([["anthropic", "openai"]]);
+  });
+
+  it("names the compaction agent's provider, also when its catalog arrives after the first walk", async () => {
+    const data = (agents: () => AgentInfo[] | undefined) =>
+      fakeData([], [makeCompactionFailed({ tokens: makeTokens({ input: 1_000 }) })], agents);
+    let catalog: AgentInfo[] | undefined;
+    const reads = data(() => catalog);
+    const members = [needingEstimate("ses_root", "openai")];
+    const network = fakeTransport();
+    const remembering = createClient(network);
+    remembering.prices(reads, members);
+    await settle();
+    catalog = [makeAgent({ id: "compaction", model: { id: "m", providerID: "google" } })];
+    expect(prices.wantedProviders(reads, members)).toEqual(["google", "openai"]);
+    remembering.prices(reads, members);
+    expect(network.calls()).toEqual([["openai"], ["google"]]);
   });
 });
 

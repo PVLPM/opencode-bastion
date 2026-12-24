@@ -1,4 +1,5 @@
 import type {
+  AgentInfo,
   ModelCost,
   ModelInfo,
   ModelRef,
@@ -392,6 +393,35 @@ export interface UsageRecord {
   readonly cost: number | undefined;
   readonly model: ModelRef | undefined;
   readonly aggregated: boolean;
+  /** For a compaction that names no model: the model of the nearest assistant before it. */
+  readonly earlier?: ModelRef | undefined;
+}
+
+function named(value: string | undefined): boolean {
+  return Object.prototype.toString.call(value) === "[object String]" && value !== "";
+}
+
+/**
+ * The model the location configures for its compaction agent. A window reads its catalog from
+ * unvalidated JSON, so a ref without both ids is no model.
+ */
+export function compactionModel(agents: readonly AgentInfo[] | undefined): ModelRef | undefined {
+  const model = agents?.find((agent) => agent.id === "compaction")?.model;
+  return named(model?.id) && named(model?.providerID) ? model : undefined;
+}
+
+/**
+ * The model one record is priced by. A failed compaction never names its model, so it takes the
+ * host's own rule (compaction.ts `selectModel`): the compaction agent's model, else the session's
+ * current one, which the nearest earlier assistant shows better than the session's model now.
+ */
+export function usageModel(
+  record: UsageRecord,
+  compaction: ModelRef | undefined,
+  session: ModelRef | undefined,
+): ModelRef | undefined {
+  if (record.model !== undefined || !record.aggregated) return record.model;
+  return compaction ?? record.earlier ?? session;
 }
 
 /**
@@ -509,9 +539,14 @@ function ledgerRecord(ledger: UsageLedger, at: number): UsageRecord {
 export const usageRecords = memoPastOverlay(
   (messages: readonly SessionMessageInfo[]): UsageRecord[] => {
     const records = new Map<string, UsageRecord>();
+    // Thinning keeps the last assistant of every stretch, so this is the same on a thinned list.
+    let earlier: ModelRef | undefined;
     for (const message of messages) {
+      if (message.type === "assistant") earlier = message.model;
       const row = usageRow(message);
-      if (row !== undefined) records.set(message.id, row);
+      if (row === undefined) continue;
+      const modelless = row.aggregated && row.model === undefined && earlier !== undefined;
+      records.set(message.id, modelless ? { ...row, earlier } : row);
     }
     const kept = [...records.values()];
     const ledger = ledgerOf(messages);
@@ -540,6 +575,9 @@ export interface SessionPriceInput {
   readonly tokens: TokenUsageInfo;
   /** Usage from the loaded message window only. */
   readonly records: readonly UsageRecord[];
+  /** What a record that names no model is priced by; see `usageModel`. */
+  readonly compactionModel?: ModelRef | undefined;
+  readonly sessionModel?: ModelRef | undefined;
   price(ref: ModelRef | undefined, tokens: TokenUsageInfo, aggregated: boolean): number | undefined;
 }
 
@@ -585,7 +623,8 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
       continue;
     }
     if (total === 0) continue;
-    const quote = input.price(record.model, record.tokens, record.aggregated);
+    const model = usageModel(record, input.compactionModel, input.sessionModel);
+    const quote = input.price(model, record.tokens, record.aggregated);
     if (quote === undefined || !Number.isFinite(quote) || quote < 0) {
       unknown = true;
       continue;

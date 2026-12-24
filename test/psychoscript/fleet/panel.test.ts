@@ -506,6 +506,42 @@ describe("the panel's prices wiring", () => {
     expect(ofKind(secondDrawn, "metric").map((m) => m.props["text"])).toContain("~$3.00");
   });
 
+  it("asks for the compaction agent's provider when its catalog lands after the walk", async () => {
+    const sessions = [storeSession({ id: ROOT, agent: "build" })];
+    const agents = "/api/agent?location[directory]=%2Fwork";
+    const mounted = start({ sessions }, (host) => {
+      host.holdResources(true);
+      seedFamily(
+        host,
+        wireInfo({ id: ROOT, agent: "build", tokens: FREE_TOKENS, created: T0 }),
+        [],
+        [],
+      );
+      seedSession(host, ROOT, [
+        {
+          id: "msg_compaction",
+          type: "compaction",
+          time: { created: T0 },
+          status: "failed",
+          reason: "auto",
+          error: { type: "error", message: "" },
+          tokens: FREE_TOKENS,
+        },
+      ]);
+    });
+    await draw(mounted);
+    await mounted.task.settle();
+    expect(priceCalls(mounted.host).flat()).not.toContain("compprov");
+    mounted.host.answer(agents, {
+      data: [{ id: "compaction", name: "Compaction", model: { id: "m", providerID: "compprov" } }],
+    });
+    mounted.host.holdResources(false);
+    await draw(mounted);
+    await mounted.task.settle();
+    await draw(mounted);
+    expect(priceCalls(mounted.host).flat()).toContain("compprov");
+  });
+
   it("leaves zero pending lane frames after a route removes the family", async () => {
     const mounted = start(
       {

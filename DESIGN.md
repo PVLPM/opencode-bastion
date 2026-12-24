@@ -678,7 +678,9 @@ labels and axis, which is why the panel is usable at 320px.
   context tier. The session total is the reported cumulative cost plus estimates
   for its loaded zero-cost requests. `~` marks a value with estimates; the 2.6
   GUI prices from the server's `prices.table` (models.dev list prices) as well,
-  so it marks its estimates the same way. The cost
+  so it marks its estimates the same way. A compaction that names no model (a
+  failed one never does) is estimated by the compaction agent's model, else the
+  nearest earlier assistant's, else the session's. The cost
   tooltip says the value covers loaded messages and may be incomplete: title,
   generate and reverted usage has no message, so token totals are not a
   completeness proof. If a zero-cost request cannot be priced, cost is absent

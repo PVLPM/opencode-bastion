@@ -911,9 +911,10 @@ function register(ctx, deps) {
    * The fleet and lanes the panel draws, from the live seam only: priced once per data version,
    * then built by the bundle. Undefined until the family's root record has landed.
    *
+   * @param {number} landed a catalog that lands after a walk can name a provider to ask for
    * @returns {Readonly<{ fleet: FleetView, lanes: LanesView }> | undefined}
    */
-  function fleetPartsRead() {
+  function fleetPartsRead(landed) {
     const family = live.fleet.family();
     if (family === undefined) return undefined;
     const pricedMembers = [family.root, ...family.children, ...family.descendants];
@@ -921,7 +922,7 @@ function register(ctx, deps) {
       .map((member) => member.id)
       .sort()
       .join(",");
-    const priceVersion = `${seenVersion}:${memberIDs}`;
+    const priceVersion = `${seenVersion}:${landed}:${memberIDs}`;
     if (priceVersion !== pricedVersion) {
       // SAFETY: the live seam is the adapter's own surface with the transcript typed as the
       // model reads it, and the members are its family records — the shape `prices` takes, apart
@@ -988,7 +989,7 @@ function register(ctx, deps) {
   function fleetParts(landed) {
     const key = `${seenVersion}:${landed}:${priceSettles}`;
     if (key === partsKey) return partsHeld;
-    partsHeld = fleetPartsRead();
+    partsHeld = fleetPartsRead(landed);
     // Named only once the read answered: a read that threw is read again on the retry.
     partsKey = key;
     return partsHeld;

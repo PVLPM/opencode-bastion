@@ -23,6 +23,9 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   allows sixteen animations per icon.
 - **Agent name.** A session without a chosen agent now shows the agent that
   actually runs it, instead of "Unknown".
+- **Cost after a failed compaction.** A compaction that names no model is now
+  estimated (`~`) by the model OpenCode would run it on, so one failed
+  compaction no longer hides the card's cost and the family total.
 
 - **CPU and RAM popup.** Hovering the readout previews the charts and groups;
   clicking it, or pressing Enter on it, opens the popup whose groups expand. In
