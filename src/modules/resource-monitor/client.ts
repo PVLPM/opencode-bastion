@@ -4,9 +4,10 @@ import type { StoredValue } from "../../shared/settings";
 import type { SettingsRpc } from "../../shared/settings-client";
 import type { McpTarget } from "./model/attribution";
 import { parseConfig, type ParsedConfig } from "./model/config";
-import { appendSample } from "./model/history";
+import { appendSample, mergeHistory } from "./model/history";
 import { LEASE_MS } from "./model/lease";
 import { parseSample, parseSubscribeResult } from "./model/parse";
+import { createSubscriber } from "./model/subscriber";
 import type { ResourceSample } from "./model/types";
 
 interface ResourceSource {
@@ -22,7 +23,7 @@ export interface ResourceClient extends ResourceSource {
 export interface ResourceClientOptions {
   readonly client: string;
   readonly rpc: () => SettingsRpc;
-  /** The host's config documents, read once per subscribe; only their attribution subset is sent. */
+  /** The host's config documents, read again on each lease retry; only their attribution subset is sent. */
   readonly config: () => Promise<StoredValue | undefined>;
   readonly log: (message: string, cause: unknown) => void;
   readonly scheduleOnce?: (run: () => void, ms: number) => () => void;
@@ -51,6 +52,8 @@ function publicConfig(config: ParsedConfig): ParsedConfig {
  * hands out a new client after its server restarts. Every sample is answered
  * with an ack, which renews the server-side lease; a watchdog re-subscribes when
  * the stream goes silent, since a dropped event path cannot be observed directly.
+ * Only `dispose` unsubscribes: the same id renews the lease, and an unsubscribe
+ * from a retry or a replaced client could land after the new subscribe.
  */
 export function createResourceClient(options: ResourceClientOptions): ResourceClient {
   const [sample, setSample] = createSignal<ResourceSample | undefined>(undefined);
@@ -58,56 +61,59 @@ export function createResourceClient(options: ResourceClientOptions): ResourceCl
   const [connected, setConnected] = createSignal(false);
   const scheduleOnce = options.scheduleOnce ?? afterDelay;
 
+  let rpc: SettingsRpc;
+  let timer: (() => void) | undefined;
+
+  const disarm = (): void => {
+    timer?.();
+    timer = undefined;
+  };
+
+  const arm = (): void => {
+    disarm();
+    timer = scheduleOnce(lapse, LEASE_MS);
+  };
+
+  const subscriber = createSubscriber<ParsedConfig>({
+    read: async () => publicConfig(parseConfig(await options.config())),
+    send: async (config) => {
+      const input =
+        config === undefined ? { client: options.client } : { client: options.client, config };
+      // SAFETY: RPC output crosses the wire as JSON; parseSubscribeResult validates its shape.
+      const answer = parseSubscribeResult(
+        (await rpc["resources.subscribe"](input)) as StoredValue | undefined,
+      );
+      if (answer === undefined) return undefined;
+      return (fresh) => {
+        setHistory((before) => mergeHistory(answer.history, before, fresh));
+        if (fresh === 0 && answer.sample !== undefined) setSample(answer.sample);
+        // An answer without a sample says nothing about the age of the one on screen.
+        if (answer.sample !== undefined || sample() === undefined) setConnected(true);
+        // Arm now as well: a stream that never delivers a first sample must still recover.
+        arm();
+      };
+    },
+    log: options.log,
+  });
+
+  const lapse = (): void => {
+    arm();
+    setConnected(false);
+    subscriber.retry();
+  };
+
   const stop = createRoot((dispose) => {
     createEffect(() => {
-      const rpc = options.rpc();
+      rpc = options.rpc();
       let current = true;
-      let timer: (() => void) | undefined;
       let ackLogged = false;
-
-      const arm = (): void => {
-        timer?.();
-        timer = scheduleOnce(restart, LEASE_MS);
-      };
-
-      const connect = async (): Promise<void> => {
-        // Arm before awaiting: a rejected, hung or unparsable subscribe must
-        // still reach `restart` after the lease, not leave the header on dashes.
-        arm();
-        try {
-          const config = await options.config();
-          if (!current) return;
-          // SAFETY: RPC output crosses the wire as JSON; parseSubscribeResult validates its shape.
-          const answer = parseSubscribeResult(
-            (await rpc["resources.subscribe"]({
-              client: options.client,
-              config: publicConfig(parseConfig(config)),
-            })) as StoredValue | undefined,
-          );
-          if (!current || answer === undefined) return;
-          setHistory(answer.history);
-          if (answer.sample !== undefined) setSample(answer.sample);
-          setConnected(true);
-          // Arm now as well: a stream that never delivers a first sample must still recover.
-          arm();
-        } catch (cause) {
-          if (current) options.log("resources.subscribe failed", cause);
-        }
-      };
-
-      const restart = (): void => {
-        timer?.();
-        timer = undefined;
-        setConnected(false);
-        void rpc["resources.unsubscribe"]({ client: options.client }).catch(() => undefined);
-        void connect();
-      };
 
       const off = rpc.events.on("resources.sample", (event) => {
         if (!current) return;
         // SAFETY: RPC event data crosses the wire as JSON; parseSample validates its shape.
         const next = parseSample(event.data as StoredValue | undefined);
         if (next === undefined) return;
+        subscriber.heard();
         setHistory((before) => appendSample(before, next));
         setSample(next);
         setConnected(true);
@@ -119,18 +125,28 @@ export function createResourceClient(options: ResourceClientOptions): ResourceCl
         arm();
       });
 
-      void connect();
+      // Arm before asking: a rejected, hung or unparsable subscribe must still
+      // reach `lapse`, not leave the header on dashes.
+      arm();
+      subscriber.open();
 
       onCleanup(() => {
         current = false;
-        timer?.();
-        timer = undefined;
+        disarm();
+        subscriber.close();
         off();
-        void rpc["resources.unsubscribe"]({ client: options.client }).catch(() => undefined);
       });
     });
     return dispose;
   });
 
-  return { sample, history, connected, dispose: stop };
+  return {
+    sample,
+    history,
+    connected,
+    dispose() {
+      stop();
+      void rpc["resources.unsubscribe"]({ client: options.client }).catch(() => undefined);
+    },
+  };
 }

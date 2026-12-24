@@ -181,7 +181,8 @@ export function parseResourceClient(value: StoredValue | undefined): string | un
 
 export interface ResourceSubscribe {
   readonly client: string;
-  readonly config: ParsedConfig;
+  /** Absent when the client has read none, so the server keeps the one it has. */
+  readonly config?: ParsedConfig;
 }
 
 export function parseResourceSubscribe(
@@ -190,5 +191,6 @@ export function parseResourceSubscribe(
   if (!isRecord(value)) return undefined;
   const client = parseResourceClient(value);
   if (client === undefined) return undefined;
-  return { client, config: parseAttributionConfig(value.config) ?? EMPTY_CONFIG };
+  const config = parseAttributionConfig(value.config);
+  return config === undefined ? { client } : { client, config };
 }

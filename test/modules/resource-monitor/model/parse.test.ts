@@ -150,12 +150,10 @@ describe("parseResourceClient", () => {
 });
 
 describe("parseResourceSubscribe", () => {
-  it("defaults a missing or invalid config to empty", () => {
-    const empty = { mcp: [], endpoints: [], plugins: [] };
-    expect(parseResourceSubscribe({ client: "gui" })).toEqual({ client: "gui", config: empty });
+  it("leaves a missing or invalid config out, so the server keeps the one it has", () => {
+    expect(parseResourceSubscribe({ client: "gui" })).toEqual({ client: "gui" });
     expect(parseResourceSubscribe({ client: "gui", config: { mcp: "x" } })).toEqual({
       client: "gui",
-      config: empty,
     });
   });
 

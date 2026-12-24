@@ -5,24 +5,22 @@
 // a new connection, and unsubscribe on stop. A dropped event path cannot be observed directly, which
 // is why silence is treated as a reason to start over rather than as "nothing is happening".
 //
-// The frozen client reads the host's config documents once per subscribe. The injected provider
-// keeps that host read out of this module; the bundled parser keeps only the attribution subset,
-// and URL origins alone cross the RPC. Sample parsing and the rolling history are the bundle's too.
+// The injected provider keeps the host's config read out of this module; the bundled parser keeps
+// only the attribution subset, and URL origins alone cross the RPC. When to subscribe, sample
+// parsing and the rolling history are the bundle's too, shared with the TUI client.
 //
 // No host API is touched here. The `Server` service arrives as `transport`, the one-shot wake as
 // `schedule` (the plugin's `task.delay`, injected in tests), and every change is reported through
 // `onChange` so the feature can fire its redraw signal.
 
 const { monitor } = require("../model.bundle.js");
-const { appendSample, HISTORY_LIMIT, parseConfig, parseSample, parseSubscribeResult } = monitor;
+const { appendSample, createSubscriber, HISTORY_LIMIT, mergeHistory } = monitor;
+const { parseConfig, parseSample, parseSubscribeResult } = monitor;
 
 /** D6: one sample per second. */
 const SAMPLE_INTERVAL_MS = 1_000;
 
-/**
- * Three ticks: two missed acks are tolerated before sampling stops. Derived from D6; there is no
- * independent cadence.
- */
+/** Three ticks of silence before subscribing again. Derived from D6; no independent cadence. */
 const LEASE_MS = 3 * SAMPLE_INTERVAL_MS;
 
 /**
@@ -162,12 +160,9 @@ function createMonitorClient(options) {
   /** One wake at a time: arming cancels the previous one. */
   /** @type {(() => void) | undefined} */
   let timer;
-  /**
-   * How many subscribes this client has started. An answer can outlive the attempt that asked for
-   * it — a reconnect and a lapsed lease both start one while an older one is in flight — and the
-   * older answer describes a server this client has already left.
-   */
-  let attempts = 0;
+  /** The unsubscribe still travelling, which a quick restart must not overtake. */
+  /** @type {Promise<void> | undefined} */
+  let leaving;
   /** @type {Readonly<{ Disconnect: () => void }> | undefined} */
   let connection;
   /** A failed ack is worth one console line, not one per sample. */
@@ -183,57 +178,68 @@ function createMonitorClient(options) {
 
   function arm() {
     disarm();
-    timer = schedule(restart, LEASE_MS);
+    timer = schedule(lapse, LEASE_MS);
   }
 
-  async function connect() {
-    attempts += 1;
-    const attempt = attempts;
-    // Arm before awaiting: a rejected, hung or unparsable subscribe must still reach `restart` after
-    // the lease, not leave the header on dashes forever.
-    arm();
-    try {
-      const documents = options.config === undefined ? undefined : await options.config();
-      if (!running || attempt !== attempts) return;
-      const parsed = documents === undefined ? undefined : parseConfig(documents);
-      // The host's config answer is documents plus directory entries; a document has the MCP
-      // servers and plugin list. A non-empty answer that names none of them means the shape moved:
-      // say so once, without any of its content, rather than silently attributing nothing.
-      if (
-        parsed !== undefined &&
-        Array.isArray(documents) &&
-        documents.length > 0 &&
-        parsed.mcp.length === 0 &&
-        parsed.endpoints.length === 0 &&
-        parsed.plugins.length === 0
-      ) {
-        if (!configLogged) {
-          configLogged = true;
-          options.log("resources.config parsed no attribution", undefined);
-        }
-      }
-      const config = parsed === undefined ? undefined : publicConfig(parsed);
+  /** @returns {Promise<BastionJson | undefined>} */
+  async function readConfig() {
+    const documents = await options.config?.();
+    if (documents === undefined) return undefined;
+    const parsed = parseConfig(documents);
+    // The host's config answer is documents plus directory entries; a document has the MCP
+    // servers and plugin list. A non-empty answer that names none of them means the shape moved:
+    // say so once, without any of its content, rather than silently attributing nothing.
+    if (
+      Array.isArray(documents) &&
+      documents.length > 0 &&
+      parsed.mcp.length === 0 &&
+      parsed.endpoints.length === 0 &&
+      parsed.plugins.length === 0 &&
+      !configLogged
+    ) {
+      configLogged = true;
+      options.log("resources.config parsed no attribution", undefined);
+    }
+    return publicConfig(parsed);
+  }
+
+  const subscriber = createSubscriber({
+    read: options.config === undefined ? undefined : readConfig,
+    send: async (config) => {
       const answer = parseSubscribeResult(
         await options.transport.subscribe(options.client, config),
       );
-      if (!running || attempt !== attempts || answer === undefined) return;
-      history = answer.history;
-      if (answer.sample !== undefined) sample = answer.sample;
-      connected = true;
-      options.onChange();
-      // Arm now as well: a stream that never delivers a first sample must still recover.
-      arm();
-    } catch (cause) {
-      if (running) options.log("resources.subscribe failed", cause);
-    }
+      if (answer === undefined) return undefined;
+      return (fresh) => {
+        history = mergeHistory(answer.history, history, fresh);
+        if (fresh === 0 && answer.sample !== undefined) sample = answer.sample;
+        // An answer without a sample says nothing about the age of the one on screen.
+        if (answer.sample !== undefined || sample === undefined) connected = true;
+        options.onChange();
+        // Arm now as well: a stream that never delivers a first sample must still recover.
+        arm();
+      };
+    },
+    log: options.log,
+  });
+
+  /**
+   * Arms before asking, so a rejected, hung or unparsable subscribe still reaches `lapse`.
+   *
+   * @param {Promise<void>} [after]
+   */
+  function connect(after) {
+    arm();
+    subscriber.open(after);
   }
 
-  function restart() {
-    disarm();
+  // No unsubscribe here: the same id renews the lease, and one sent now could land after the
+  // subscribe and drop it.
+  function lapse() {
+    arm();
     connected = false;
     options.onChange();
-    void options.transport.unsubscribe(options.client).catch(() => undefined);
-    void connect();
+    subscriber.retry();
   }
 
   /**
@@ -243,6 +249,7 @@ function createMonitorClient(options) {
     if (!running) return;
     const next = parseSample(value);
     if (next === undefined) return;
+    subscriber.heard();
     history = appendSample(history, next);
     sample = next;
     connected = true;
@@ -261,17 +268,25 @@ function createMonitorClient(options) {
       running = true;
       ackLogged = false;
       connection = options.transport.onSample(onSample);
-      void connect();
+      connect(leaving);
     },
     stop() {
       if (!running) return;
       running = false;
       disarm();
+      subscriber.close();
       if (connection !== undefined) {
         connection.Disconnect();
         connection = undefined;
       }
-      void options.transport.unsubscribe(options.client).catch(() => undefined);
+      const left = options.transport.unsubscribe(options.client).then(
+        () => undefined,
+        () => undefined,
+      );
+      leaving = left;
+      void left.then(() => {
+        if (leaving === left) leaving = undefined;
+      });
       // Nothing measured is left behind: a stopped client has no reading to show, so the header
       // draws nothing rather than the last number before the module went off.
       sample = undefined;
@@ -279,19 +294,18 @@ function createMonitorClient(options) {
       connected = false;
       options.onChange();
     },
-    // A new connection is a new server, and the frozen client re-ran its effect on the new client.
-    // The old subscription, its lease and its event path all belong to the server that is gone: the
-    // figures on screen are another server's until the new one answers. Starting over now rather
-    // than after three seconds of silence is what stops the header showing them.
+    // A new connection may be a new server, and the frozen client re-ran its effect on the new
+    // client. The figures on screen are stale until it answers; starting over now rather than after
+    // three seconds of silence is what stops the header showing them. It may also be the same
+    // server after a blip, so no unsubscribe is sent: it could land after the subscribe.
     reconnect() {
       if (!running) return;
       disarm();
       connected = false;
       options.onChange();
-      void options.transport.unsubscribe(options.client).catch(() => undefined);
       if (connection !== undefined) connection.Disconnect();
       connection = options.transport.onSample(onSample);
-      void connect();
+      connect();
     },
     running: () => running,
     sample: () => sample,

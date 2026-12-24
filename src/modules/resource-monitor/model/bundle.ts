@@ -9,4 +9,5 @@ export * from "./format";
 export * from "./history";
 export * from "./parse";
 export * from "./role";
+export * from "./subscriber";
 export * from "./tree";

@@ -20,6 +20,51 @@ const collector: Collector = {
 
 const config = { mcp: [], endpoints: [], plugins: [] };
 
+/** A config naming the collector's one process as a linked service, so attribution shows it. */
+const linked = { mcp: [], endpoints: [{ name: "hindsight", port: 9077 }], plugins: [] };
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+/** A monitor whose MCP list is held until `release` or `fail`, oldest first. */
+function heldMonitor() {
+  const reads: Array<{ release: () => void; fail: () => void }> = [];
+  const emit = vi.fn<(sample: ResourceSample) => void>();
+  const log = vi.fn();
+  const listeners = vi.fn(() => new Map([[9077, 1]]));
+  let tick: (() => void) | undefined;
+  const monitor = createResourceMonitor({
+    collector: () => collector,
+    listeners,
+    mcp: () =>
+      new Promise((resolve, reject) => {
+        reads.push({
+          release: () => resolve({ data: [] }),
+          fail: () => reject(new Error("down")),
+        });
+      }),
+    identity,
+    emit,
+    log,
+    schedule: (run: () => void) => {
+      tick = run;
+      return () => {
+        tick = undefined;
+      };
+    },
+  });
+  /** How many processes the next sample attributes to the linked service. */
+  const shared = (): number | undefined => {
+    tick?.();
+    monitor.ack("gui");
+    return emit.mock.lastCall?.[0].groups.find((group) => group.id === "shared")?.processes;
+  };
+  return { monitor, reads, emit, log, listeners, shared };
+}
+
 /** Mounts one server's module the way the host does, with its own captured tick. */
 function mountServer(server: ResourceMonitorServer, emit: (sample: ResourceSample) => void) {
   let tick: (() => void) | undefined;
@@ -32,7 +77,6 @@ function mountServer(server: ResourceMonitorServer, emit: (sample: ResourceSampl
       identity,
       emit,
       log: vi.fn(),
-      now: () => 1_000,
       schedule: (run: () => void) => {
         tick = run;
         return () => {
@@ -59,12 +103,12 @@ describe("resource monitor server", () => {
       identity,
       emit: vi.fn<(sample: ResourceSample) => void>(),
       log,
-      now: () => 1_000,
       schedule,
     });
     try {
       const answer = await monitor.subscribe("gui", { mcp: [], endpoints: [], plugins: [] });
       expect(answer).toEqual({ history: [] });
+      await flush();
       expect(log).toHaveBeenCalledTimes(1);
       expect(schedule).toHaveBeenCalledTimes(1);
     } finally {
@@ -89,7 +133,6 @@ describe("resource monitor server", () => {
       identity,
       emit: vi.fn<(sample: ResourceSample) => void>(),
       log,
-      now: () => 1_000,
       schedule: () => () => {},
     });
     try {
@@ -117,7 +160,6 @@ describe("resource monitor server", () => {
       identity,
       emit,
       log: vi.fn(),
-      now: () => 1_000,
       schedule: (run: () => void) => {
         tick = run;
         return () => {};
@@ -133,6 +175,63 @@ describe("resource monitor server", () => {
     } finally {
       monitor.dispose();
     }
+  });
+
+  it("answers a subscribe while the environment read is still pending", async () => {
+    const h = heldMonitor();
+    try {
+      const answered = vi.fn();
+      void h.monitor.subscribe("gui", linked).then(answered);
+      await flush();
+      expect(answered).toHaveBeenCalledWith({ history: [] });
+      expect(h.shared()).toBe(0);
+    } finally {
+      h.monitor.dispose();
+    }
+  });
+
+  it("reads the environment once for concurrent subscribes and applies the newest config", async () => {
+    const h = heldMonitor();
+    try {
+      await Promise.race([h.monitor.subscribe("gui", config), flush()]);
+      await Promise.race([h.monitor.subscribe("gui", linked), flush()]);
+      expect(h.reads).toHaveLength(1);
+      h.reads[0]?.release();
+      await flush();
+      expect(h.shared()).toBe(1);
+    } finally {
+      h.monitor.dispose();
+    }
+  });
+
+  it.each([
+    ["a failed read", linked, "fail"],
+    ["a renewal that carries no config", undefined, "release"],
+  ] as const)("keeps the applied environment through %s", async (_name, renewal, outcome) => {
+    const h = heldMonitor();
+    try {
+      void h.monitor.subscribe("gui", linked);
+      h.reads[0]?.release();
+      await flush();
+      void h.monitor.subscribe("gui", renewal);
+      expect(h.shared()).toBe(1);
+      h.reads[1]?.[outcome]();
+      await flush();
+      expect(h.shared()).toBe(1);
+      expect(h.log).toHaveBeenCalledTimes(outcome === "fail" ? 1 : 0);
+    } finally {
+      h.monitor.dispose();
+    }
+  });
+
+  it("applies nothing from a read that lands after dispose", async () => {
+    const h = heldMonitor();
+    void h.monitor.subscribe("gui", linked);
+    h.monitor.dispose();
+    h.reads[0]?.release();
+    await flush();
+    expect(h.listeners).not.toHaveBeenCalled();
+    expect(h.log).not.toHaveBeenCalled();
   });
 
   it("gives each setup its own monitor and emit stream", async () => {

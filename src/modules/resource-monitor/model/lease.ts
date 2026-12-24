@@ -2,9 +2,12 @@
 export const SAMPLE_INTERVAL_MS = 1_000;
 
 /**
- * Three ticks: two missed acks are tolerated before sampling stops. Derived from
- * D6; there is no independent cadence. A client that vanished without
- * unsubscribing costs at most this lease plus the tick that notices, and the
- * timer, window and links are then dropped.
+ * A client is dropped once this many emitted samples go unacknowledged. Counting
+ * samples rather than wall time means a blocked tick costs no client its lease.
+ * One that vanished without unsubscribing costs these samples plus the tick that
+ * notices, and the timer, window and links are then dropped.
  */
-export const LEASE_MS = 3 * SAMPLE_INTERVAL_MS;
+export const MISSED_SAMPLES = 3;
+
+/** How long a client waits on a silent stream before it subscribes again. */
+export const LEASE_MS = MISSED_SAMPLES * SAMPLE_INTERVAL_MS;

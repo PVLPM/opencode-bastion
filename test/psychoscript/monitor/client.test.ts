@@ -1,6 +1,9 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
+import { createSampler } from "../../../src/modules/resource-monitor/server/sampler";
+import { rawSnapshot } from "../../modules/resource-monitor/fixtures";
+
 // The Psychoscript plugin folder is plain CommonJS, loaded by the host's Rune runtime rather than by
 // a bundler, so the tests load its modules the same way in plain Node. Everything that varies is
 // injected: the transport, the one-shot scheduler and the clock are fakes, never a mocked module.
@@ -100,6 +103,9 @@ interface FakeTransport {
   /** Answers the held subscribe at `index`, oldest first, with what that attempt's server sent. */
   readonly resolveSubscribe: (index: number, value: BastionJson | undefined) => void;
   readonly failSubscribe: () => void;
+  /** Holds every unsubscribe until `releaseUnsubscribe`. */
+  readonly holdUnsubscribes: () => void;
+  readonly releaseUnsubscribe: () => void;
   readonly failAck: () => void;
 }
 
@@ -113,6 +119,8 @@ function fakeTransport(reply: BastionJson = { history: [] }): FakeTransport {
   let holding = false;
   let subscribeFailure: Error | undefined;
   let ackFailure: Error | undefined;
+  let holdingLeave = false;
+  const leaving: Array<() => void> = [];
   const transport: MonitorTransport = {
     subscribe: async (client, config) => {
       subscribes.push({ client, config });
@@ -129,6 +137,11 @@ function fakeTransport(reply: BastionJson = { history: [] }): FakeTransport {
     },
     unsubscribe: async (client) => {
       unsubscribes.push(client);
+      if (holdingLeave) {
+        await new Promise<void>((resolve) => {
+          leaving.push(resolve);
+        });
+      }
       return {};
     },
     onSample: (next) => {
@@ -163,6 +176,12 @@ function fakeTransport(reply: BastionJson = { history: [] }): FakeTransport {
     },
     failSubscribe: () => {
       subscribeFailure = new Error("the server did not answer");
+    },
+    holdUnsubscribes: () => {
+      holdingLeave = true;
+    },
+    releaseUnsubscribe: () => {
+      for (const resolve of leaving.splice(0)) resolve();
     },
     failAck: () => {
       ackFailure = new Error("the server did not answer");
@@ -342,7 +361,8 @@ describe("createMonitorClient", () => {
     mounted.clock.fire();
     await settle();
 
-    expect(mounted.transport.unsubscribes).toEqual(["gui-1"]);
+    // The same id renews the lease on the server; an unsubscribe would only race it.
+    expect(mounted.transport.unsubscribes).toEqual([]);
     expect(mounted.transport.subscribes).toHaveLength(2);
     expect(mounted.client.connected()).toBe(true);
   });
@@ -356,9 +376,9 @@ describe("createMonitorClient", () => {
     mounted.client.reconnect();
     await settle();
 
-    // The old subscription and its lease go before the new one is asked for, and exactly one lease
-    // is armed afterwards.
-    expect(mounted.transport.unsubscribes).toEqual(["gui-1"]);
+    // The reconnect may reach the same server, so it sends no unsubscribe, and exactly one lease is
+    // armed afterwards.
+    expect(mounted.transport.unsubscribes).toEqual([]);
     expect(mounted.transport.subscribes).toHaveLength(2);
     expect(mounted.clock.pending()).toBe(1);
     expect(mounted.client.connected()).toBe(true);
@@ -433,6 +453,205 @@ describe("createMonitorClient", () => {
     mounted.clock.fire();
     await settle();
     expect(mounted.transport.subscribes).toHaveLength(2);
+  });
+
+  const documents: BastionJson = [{ info: { plugins: ["hindsight"] } }];
+  const attributed: BastionJson = { mcp: [], endpoints: [], plugins: ["hindsight"] };
+
+  /** A config read that stays pending until the test settles it. */
+  function heldConfig() {
+    const reads: Array<{ resolve: () => void; reject: () => void }> = [];
+    const config = () =>
+      new Promise<BastionJson>((resolve, reject) => {
+        reads.push({
+          resolve: () => resolve(documents),
+          reject: () => reject(new Error("down")),
+        });
+      });
+    return { config, reads };
+  }
+
+  it("subscribes without the config after a lease, and sends it once when it lands", async () => {
+    const held = heldConfig();
+    const mounted = mount({ config: held.config });
+    mounted.client.start();
+    mounted.clock.fire();
+    mounted.clock.fire();
+    await settle();
+    expect(mounted.transport.subscribes.map((call) => call.config)).toEqual([undefined, undefined]);
+    expect(held.reads).toHaveLength(1);
+
+    held.reads[0]?.resolve();
+    await settle();
+    expect(mounted.transport.subscribes.map((call) => call.config)).toEqual([
+      undefined,
+      undefined,
+      attributed,
+    ]);
+
+    // A retry carries what was parsed last without waiting, and an unchanged read adds no call.
+    mounted.clock.fire();
+    held.reads[1]?.resolve();
+    await settle();
+    expect(mounted.transport.subscribes).toHaveLength(4);
+    expect(mounted.transport.subscribes[3]?.config).toEqual(attributed);
+  });
+
+  it("subscribes at once when the config read is rejected", async () => {
+    const held = heldConfig();
+    const mounted = mount({ config: held.config });
+    mounted.client.start();
+    held.reads[0]?.reject();
+    await settle();
+
+    expect(mounted.transport.subscribes).toEqual([{ client: "gui-1", config: undefined }]);
+    expect(mounted.logs.lines()).toEqual(["resources.config failed"]);
+    expect(mounted.client.connected()).toBe(true);
+  });
+
+  it("accepts an answer that arrives after the lease already retried", async () => {
+    const mounted = mount();
+    mounted.transport.holdSubscribes();
+    mounted.client.start();
+    mounted.clock.fire();
+
+    mounted.transport.resolveSubscribe(0, { history: [], sample: wireSample(2) });
+    await settle();
+
+    expect(mounted.client.sample()?.time).toBe(2);
+    expect(mounted.client.connected()).toBe(true);
+  });
+
+  it("never lets an older answer replace a newer one", async () => {
+    const mounted = mount();
+    mounted.transport.holdSubscribes();
+    mounted.client.start();
+    mounted.clock.fire();
+
+    mounted.transport.resolveSubscribe(1, { history: [], sample: wireSample(4) });
+    await settle();
+    mounted.transport.resolveSubscribe(0, { history: [], sample: wireSample(2) });
+    await settle();
+
+    expect(mounted.client.sample()?.time).toBe(4);
+  });
+
+  it("keeps the samples the stream delivered while the answer was on its way", async () => {
+    const mounted = mount();
+    mounted.transport.holdSubscribes();
+    mounted.client.start();
+    mounted.transport.deliver(wireSample(3));
+    mounted.transport.deliver(wireSample(4));
+
+    mounted.transport.resolveSubscribe(0, {
+      history: [wireSample(1), wireSample(2), wireSample(3)],
+      sample: wireSample(3),
+    });
+    await settle();
+
+    expect(mounted.client.history().map((sample) => sample.time)).toEqual([1, 2, 3, 4]);
+    expect(mounted.client.sample()?.time).toBe(4);
+  });
+
+  it("does not call an old figure fresh on an answer that carries no sample", async () => {
+    const mounted = mount({ reply: { history: [], sample: wireSample(1) } });
+    mounted.client.start();
+    await settle();
+    mounted.transport.answer({ history: [] });
+
+    mounted.clock.fire();
+    await settle();
+
+    expect(mounted.client.connected()).toBe(false);
+  });
+
+  // Three answers may be nine seconds late; past that, more calls only load a busy host. One probe
+  // every fifth lease still gets past calls that never settle.
+  it("bounds the unanswered subscribes and still probes past hung ones", async () => {
+    const mounted = mount();
+    mounted.transport.holdSubscribes();
+    mounted.client.start();
+    for (let lease = 0; lease < 12; lease += 1) mounted.clock.fire();
+    expect(mounted.transport.subscribes).toHaveLength(5);
+
+    mounted.transport.resolveSubscribe(4, { history: [], sample: wireSample(9) });
+    await settle();
+    expect(mounted.client.sample()?.time).toBe(9);
+    mounted.clock.fire();
+    expect(mounted.transport.subscribes).toHaveLength(6);
+  });
+
+  /** The real sampler behind the transport, with unsubscribes delivered only on `release`. */
+  function samplerBehind() {
+    const sampler = createSampler({
+      collect: () => rawSnapshot([]),
+      attribute: () => ({ groups: new Map(), names: new Map(), remote: [] }),
+      cores: () => 8,
+      emit: () => {},
+      schedule: () => () => {},
+      log: () => {},
+    });
+    const late: Array<() => void> = [];
+    const clock = fakeClock();
+    const client = monitor.createMonitorClient({
+      client: "gui-1",
+      transport: {
+        subscribe: async (id) => {
+          sampler.subscribe(id);
+          return { history: [] };
+        },
+        ack: async () => ({}),
+        unsubscribe: (id) =>
+          new Promise((resolve) => {
+            late.push(() => {
+              sampler.unsubscribe(id);
+              resolve({});
+            });
+          }),
+        onSample: () => ({ Disconnect: () => {} }),
+      },
+      schedule: clock.schedule,
+      log: () => {},
+      onChange: () => {},
+    });
+    return {
+      sampler,
+      client,
+      clock,
+      release: () => {
+        for (const run of late.splice(0)) run();
+      },
+    };
+  }
+
+  it.each([
+    ["a lapsed lease", (run: ReturnType<typeof samplerBehind>) => run.clock.fire()],
+    ["a reconnect", (run: ReturnType<typeof samplerBehind>) => run.client.reconnect()],
+    [
+      "a stop and a start",
+      (run: ReturnType<typeof samplerBehind>) => {
+        run.client.stop();
+        run.client.start();
+      },
+    ],
+    [
+      "a stop, a start and a lease",
+      (run: ReturnType<typeof samplerBehind>) => {
+        run.client.stop();
+        run.client.start();
+        run.clock.fire();
+      },
+    ],
+  ])("stays subscribed when the server is late with an unsubscribe: %s", async (_name, act) => {
+    const run = samplerBehind();
+    run.client.start();
+    await settle();
+    act(run);
+    await settle();
+    run.release();
+    await settle();
+
+    expect(run.sampler.clients()).toBe(1);
   });
 
   it("keeps the 60-sample window, dropping the oldest tick", async () => {

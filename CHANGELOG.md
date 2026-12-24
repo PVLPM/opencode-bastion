@@ -28,6 +28,8 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   compaction no longer hides the card's cost and the family total.
 - **Background work.** An agent whose turn ended with a background shell or
   subagent still running now shows as running, not finished.
+- **CPU and RAM on a busy machine.** The monitor now recovers by itself after a
+  stall or a slow answer, instead of staying on dashes.
 
 - **CPU and RAM popup.** Hovering the readout previews the charts and groups;
   clicking it, or pressing Enter on it, opens the popup whose groups expand. In
