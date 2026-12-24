@@ -23,7 +23,12 @@
 
 const { splitDeps } = require("../lib/deps");
 const { attachPill } = require("../lib/fleet/attach");
-const { createFrameLoop } = require("../lib/fleet/beams");
+const {
+  DETAILS_CLOSE_MS,
+  DETAILS_OPEN_MS,
+  DETAILS_ROTATE_MS,
+  createFrameLoop,
+} = require("../lib/fleet/beams");
 const { buildCard } = require("../lib/fleet/card");
 const {
   CARD_HEIGHT,
@@ -292,6 +297,8 @@ function memoNode(view, key, version, build) {
  *   beamProgress: (id: string) => number | undefined,
  *   beamOpacity: (id: string) => number | undefined,
  *   detailsOpen: (sessionID: string) => boolean,
+ *   detailsProgress: (sessionID: string) => number,
+ *   detailsRotate: (sessionID: string) => number,
  *   openable: (sessionID: string) => boolean,
  *   reducedMotion: boolean,
  * }>} at
@@ -305,6 +312,16 @@ function cardRows(fleet, at) {
   // Only details that are open make a row taller than the rail's fixed metrics; a card that was
   // opened once and closed again measures as a collapsed one.
   const expanded = rows.some((member) => at.detailsOpen(member.sessionID));
+  /**
+   * How a member's details block is drawn right now: whether it is revealed, the frame loop's
+   * progress and the chevron's angle. It changes every animated frame, so the row rebuilds.
+   *
+   * @param {string} sessionID
+   * @returns {string}
+   */
+  function detailsVersion(sessionID) {
+    return `${at.detailsProgress(sessionID).toFixed(3)}:${at.detailsRotate(sessionID).toFixed(1)}`;
+  }
   /**
    * One row's own beam markers, so a beam frame rebuilds only the row it travels on.
    *
@@ -334,7 +351,7 @@ function cardRows(fleet, at) {
     // setting, whether the session can open, and this row's beam markers.
     return {
       key: member.sessionID,
-      version: `${at.versions.get(member.sessionID) ?? ""}:${wire.index}:${wire.top}:${wire.inactive ? 1 : 0}:${layout.lastActive}:${layout.rows.length}:${expanded ? 1 : 0}:${at.reducedMotion ? 1 : 0}:${at.openable(member.sessionID) ? 1 : 0}:${beamVersion(member.sessionID)}`,
+      version: `${at.versions.get(member.sessionID) ?? ""}:${wire.index}:${wire.top}:${wire.inactive ? 1 : 0}:${layout.lastActive}:${layout.rows.length}:${expanded ? 1 : 0}:${at.reducedMotion ? 1 : 0}:${at.openable(member.sessionID) ? 1 : 0}:${detailsVersion(member.sessionID)}:${beamVersion(member.sessionID)}`,
       member,
       index,
       wire,
@@ -347,7 +364,7 @@ function cardRows(fleet, at) {
   if (root !== undefined) {
     items.push({
       key: "root",
-      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${activeCount + inactiveCount > 0}:${at.openable(root.sessionID) ? 1 : 0}`,
+      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${activeCount + inactiveCount > 0}:${at.openable(root.sessionID) ? 1 : 0}:${detailsVersion(root.sessionID)}`,
       member: root,
       index: 0,
       wire: undefined,
@@ -398,6 +415,8 @@ function cardRows(fleet, at) {
  *   cycleWaiting: () => void,
  *   detailsOpen: (sessionID: string) => boolean,
  *   detailsRevealed: (sessionID: string) => boolean,
+ *   detailsProgress: (sessionID: string) => number,
+ *   detailsRotate: (sessionID: string) => number,
  *   toggleDetails: (sessionID: string) => void,
  *   scrollTo: number | undefined,
  *   onVisibleRows: (event: UiEvent) => void,
@@ -416,6 +435,8 @@ function familyPanel(ui, fleet, lanesNode, at) {
     beamProgress: at.motion.beamProgress,
     beamOpacity: at.motion.beamOpacity,
     detailsOpen: at.detailsOpen,
+    detailsProgress: at.detailsProgress,
+    detailsRotate: at.detailsRotate,
     openable: at.openable,
     reducedMotion,
   });
@@ -434,6 +455,8 @@ function familyPanel(ui, fleet, lanesNode, at) {
       i18n: at.i18n,
       detailsOpen: at.detailsOpen(member.sessionID),
       detailsRevealed: at.detailsRevealed(member.sessionID),
+      detailsProgress: at.detailsProgress(member.sessionID),
+      detailsRotate: at.detailsRotate(member.sessionID),
       toggleDetails: at.toggleDetails,
     });
   }
@@ -445,7 +468,12 @@ function familyPanel(ui, fleet, lanesNode, at) {
     at.dark,
     activeCount,
     inactiveCount,
-    rows.map((member) => [member.sessionID, at.versions.get(member.sessionID) ?? ""]),
+    rows.map((member) => [
+      member.sessionID,
+      at.versions.get(member.sessionID) ?? "",
+      at.detailsProgress(member.sessionID),
+      at.detailsRotate(member.sessionID),
+    ]),
     beams.map((beam) => [
       beam.id,
       beam.sessionID,
@@ -701,15 +729,68 @@ function register(ctx, deps) {
   });
 
   /**
-   * Toggles one card's details in the latch, through the store and read back by value.
+   * A card's details transition key in the frame loop.
+   *
+   * @param {string} sessionID
+   * @returns {string}
+   */
+  function detailsKey(sessionID) {
+    return `details:${sessionID}`;
+  }
+  /**
+   * A card's chevron rotation key in the frame loop.
+   *
+   * @param {string} sessionID
+   * @returns {string}
+   */
+  function rotateKey(sessionID) {
+    return `details-rotate:${sessionID}`;
+  }
+  /**
+   * A card's details progress: 0 closed, 1 open, and the frame loop's value in between.
+   *
+   * @param {string} sessionID
+   * @returns {number}
+   */
+  function detailsProgress(sessionID) {
+    return motion.value(detailsKey(sessionID), details[sessionID] === true ? 1 : 0);
+  }
+  /**
+   * A card's chevron angle in degrees: 0 closed, 180 open, eased on the standard curve.
+   *
+   * @param {string} sessionID
+   * @returns {number}
+   */
+  function detailsRotate(sessionID) {
+    return 180 * motion.value(rotateKey(sessionID), details[sessionID] === true ? 1 : 0);
+  }
+  /**
+   * Toggles one card's details in the latch, through the store and read back by value, and starts
+   * its height/fade and chevron transitions from wherever they are (reversible midway).
    *
    * @param {string} sessionID
    * @returns {void}
    */
   function toggleDetails(sessionID) {
-    const next = { ...details, [sessionID]: details[sessionID] !== true };
+    const was = details[sessionID] === true;
+    const next = { ...details, [sessionID]: !was };
     details = next;
     detailsValue.Set(next);
+    const opening = !was;
+    const height = detailsKey(sessionID);
+    const spin = rotateKey(sessionID);
+    const heightFrom = motion.value(height, was ? 1 : 0);
+    const spinFrom = motion.value(spin, was ? 1 : 0);
+    const heightMoved = motion.move(
+      height,
+      "out",
+      opening ? DETAILS_OPEN_MS : DETAILS_CLOSE_MS,
+      heightFrom,
+      opening ? 1 : 0,
+    );
+    const spinMoved = motion.move(spin, "standard", DETAILS_ROTATE_MS, spinFrom, opening ? 1 : 0);
+    if (!heightMoved) motion.cancel(height);
+    if (!spinMoved) motion.cancel(spin);
     redrawNow();
   }
 
@@ -1130,6 +1211,8 @@ function register(ctx, deps) {
               detailsOpen: (/** @type {string} */ sessionID) => details[sessionID] === true,
               detailsRevealed: (/** @type {string} */ sessionID) =>
                 Object.hasOwn(details, sessionID),
+              detailsProgress,
+              detailsRotate,
               toggleDetails,
               scrollTo: pendingRow === undefined ? undefined : pendingRow.index,
               onVisibleRows,

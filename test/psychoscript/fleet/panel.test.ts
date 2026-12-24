@@ -179,37 +179,45 @@ describe("the Agent Fleet panel", () => {
     expect(texts(drawn)).not.toContain("Provider");
 
     const card = cardOf(drawn, CHILD_A);
-    const toggle = ofKind(card ?? null, "iconButton").find(
-      (node) => node.props["key"] === "details",
+    const toggle = ofKind(card ?? null, "frame").find(
+      (node) => node.props["key"] === "details-toggle",
     );
-    expect(toggle?.props["pressed"]).toBe(false);
+    expect(toggle?.props["role"]).toBe("button");
+    expect(toggle?.props["pressed"]).toBeUndefined();
+    expect(toggle?.props["expanded"]).toBeUndefined();
     expect(toggle?.props["label"]).toBe("Show details for Fixer, Fix A");
 
     // SAFETY: the assertion below is this test's own contract: the chevron's press is a handler.
     const press = toggle?.props["onPress"] as () => void;
     press();
+    // The latch is read back from the store by value — never by awaiting a self-Changed.
+    expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: true });
+    await mounted.task.settle();
     const opened = mounted.render();
     expect(texts(opened)).toContain("Provider");
     expect(texts(opened)).toContain("Anthropic");
     expect(texts(opened)).toContain("Cache read");
     expect(texts(opened)).toContain("Total tokens");
-    // The latch is read back from the store by value — never by awaiting a self-Changed.
-    expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: true });
 
-    // SAFETY: as above, the same chevron, now pressed.
-    const closePress = ofKind(cardOf(opened, CHILD_A) ?? null, "iconButton").find(
-      (node) => node.props["key"] === "details",
-    )?.props["onPress"] as () => void;
+    // SAFETY: as above, the same chevron, now shown open.
+    const closeToggle = ofKind(cardOf(opened, CHILD_A) ?? null, "frame").find(
+      (node) => node.props["key"] === "details-toggle",
+    );
+    expect(closeToggle?.props["label"]).toBe("Hide details for Fixer, Fix A");
+    const closePress = closeToggle?.props["onPress"] as () => void;
     closePress();
+    expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: false });
+    await mounted.task.settle();
     const closed = mounted.render();
     expect(texts(closed)).not.toContain("Provider");
-    expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: false });
-    // Contract 1.22's UiLayoutProps has no hidden/visible/display prop
-    // (types/opencode/opencode.d.ts:905-976), so the revealed mount stays empty when closed.
-    const detailsBox = ofKind(cardOf(closed, CHILD_A) ?? null, "box").find(
-      (box) => box.props["key"] === "details",
+    // A closed mount keeps zero height and takes back the card's 1pt gap; both it and the host
+    // clip its contents, so no text is built inside it.
+    const detailsBox = ofKind(cardOf(closed, CHILD_A) ?? null, "frame").find(
+      (frame) => frame.props["key"] === "details",
     );
     expect(detailsBox?.props["h"]).toBe(0);
+    expect(detailsBox?.props["mt"]).toBe(-1);
+    expect(detailsBox?.props["clip"]).toBe(true);
     expect(texts(detailsBox ?? null)).toEqual([]);
     if (holdStoreChanged) {
       const builds = mounted.panelBuilds();
@@ -219,6 +227,147 @@ describe("the Agent Fleet panel", () => {
       expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: false });
       expect(mounted.panelBuilds()).toBe(builds);
     }
+  });
+
+  it("eases details height, fade and chevron on the frame loop, reversible midway", async () => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build" }),
+          storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+        ],
+      },
+      seedDetailsFamily,
+    );
+    await draw(mounted);
+    const detailsOf = (node: ReturnType<MountedPanel["render"]>) =>
+      ofKind(cardOf(node, CHILD_A) ?? null, "frame").find(
+        (frame) => frame.props["key"] === "details",
+      );
+    const bodyOf = (node: ReturnType<MountedPanel["render"]>) =>
+      ofKind(detailsOf(node) ?? null, "frame").find(
+        (frame) => frame.props["key"] === "details-body",
+      );
+    const chevronOf = (node: ReturnType<MountedPanel["render"]>) =>
+      ofKind(
+        ofKind(cardOf(node, CHILD_A) ?? null, "frame").find(
+          (frame) => frame.props["key"] === "details-toggle",
+        ) ?? null,
+        "box",
+      ).find((box) => box.props["key"] === "details-rotate");
+    const pressOf = (node: ReturnType<MountedPanel["render"]>) =>
+      ofKind(cardOf(node, CHILD_A) ?? null, "frame").find(
+        (frame) => frame.props["key"] === "details-toggle",
+      )?.props["onPress"] as () => void;
+
+    // Nothing is built for a card never opened.
+    expect(texts(mounted.render())).not.toContain("Provider");
+
+    // Open: the click's own frame is still at zero; the loop then carries height and fade.
+    pressOf(mounted.render())();
+    const clicked = mounted.render();
+    expect(texts(clicked)).not.toContain("Provider");
+    expect(chevronOf(clicked)?.props["rotate"]).toBe(0);
+    await mounted.task.flush();
+    expect(mounted.task.pendingFrames()).toBe(1);
+    const t0 = mounted.host.now();
+    mounted.host.setNow(t0 + 30);
+    await mounted.task.runFrame(0.03);
+    expect(mounted.task.pendingFrames()).toBe(1);
+    const opening = mounted.render();
+    const opened = bodyOf(opening)?.props["opacity"] as number;
+    expect(opened).toBeGreaterThan(0.2);
+    expect(opened).toBeLessThan(0.8);
+    expect(detailsOf(opening)?.props["clip"]).toBe(true);
+    expect(detailsOf(opening)?.props["maxH"]).toEqual(expect.any(Number));
+    expect(chevronOf(opening)?.props["rotate"]).toBeGreaterThan(0);
+    expect(chevronOf(opening)?.props["rotate"]).toBeLessThan(180);
+    expect(texts(opening)).toContain("Provider");
+
+    // Reversing midway turns back from where it is, over the close duration.
+    mounted.host.setNow(t0 + 40);
+    await mounted.task.runFrame(0.01);
+    const beforeReverse = bodyOf(mounted.render())?.props["opacity"] as number;
+    pressOf(mounted.render())();
+    const reversed = mounted.render();
+    expect(bodyOf(reversed)?.props["opacity"]).toBeCloseTo(beforeReverse, 5);
+    await mounted.task.flush();
+    mounted.host.setNow(t0 + 70);
+    await mounted.task.runFrame(0.03);
+    const closing = mounted.render();
+    const closingOpacity = bodyOf(closing)?.props["opacity"] as number;
+    expect(closingOpacity).toBeGreaterThan(0);
+    expect(closingOpacity).toBeLessThan(beforeReverse);
+    expect(detailsOf(closing)?.props["maxH"]).toEqual(expect.any(Number));
+
+    // Past the close duration the mount is collapsed again and the loop has stopped.
+    mounted.host.setNow(t0 + 400);
+    await mounted.task.runFrame(0.33);
+    expect(mounted.task.pendingFrames()).toBe(0);
+    const shut = mounted.render();
+    expect(detailsOf(shut)?.props["h"]).toBe(0);
+    expect(detailsOf(shut)?.props["maxH"]).toBeUndefined();
+    expect(texts(shut)).not.toContain("Provider");
+    expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: false });
+
+    // Reopening to rest drops the cap so the frame measures its content, and the chevron lands
+    // at 180 degrees.
+    pressOf(shut)();
+    await mounted.task.settle();
+    const rested = mounted.render();
+    expect(detailsOf(rested)?.props["maxH"]).toBeUndefined();
+    expect(bodyOf(rested)?.props["opacity"]).toBe(1);
+    expect(texts(rested)).toContain("Provider");
+  });
+
+  it("opens and closes details instantly under reduced motion", async () => {
+    const host = createStubHost({
+      settings: { agentFleet: true, resourceMonitor: true },
+      sessions: [
+        storeSession({ id: ROOT, agent: "build" }),
+        storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
+      ],
+      routed: ROOT,
+      now: T0,
+    });
+    seedCatalogs(host);
+    seedDetailsFamily(host);
+    const mounted = mountPanel({ host, reducedMotion: true });
+    running = mounted;
+    await draw(mounted);
+    const toggle = () =>
+      ofKind(cardOf(mounted.render(), CHILD_A) ?? null, "frame").find(
+        (frame) => frame.props["key"] === "details-toggle",
+      );
+    const press = () => {
+      const control = toggle();
+      // SAFETY: the disclosure frame declares onPress; that handler is the contract under test.
+      const handler = control?.props["onPress"] as () => void;
+      handler();
+    };
+    press();
+    await mounted.task.flush();
+    expect(mounted.task.pendingFrames()).toBe(0);
+    const opened = mounted.render();
+    const block = ofKind(cardOf(opened, CHILD_A) ?? null, "frame").find(
+      (frame) => frame.props["key"] === "details",
+    );
+    expect(block?.props["maxH"]).toBeUndefined();
+    expect(texts(opened)).toContain("Provider");
+    const chevron = ofKind(cardOf(opened, CHILD_A) ?? null, "box").find(
+      (box) => box.props["key"] === "details-rotate",
+    );
+    expect(chevron?.props["rotate"]).toBe(180);
+
+    press();
+    await mounted.task.flush();
+    expect(mounted.task.pendingFrames()).toBe(0);
+    const closed = mounted.render();
+    const shut = ofKind(cardOf(closed, CHILD_A) ?? null, "frame").find(
+      (frame) => frame.props["key"] === "details",
+    );
+    expect(shut?.props["h"]).toBe(0);
+    expect(texts(closed)).not.toContain("Provider");
   });
 
   it("moves the focus through the waiting cards' rows, the root's included", async () => {
@@ -321,14 +470,17 @@ describe("the Agent Fleet panel", () => {
     );
     const drawn = await draw(mounted);
     const disclosure = ofKind(cardOf(drawn, CHILD_A) ?? null, "frame").find(
-      (node) => node.props["key"] === "details-rotate",
+      (node) => node.props["key"] === "details-toggle",
     );
     expect(disclosure).toBeDefined();
-    expect(disclosure?.props["keys"]).toEqual(["Enter"]);
+    expect(disclosure?.props["keys"]).toEqual(["Enter", "Space"]);
 
     // SAFETY: the disclosure frame's declared Enter handler is the contract under test.
     const toggle = disclosure?.props["onKey"] as () => void;
     toggle();
+    // The toggle's own frame starts from closed; the frame loop then carries it open.
+    expect(texts(mounted.render())).not.toContain("Provider");
+    await mounted.task.settle();
     const opened = mounted.render();
     expect(mounted.host.store("fleet.details").Get()).toEqual({ [CHILD_A]: true });
     expect(mounted.host.openedTabs()).toEqual([]);

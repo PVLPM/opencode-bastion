@@ -32,6 +32,9 @@ interface BeamsModule {
   readonly BEAM_EXPIRY_MS: number;
   readonly BLOCK_MS: number;
   readonly CONNECTOR_MS: number;
+  readonly DETAILS_CLOSE_MS: number;
+  readonly DETAILS_OPEN_MS: number;
+  readonly DETAILS_ROTATE_MS: number;
   readonly FIT_MS: number;
   readonly HEIGHT_MS: number;
   readonly LABEL_MS: number;
@@ -262,5 +265,34 @@ describe("the one shared frame loop", () => {
     await host.resolveNext(0.44);
     expect(host.loop.active()).toBe(false);
     expect(host.waits).toHaveLength(0);
+  });
+
+  it("runs a card's details transitions while the lanes are collapsed", async () => {
+    const host = harness();
+    host.loop.setLanesVisible(false);
+    expect(host.loop.move("details:ses_child", "out", motion.DETAILS_OPEN_MS, 0, 1)).toBe(true);
+    expect(
+      host.loop.move("details-rotate:ses_child", "standard", motion.DETAILS_ROTATE_MS, 0, 1),
+    ).toBe(true);
+    host.runDeferred();
+    await host.runNext();
+
+    await host.resolveNext(0.13);
+    expect(host.loop.value("details:ses_child", 1)).toBeCloseTo(motion.transitionEase(0.5, "out"));
+    expect(host.loop.active()).toBe(true);
+
+    // The chevron's 160 ms runs out first; the height's 260 ms keeps the loop armed.
+    await host.resolveNext(0.02);
+    expect(host.loop.value("details-rotate:ses_child", 1)).toBeCloseTo(
+      motion.transitionEase(150 / 160, "standard"),
+    );
+    await host.resolveNext(0.02);
+    expect(host.loop.value("details-rotate:ses_child", 1)).toBe(1);
+    expect(host.loop.active()).toBe(true);
+
+    await host.resolveNext(0.1);
+    expect(host.loop.value("details:ses_child", 1)).toBe(1);
+    expect(host.loop.active()).toBe(false);
+    expect(motion.DETAILS_CLOSE_MS).toBe(240);
   });
 });

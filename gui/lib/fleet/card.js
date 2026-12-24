@@ -60,6 +60,8 @@ function ownIcon(name) {
  *   i18n: ClockI18n | undefined,
  *   detailsOpen: boolean,
  *   detailsRevealed: boolean,
+ *   detailsProgress: number,
+ *   detailsRotate: number,
  *   toggleDetails: (sessionID: string) => void,
  * }>} CardAt
  * @typedef {Readonly<{
@@ -201,7 +203,22 @@ const DETAIL_VALUE = Object.freeze({ size: 12, color: "text-chrome", grow: 1, wr
 const DETAIL_VALUE_WAITING = Object.freeze({ ...DETAIL_VALUE, color: "status-warning" });
 const DETAIL_VALUE_FAILED = Object.freeze({ ...DETAIL_VALUE, color: "status-danger" });
 const DETAIL_RULE = Object.freeze({ h: 1, fill: "border-weak", mt: 6, mb: 4 });
+const DETAIL_GROUP_GAP = 2;
+/** One 12pt text line: the host's 15pt line height, read from the live card's 13-row details. */
+const DETAIL_LINE = 15;
+/** A rule's room: its 1pt line and the margins around it. */
+const DETAIL_RULE_HEIGHT = DETAIL_RULE.h + DETAIL_RULE.mt + DETAIL_RULE.mb;
+/** The details frame's own vertical room before its first row: top padding, top margin, bottom
+ * margin and the top border. The frame loop keeps the margins, so this is the open-state value. */
+const DETAILS_CHROME = DETAILS.pt + DETAILS.mt + DETAILS.mb + FRAME_BORDER;
+/** A detail row's value column: the card's padding and borders, the details right margin, the
+ * 72pt label column and the row's 8pt gap. */
+const DETAIL_VALUE_INSET = 16 + DETAILS.mr + DETAIL_LABEL.w + DETAIL_ROW.gap;
+/** One line of slack in the height estimate. Over-estimating only lets the open reach its full
+ * height before the eased tail ends; under-estimating would leave content clipped at the end. */
+const DETAIL_SLACK = DETAIL_LINE;
 const OPEN_KEYS = ["Enter"];
+const TOGGLE_KEYS = ["Enter", "Space"];
 const SETTLE = Object.freeze({});
 
 /**
@@ -418,25 +435,38 @@ function metaRow(ui, agent, at, drops) {
     at.toggleDetails(agent.sessionID);
   };
   metrics.push(
+    // 0.2.2's 24x24 disclosure: a plain hover fill, never the host icon button's pressed square
+    // (`active = pressed || expanded` paints `surface-pressed`). A frame has no expanded state,
+    // so the Show/Hide label carries it; the chevron rotates 180 degrees on open.
     ui.frame(
       {
-        key: "details-rotate",
+        key: "details-toggle",
+        role: "button",
+        label: `${at.detailsOpen ? "Hide" : "Show"} details for ${who}`,
+        w: 24,
+        h: 24,
         ml: -2,
-        rotate: at.detailsOpen ? 180 : 0,
-        keys: OPEN_KEYS,
+        radius: 5,
+        center: true,
+        focusable: true,
+        cursor: "pointer",
+        hover: "surface-hover",
+        hoverTransition: 0.12,
+        keys: TOGGLE_KEYS,
         onKey: toggle,
+        onPress: toggle,
       },
       [
-        ui.iconButton({
-          key: "details",
-          icon: "chevron-down",
-          color: "icon-weak",
-          pressed: at.detailsOpen,
-          expanded: at.detailsOpen,
-          size: "small",
-          label: `${at.detailsOpen ? "Hide" : "Show"} details for ${who}`,
-          onPress: toggle,
-        }),
+        ui.box(
+          {
+            key: "details-rotate",
+            w: 14,
+            h: 14,
+            center: true,
+            rotate: at.detailsRotate,
+          },
+          [ui.icon("chevron-down", { size: 14, color: "icon-weak" }, { key: "chevron" })],
+        ),
       ],
     ),
   );
@@ -468,8 +498,9 @@ function detailText(ui, words, style) {
 
 /**
  * The details block: three groups — who it is and what it is doing, what it ran on and what it
- * changed, and the token counts. Built only while open; the mount that first opens it stays, so
- * closing can animate out with nothing inside.
+ * changed, and the token counts. While the frame loop's progress runs it is clipped to a share of
+ * its estimated height and fades with it; once opened, the mount stays at zero height with nothing
+ * inside, so a closed card measures as collapsed.
  *
  * @param {UiLibrary} ui
  * @param {AgentView} agent
@@ -477,25 +508,99 @@ function detailText(ui, words, style) {
  * @returns {UiNode}
  */
 function detailsBlock(ui, agent, at) {
-  // The mount stays after the first open so the exit can fade, but a closed one must not measure:
-  // the card's 1 pt gap would still sit above this empty node, and the wire's fixed card metrics
-  // assume a collapsed card. The negative margin takes that gap back.
-  if (!at.detailsOpen) return ui.box({ key: "details", h: 0, mt: -1 });
+  const progress = at.detailsProgress;
+  // A closed mount that has never opened, or whose collapse has finished: no content and the
+  // card's 1 pt gap taken back, so the card measures as collapsed.
+  if (progress <= 0) {
+    return ui.frame({ key: "details", h: 0, mt: -1, clip: true }, []);
+  }
+  const { sections, estimate } = detailsSections(ui, agent, at);
+  /** @type {UiFrameProps} */
+  const props = {
+    ...DETAILS,
+    key: "details",
+    // The frame's own spacing opens with it: -1 + 5p joins the closed mount's -1pt to the open
+    // block's 4pt margin, and the 2pt bottom margin follows the same progress.
+    mt: -1 + 5 * progress,
+    mb: 2 * progress,
+    clip: true,
+  };
+  if (progress < 1) {
+    // The virtual list measures its rows and the host snaps that vertical height, so the frame
+    // loop carries it: a cap on the natural content height, never a fixed height. Over-estimating
+    // lets the content reach its real height before the eased tail ends; at rest the cap is gone
+    // and the frame measures its content.
+    props.maxH = progress * (estimate + DETAIL_SLACK);
+  }
+  return ui.frame(props, [
+    ui.frame(
+      { key: "details-body", direction: "col", w: "full", gap: 2, opacity: progress },
+      sections,
+    ),
+  ]);
+}
+
+/**
+ * How many 12pt lines a wrapped value takes at `width`, estimated without font metrics: wide
+ * glyphs take a full em, spaces a third, anything else a generous 8pt. Counting a line too many
+ * only lets the open finish early; counting one too few would clip content, so the table errs
+ * wide and the estimate carries one line of slack.
+ *
+ * @param {string} words
+ * @param {number} width
+ * @returns {number}
+ */
+function valueLines(words, width) {
+  let lines = 0;
+  for (const paragraph of words.split("\n")) {
+    let used = 0;
+    for (const char of paragraph) {
+      const code = char.codePointAt(0) ?? 0;
+      used += code >= 0x2e80 ? 12.5 : char === " " ? 3.6 : 8;
+    }
+    lines += Math.max(1, Math.ceil(used / width));
+  }
+  return lines;
+}
+
+/**
+ * The lines inside a details block, with the height they take once open: 15pt a line, 2pt gaps,
+ * the rules' room and the frame's own chrome. The value column's width sets how many lines a
+ * wrapped value is counted as.
+ *
+ * @param {UiLibrary} ui
+ * @param {AgentView} agent
+ * @param {CardAt} at
+ * @returns {Readonly<{ sections: UiNode[], estimate: number }>}
+ */
+function detailsSections(ui, agent, at) {
+  const valueWidth = Math.max(1, at.content - DETAIL_VALUE_INSET);
+  let extraLines = 0;
+  /**
+   * Counts the lines a value wraps to and returns the words unchanged.
+   *
+   * @param {string} words
+   * @returns {string}
+   */
+  const count = (words) => {
+    extraLines += valueLines(words, valueWidth) - 1;
+    return words;
+  };
   const activity = activityOf(agent);
-  const group1 = [detailRow(ui, "Agent", detailText(ui, agent.agent, DETAIL_VALUE))];
+  const group1 = [detailRow(ui, "Agent", detailText(ui, count(agent.agent), DETAIL_VALUE))];
   if (agent.title !== undefined) {
-    group1.push(detailRow(ui, "Session", detailText(ui, agent.title, DETAIL_VALUE)));
+    group1.push(detailRow(ui, "Session", detailText(ui, count(agent.title), DETAIL_VALUE)));
   }
   const taskText = agent.taskText === undefined ? undefined : agent.taskText.trim();
   if (taskText !== undefined && taskText !== "") {
-    group1.push(detailRow(ui, "Task", detailText(ui, taskText, DETAIL_VALUE)));
+    group1.push(detailRow(ui, "Task", detailText(ui, count(taskText), DETAIL_VALUE)));
   }
   if (activity !== undefined) {
     /** @type {UiTextProps} */
     let style = DETAIL_VALUE;
     if (agent.status === "waiting") style = DETAIL_VALUE_WAITING;
     if (agent.status === "failed") style = DETAIL_VALUE_FAILED;
-    group1.push(detailRow(ui, "Now", detailText(ui, activity, style)));
+    group1.push(detailRow(ui, "Now", detailText(ui, count(activity), style)));
   }
 
   const lines = agent.lines;
@@ -517,7 +622,7 @@ function detailsBlock(ui, agent, at) {
       providerChildren.push(
         ui.icon(ownIcon(mark), { size: 14, color: "icon-weak" }, { key: "mark" }),
       );
-    providerChildren.push(ui.text(agent.model.providerName, DETAIL_VALUE, { key: "name" }));
+    providerChildren.push(ui.text(count(agent.model.providerName), DETAIL_VALUE, { key: "name" }));
     group2.push(
       detailRow(ui, "Provider", ui.row(DETAIL_ROW, { key: "provider", gap: 4 }, providerChildren)),
     );
@@ -525,20 +630,20 @@ function detailsBlock(ui, agent, at) {
       agent.effort === undefined
         ? agent.model.name
         : `${agent.model.name} ${capitalize(agent.effort)}`;
-    group2.push(detailRow(ui, "Model", detailText(ui, modelWords, DETAIL_VALUE)));
+    group2.push(detailRow(ui, "Model", detailText(ui, count(modelWords), DETAIL_VALUE)));
   }
   if (agent.cost !== undefined) {
     const words = `${formatMoney(agent.cost)}${agent.cost.estimated ? " · estimated at list price" : ""}`;
-    group2.push(detailRow(ui, "Cost", detailText(ui, words, DETAIL_VALUE)));
+    group2.push(detailRow(ui, "Cost", detailText(ui, count(words), DETAIL_VALUE)));
   }
   if (agent.startedAt !== undefined) {
     const elapsed = elapsedOf(agent, at.now);
     const words = `${clockText(at.i18n, agent.startedAt)}${agent.endedAt === undefined ? "" : ` – ${clockText(at.i18n, agent.endedAt)}`}${elapsed === undefined ? "" : ` · ${elapsed}`}`;
-    group2.push(detailRow(ui, "Time", detailText(ui, words, DETAIL_VALUE)));
+    group2.push(detailRow(ui, "Time", detailText(ui, count(words), DETAIL_VALUE)));
   }
   if (detailsChanges !== undefined) {
     const words = `+${detailsChanges.added} −${detailsChanges.removed} • ${detailsChanges.files} ${detailsChanges.files === 1 ? "file" : "files"}${detailsChanges.truncated ? " · partial" : ""}`;
-    group2.push(detailRow(ui, "Changes", detailText(ui, words, DETAIL_VALUE)));
+    group2.push(detailRow(ui, "Changes", detailText(ui, count(words), DETAIL_VALUE)));
   }
 
   const summary = agent.context === undefined ? undefined : contextSummaryOf(agent.context);
@@ -546,23 +651,43 @@ function detailsBlock(ui, agent, at) {
   /** @type {UiNode[]} */
   const group3 = [];
   if (summary !== undefined) {
-    group3.push(detailRow(ui, "Context", detailText(ui, summary, DETAIL_VALUE)));
+    group3.push(detailRow(ui, "Context", detailText(ui, count(summary), DETAIL_VALUE)));
   }
   if (agent.tokens !== undefined) {
     const tokens = agent.tokens;
     group3.push(
-      detailRow(ui, "Total tokens", detailText(ui, formatTokens(tokens.total), DETAIL_VALUE)),
-    );
-    group3.push(detailRow(ui, "Input", detailText(ui, formatTokens(tokens.input), DETAIL_VALUE)));
-    group3.push(detailRow(ui, "Output", detailText(ui, formatTokens(tokens.output), DETAIL_VALUE)));
-    group3.push(
-      detailRow(ui, "Reasoning", detailText(ui, formatTokens(tokens.reasoning), DETAIL_VALUE)),
-    );
-    group3.push(
-      detailRow(ui, "Cache read", detailText(ui, formatTokens(tokens.cacheRead), DETAIL_VALUE)),
+      detailRow(
+        ui,
+        "Total tokens",
+        detailText(ui, count(formatTokens(tokens.total)), DETAIL_VALUE),
+      ),
     );
     group3.push(
-      detailRow(ui, "Cache write", detailText(ui, formatTokens(tokens.cacheWrite), DETAIL_VALUE)),
+      detailRow(ui, "Input", detailText(ui, count(formatTokens(tokens.input)), DETAIL_VALUE)),
+    );
+    group3.push(
+      detailRow(ui, "Output", detailText(ui, count(formatTokens(tokens.output)), DETAIL_VALUE)),
+    );
+    group3.push(
+      detailRow(
+        ui,
+        "Reasoning",
+        detailText(ui, count(formatTokens(tokens.reasoning)), DETAIL_VALUE),
+      ),
+    );
+    group3.push(
+      detailRow(
+        ui,
+        "Cache read",
+        detailText(ui, count(formatTokens(tokens.cacheRead)), DETAIL_VALUE),
+      ),
+    );
+    group3.push(
+      detailRow(
+        ui,
+        "Cache write",
+        detailText(ui, count(formatTokens(tokens.cacheWrite)), DETAIL_VALUE),
+      ),
     );
   }
 
@@ -576,7 +701,14 @@ function detailsBlock(ui, agent, at) {
     sections.push(ui.box(DETAIL_RULE, { key: "rule-3" }));
     sections.push(ui.col({ key: "group-3", w: "full", gap: 2 }, group3));
   }
-  return ui.frame(DETAILS, { key: "details", layout: true, enter: "fade", exit: "fade" }, sections);
+  const rows = group1.length + group2.length + group3.length;
+  const groups = 1 + (hasModelGroup ? 1 : 0) + (hasUsageGroup ? 1 : 0);
+  // The body stacks the groups with one rule between each pair, and every row and body child
+  // adds a 2pt gap. Checked against the live card: 13 one-line rows in three groups is 258pt.
+  const gaps = (2 * groups - 2 + (rows - groups)) * DETAIL_GROUP_GAP;
+  const estimate =
+    DETAILS_CHROME + (rows + extraLines) * DETAIL_LINE + (groups - 1) * DETAIL_RULE_HEIGHT + gaps;
+  return { sections, estimate };
 }
 
 /**

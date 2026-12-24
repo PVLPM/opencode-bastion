@@ -48,6 +48,8 @@ function rowsOf(
     beamProgress: () => undefined,
     beamOpacity: () => undefined,
     detailsOpen: () => false,
+    detailsProgress: () => 0,
+    detailsRotate: () => 0,
     openable: () => true,
     reducedMotion: false,
   }).items;

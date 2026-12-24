@@ -398,6 +398,8 @@ interface FleetModule {
       beamProgress: (id: string) => number | undefined;
       beamOpacity: (id: string) => number | undefined;
       detailsOpen: (sessionID: string) => boolean;
+      detailsProgress: (sessionID: string) => number;
+      detailsRotate: (sessionID: string) => number;
       openable: (sessionID: string) => boolean;
       reducedMotion: boolean;
     }>,

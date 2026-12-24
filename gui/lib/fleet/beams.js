@@ -25,11 +25,25 @@ const BEAM_MS = 680;
 const BEAM_EXPIRY_MS = 900;
 const BLOCK_MS = 320;
 const CONNECTOR_MS = 220;
+const DETAILS_CLOSE_MS = 240;
+const DETAILS_OPEN_MS = 260;
+const DETAILS_ROTATE_MS = 160;
 const FIT_MS = 160;
 const HEIGHT_MS = 240;
 const LABEL_MS = 240;
 const LABEL_DELAY_MS = 80;
 const LIVE_MS = 1000;
+
+/**
+ * A key that runs whether or not the lanes region is collapsed: the lanes' own height, and a
+ * card's details transitions (the card list is not Agent Lanes).
+ *
+ * @param {string} key
+ * @returns {boolean}
+ */
+function runsCollapsed(key) {
+  return key === "height" || key.startsWith("details");
+}
 
 /**
  * @param {number} progress
@@ -162,7 +176,7 @@ function createFrameLoop(deps) {
     // lane transitions, never a delegation marker travelling between a card and its root.
     if (beams.some((beam) => beam.elapsed < BEAM_MS)) return true;
     for (const key of transitions.keys()) {
-      if (laneVisible || key === "height") return true;
+      if (laneVisible || runsCollapsed(key)) return true;
     }
     return false;
   }
@@ -189,7 +203,7 @@ function createFrameLoop(deps) {
       beams[index] = { ...beam, elapsed };
     }
     for (const [key, transition] of transitions) {
-      if (!laneVisible && key !== "height") continue;
+      if (!laneVisible && !runsCollapsed(key)) continue;
       const elapsed = transition.elapsed + milliseconds;
       if (elapsed >= transition.delay + transition.duration) transitions.delete(key);
       else transitions.set(key, { ...transition, elapsed });
@@ -300,7 +314,7 @@ function createFrameLoop(deps) {
      * @returns {boolean}
      */
     move(key, curve, duration, from, to) {
-      if (disposed || !deps.visible() || deps.reduced() || (key !== "height" && !laneVisible)) {
+      if (disposed || !deps.visible() || deps.reduced() || (!laneVisible && !runsCollapsed(key))) {
         return false;
       }
       transitions.set(key, { curve, duration, delay: 0, elapsed: 0, from, to });
@@ -374,6 +388,9 @@ module.exports = {
   BEAM_EXPIRY_MS,
   BLOCK_MS,
   CONNECTOR_MS,
+  DETAILS_CLOSE_MS,
+  DETAILS_OPEN_MS,
+  DETAILS_ROTATE_MS,
   FIT_MS,
   HEIGHT_MS,
   LABEL_DELAY_MS,

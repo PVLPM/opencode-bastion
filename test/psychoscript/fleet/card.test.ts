@@ -24,6 +24,8 @@ interface CardAt {
   readonly i18n: ClockI18n | undefined;
   readonly detailsOpen: boolean;
   readonly detailsRevealed: boolean;
+  readonly detailsProgress: number;
+  readonly detailsRotate: number;
   readonly toggleDetails: (sessionID: string) => void;
 }
 
@@ -127,7 +129,12 @@ describe("one built card", () => {
     content: number,
     overrides: Partial<AgentView> = {},
     dark = false,
-    details: Readonly<{ open: boolean; revealed: boolean }> = { open: false, revealed: false },
+    details: Readonly<{
+      open: boolean;
+      revealed: boolean;
+      progress?: number;
+      rotate?: number;
+    }> = { open: false, revealed: false },
   ): Node {
     const ui = recordingUi();
     return card.buildCard(ui.ui, agent(overrides), {
@@ -139,6 +146,8 @@ describe("one built card", () => {
       i18n: undefined,
       detailsOpen: details.open,
       detailsRevealed: details.revealed,
+      detailsProgress: details.progress ?? (details.open ? 1 : 0),
+      detailsRotate: details.rotate ?? (details.open ? 180 : 0),
       toggleDetails: () => undefined,
     });
   }
@@ -235,19 +244,162 @@ describe("one built card", () => {
     expect(line?.props["exit"]).toBe("slide-up fade spring:0.18");
   });
 
+  it("draws the details control as a 24px hover-only frame button, its state in the label", () => {
+    const drawn = build(560, {}, false, { open: false, revealed: true });
+    const control = ofKind(drawn, "frame").find((node) => node.props["key"] === "details-toggle");
+    expect(control).toBeDefined();
+    expect(control?.props["role"]).toBe("button");
+    expect(control?.props["label"]).toBe("Show details for Fixer, Fix the parser");
+    expect(control?.props["w"]).toBe(24);
+    expect(control?.props["h"]).toBe(24);
+    expect(control?.props["ml"]).toBe(-2);
+    expect(control?.props["radius"]).toBe(5);
+    expect(control?.props["center"]).toBe(true);
+    expect(control?.props["focusable"]).toBe(true);
+    expect(control?.props["cursor"]).toBe("pointer");
+    expect(control?.props["hover"]).toBe("surface-hover");
+    expect(control?.props["hoverTransition"]).toBe(0.12);
+    // A frame has no expanded prop and never paints the icon button's pressed square.
+    expect(control?.props["pressed"]).toBeUndefined();
+    expect(control?.props["expanded"]).toBeUndefined();
+    expect(control?.props["keys"]).toEqual(["Enter", "Space"]);
+    expect(ofKind(drawn, "iconButton")).toEqual([]);
+
+    const chevron = ofKind(control ?? null, "box").find(
+      (node) => node.props["key"] === "details-rotate",
+    );
+    expect(chevron?.props["w"]).toBe(14);
+    expect(chevron?.props["h"]).toBe(14);
+    expect(chevron?.props["rotate"]).toBe(0);
+    const icon = ofKind(chevron ?? null, "icon")[0];
+    expect(icon?.name).toBe("chevron-down");
+    expect(icon?.props["size"]).toBe(14);
+    expect(icon?.props["color"]).toBe("icon-weak");
+  });
+
+  it("carries the frame loop's chevron angle and the open label", () => {
+    const drawn = build(560, {}, false, { open: true, revealed: true, rotate: 91 });
+    const control = ofKind(drawn, "frame").find((node) => node.props["key"] === "details-toggle");
+    expect(control?.props["label"]).toBe("Hide details for Fixer, Fix the parser");
+    const chevron = ofKind(control ?? null, "box").find(
+      (node) => node.props["key"] === "details-rotate",
+    );
+    expect(chevron?.props["rotate"]).toBe(91);
+  });
+
+  it("draws the details control's press and key as the one toggle, never the session", () => {
+    const toggles: string[] = [];
+    const ui = recordingUi();
+    const drawn = card.buildCard(ui.ui, agent(), {
+      now: 11_000,
+      dark: false,
+      content: 560,
+      openable: true,
+      open: () => {
+        throw new Error("the disclosure must not open the session");
+      },
+      i18n: undefined,
+      detailsOpen: false,
+      detailsRevealed: true,
+      detailsProgress: 0,
+      detailsRotate: 0,
+      toggleDetails: (sessionID) => toggles.push(sessionID),
+    });
+    const control = ofKind(drawn, "frame").find((node) => node.props["key"] === "details-toggle");
+    // SAFETY: the frame declares both handlers; the events are the ones the host routes.
+    const press = control?.props["onPress"] as () => void;
+    // SAFETY: as above, the key handler takes no arguments in the panel's own usage.
+    const key = control?.props["onKey"] as () => void;
+    press();
+    key();
+    expect(toggles).toEqual(["ses_child", "ses_child"]);
+  });
+
   it("mounts the details after the first open, and a closed mount adds no gap", () => {
     const never = build(560);
-    expect(ofKind(never, "box").some((node) => node.props["key"] === "details")).toBe(false);
+    expect(ofKind(never, "frame").some((node) => node.props["key"] === "details")).toBe(false);
 
-    // Revealed but closed: the mount stays so the exit can fade, with the card's 1 pt gap taken
-    // back so the row measures as the collapsed card the wire's fixed metrics assume.
+    // Revealed but closed: the mount stays so the collapse can ease, with the card's 1 pt gap
+    // taken back so the row measures as the collapsed card the wire's fixed metrics assume.
     const closed = build(560, {}, false, { open: false, revealed: true });
-    const mount = ofKind(closed, "box").find((node) => node.props["key"] === "details");
+    const mount = ofKind(closed, "frame").find((node) => node.props["key"] === "details");
     expect(mount?.props["h"]).toBe(0);
     expect(mount?.props["mt"]).toBe(-1);
+    expect(mount?.props["clip"]).toBe(true);
+    expect(texts(mount ?? null)).toEqual([]);
 
     const open = build(560, {}, false, { open: true, revealed: true });
-    expect(ofKind(open, "box").some((node) => node.props["key"] === "details")).toBe(false);
-    expect(texts(open)).toContain("Agent");
+    const shown = ofKind(open, "frame").find((node) => node.props["key"] === "details");
+    expect(shown?.props["h"]).toBeUndefined();
+    expect(shown?.props["maxH"]).toBeUndefined();
+    expect(texts(shown ?? null)).toContain("Agent");
+  });
+
+  it("clips and fades the details with the frame loop's progress, then measures its content", () => {
+    const half = build(560, {}, false, { open: true, revealed: true, progress: 0.5 });
+    const block = ofKind(half, "frame").find((node) => node.props["key"] === "details");
+    const body = ofKind(block ?? null, "frame").find(
+      (node) => node.props["key"] === "details-body",
+    );
+    expect(block?.props["clip"]).toBe(true);
+    expect(block?.props["mt"]).toBeCloseTo(1.5);
+    expect(block?.props["mb"]).toBeCloseTo(1);
+    expect(body?.props["opacity"]).toBe(0.5);
+    const full = build(560, {}, false, { open: true, revealed: true, progress: 1 });
+    const rested = ofKind(full, "frame").find((node) => node.props["key"] === "details");
+    const restedBody = ofKind(rested ?? null, "frame").find(
+      (node) => node.props["key"] === "details-body",
+    );
+    expect(rested?.props["maxH"]).toBeUndefined();
+    expect(restedBody?.props["opacity"]).toBe(1);
+  });
+
+  it("estimates an open block's height from its rows and keeps one line of slack", () => {
+    // Only the Agent row is present, one group: 13pt of frame chrome + one 15pt line + 15pt slack.
+    const bare = build(
+      560,
+      {
+        status: "done",
+        title: undefined,
+        task: undefined,
+        taskText: undefined,
+        activity: undefined,
+        model: undefined,
+        effort: undefined,
+        cost: undefined,
+        startedAt: undefined,
+        endedAt: undefined,
+        tokens: undefined,
+        context: undefined,
+        lines: undefined,
+      },
+      false,
+      { open: true, revealed: true, progress: 0.5 },
+    );
+    const block = ofKind(bare, "frame").find((node) => node.props["key"] === "details");
+    expect(block?.props["maxH"]).toBeCloseTo(0.5 * (13 + 15 + 15));
+
+    // A wrapped value adds one line per newline paragraph, so the second task line counts.
+    const wrapped = build(
+      560,
+      {
+        status: "done",
+        title: undefined,
+        activity: undefined,
+        model: undefined,
+        effort: undefined,
+        cost: undefined,
+        startedAt: undefined,
+        endedAt: undefined,
+        tokens: undefined,
+        context: undefined,
+        lines: undefined,
+      },
+      false,
+      { open: true, revealed: true, progress: 0.5 },
+    );
+    const wrappedBlock = ofKind(wrapped, "frame").find((node) => node.props["key"] === "details");
+    // 13pt chrome, two rows plus one wrapped line (45pt), the 2pt group gap and 15pt slack.
+    expect(wrappedBlock?.props["maxH"]).toBeCloseTo(0.5 * (13 + 45 + 2 + 15));
   });
 });
