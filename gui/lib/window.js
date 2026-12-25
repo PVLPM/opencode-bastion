@@ -11,13 +11,18 @@
 // the signal that fires after each change. A feature therefore never reaches for a host module or
 // a second copy of the toggles of its own.
 //
-// A failed read is not retried by a timer. The announcement that follows the server part's
-// registration is the first answer, as the main package's `src/shared/settings-client.ts` has it,
-// and a new connection reads again. A timer would add a second mechanism for the same thing, and a
-// read pending at dispose would still mount a window the host has withdrawn.
+// A failed first read is asked again a few times. OpenCode loads a location's plugins when the
+// location is first used, so on a cold start this read is what starts Bastion's server part and
+// answers "unavailable" about a second before that part is ready. The part announces its settings
+// then, but a window that is itself starting can miss the announcement and would never mount. The
+// retries end after a minute, so a server without the part is not polled; a new connection starts
+// them over.
 
 const { createRpc } = require("./rpc");
 const { createSettingsView } = require("./settings");
+
+/** Seconds before each new attempt at the first read. */
+const RETRY_SECONDS = Object.freeze([1, 2, 4, 8, 15, 30]);
 
 /**
  * @typedef {import("./settings.js").SettingsView} SettingsView
@@ -39,12 +44,13 @@ const { createSettingsView } = require("./settings");
  *
  * @typedef {Readonly<{ register: (ctx: WindowContext, deps: WindowDeps) => void }>} WindowFeature
  *
- * What `init.js` hands the wiring: the host's `ui` module and the feature modules. `init.js`
- * supplies the real ones; a test supplies the recording nodes and a stand-in for a feature whose
- * own change is still landing.
+ * What `init.js` hands the wiring: the host's `ui` module, its delay and the feature modules.
+ * `init.js` supplies the real ones; a test supplies the recording nodes, a delay it runs by hand
+ * and a stand-in for a feature whose own change is still landing.
  *
  * @typedef {Readonly<{
  *   ui: UiLibrary,
+ *   after: (seconds: number, run: () => void) => void,
  *   features: Readonly<{
  *     command: WindowFeature,
  *     menuItem: WindowFeature,
@@ -61,7 +67,7 @@ const { createSettingsView } = require("./settings");
  * @returns {void}
  */
 function startWindow(ctx, parts) {
-  const { ui, features } = parts;
+  const { ui, after, features } = parts;
   const Server = ctx.GetService("Server");
   const Console = ctx.GetService("Console");
   const changed = ctx.CreateSignal();
@@ -78,6 +84,9 @@ function startWindow(ctx, parts) {
   let mounted = false;
   /** How many connections this window has seen: a read sent before one is not that one's read. */
   let connections = 0;
+  /** How many retries this connection has had, and whether one is waiting. */
+  let retries = 0;
+  let waiting = false;
 
   /**
    * Registers one feature, reporting a throw instead of raising it. A `register` that throws is a
@@ -128,6 +137,23 @@ function startWindow(ctx, parts) {
     settings.load().then(() => {
       mount();
       if (connection !== connections) read();
+      else retry();
+    });
+  }
+
+  /**
+   * Schedules the next attempt while the server has not answered; one waits at a time.
+   *
+   * @returns {void}
+   */
+  function retry() {
+    const seconds = RETRY_SECONDS[retries];
+    if (waiting || seconds === undefined || settings.committed()) return;
+    retries += 1;
+    waiting = true;
+    after(seconds, () => {
+      waiting = false;
+      if (!settings.committed()) read();
     });
   }
 
@@ -145,6 +171,7 @@ function startWindow(ctx, parts) {
   Server.Connected.Connect((connected) => {
     if (!connected) return;
     connections += 1;
+    retries = 0;
     read();
   });
   ctx.Disposing.Connect(() => {

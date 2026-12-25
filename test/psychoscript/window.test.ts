@@ -28,6 +28,7 @@ type FeatureName = "settingsPage" | "command" | "menuItem" | "fleet" | "monitor"
 
 interface WindowParts {
   readonly ui: UiSurface;
+  readonly after: (seconds: number, run: () => void) => void;
   readonly features: Readonly<{
     command: Feature;
     menuItem: Feature;
@@ -68,6 +69,9 @@ interface Handed {
 
 interface Harness {
   readonly host: StubHost;
+  /** The seconds of every retry the window asked for, and what runs the newest one. */
+  readonly delays: () => readonly number[];
+  readonly elapse: () => Promise<void>;
   /** The `ui` the window was started with: every feature must be handed this one. */
   readonly ui: UiSurface;
   readonly shells: () => ReadonlyArray<string>;
@@ -86,6 +90,8 @@ function start(options: StartOptions): Harness {
   const recorded = recordingUi();
   const shells: string[] = [];
   const handed: Handed[] = [];
+  const delays: number[] = [];
+  let due: (() => void) | undefined;
 
   /** Wraps a feature so the test can see the dependencies the window handed it. */
   function recording(name: FeatureName, feature: Feature): Feature {
@@ -113,6 +119,10 @@ function start(options: StartOptions): Harness {
 
   windowModule.startWindow(host.ctx, {
     ui: recorded.ui,
+    after: (seconds: number, run: () => void) => {
+      delays.push(seconds);
+      due = run;
+    },
     features: {
       command: recording("command", commandModule),
       menuItem: recording("menuItem", menuItemModule),
@@ -137,6 +147,13 @@ function start(options: StartOptions): Harness {
 
   return {
     host,
+    delays: () => delays,
+    elapse: async () => {
+      const run = due;
+      due = undefined;
+      run?.();
+      await flush();
+    },
     ui: recorded.ui,
     shells: () => shells,
     handed: () => handed,
@@ -168,6 +185,43 @@ describe("startWindow", () => {
     harness.host.announce({ agentFleet: false, resourceMonitor: true });
     expect(harness.host.kinds()).toEqual(["settingsPage", "command", "menuItem", "popover"]);
     expect(harness.shells()).toEqual(SHELLS);
+  });
+
+  // The read that starts the server part is refused, and its announcement can be missed.
+  it("asks again after a refused first read, and mounts on the answer", async () => {
+    const harness = start({ settings: BOTH_ON, failReads: true });
+    await flush();
+    await harness.elapse();
+    expect(harness.shells()).toEqual([]);
+
+    harness.host.failReads(false);
+    await harness.elapse();
+    expect(harness.shells()).toEqual(SHELLS);
+    expect(harness.host.reads()).toBe(3);
+    expect(harness.delays()).toEqual([1, 2]);
+  });
+
+  it("stops asking a server without the part, until a new connection", async () => {
+    const harness = start({ settings: BOTH_ON, failReads: true });
+    await flush();
+    for (let attempt = 0; attempt < 10; attempt += 1) await harness.elapse();
+    expect(harness.delays()).toEqual([1, 2, 4, 8, 15, 30]);
+    expect(harness.host.reads()).toBe(7);
+
+    harness.host.connected.fire(true);
+    await flush();
+    expect(harness.delays()).toEqual([1, 2, 4, 8, 15, 30, 1]);
+  });
+
+  it.each([
+    ["the window was withdrawn", (host: StubHost) => host.dispose()],
+    ["an announcement mounted it", (host: StubHost) => host.announce(BOTH_ON)],
+  ])("sends no retry once %s", async (_name, settle) => {
+    const harness = start({ settings: BOTH_ON, failReads: true });
+    await flush();
+    settle(harness.host);
+    await harness.elapse();
+    expect(harness.host.reads()).toBe(1);
   });
 
   // A connection after the host has withdrawn the window is not a client this window reads for.

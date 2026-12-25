@@ -3,8 +3,9 @@
 // package — stores the module toggles and runs the Resource Monitor collector; lib/window.js reads
 // and toggles them through lib/rpc.js.
 //
-// This file is only the host boundary: the two modules the host provides, and the feature modules,
-// which `lib/window.js` takes as arguments so its wiring runs in plain Node with a stub context.
+// This file is only the host boundary: the two modules and the delay the host provides, and the
+// feature modules, which `lib/window.js` takes as arguments so its wiring runs in plain Node with
+// a stub context.
 // `ui` enters the plugin here and nowhere else: window.js hands it to every feature.
 
 const plugin = require("@opencode/plugin");
@@ -20,5 +21,5 @@ const features = Object.freeze({
 });
 
 module.exports = plugin.defineWindow((ctx) => {
-  startWindow(ctx, { ui, features });
+  startWindow(ctx, { ui, after: (seconds, run) => task.delay(seconds, run), features });
 });
