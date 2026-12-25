@@ -295,6 +295,7 @@ interface SystemService {
 /** The tab strip and `Tabs.Open`: the session to show, and nothing else this stub records. */
 interface TabsService {
   readonly List: () => ReadonlyArray<Readonly<{ sessionId: string; active: boolean }>>;
+  readonly Changed: ReturnType<typeof stubSignal<undefined>>;
   readonly Open: (spec: Readonly<{ sessionId: string }>) => void;
 }
 
@@ -607,6 +608,8 @@ export interface StubHost {
   readonly routeTo: (sessionId: string | undefined) => void;
   /** Answers no routed session while the tab strip still holds it, as 2.6.7 does briefly. */
   readonly loseRoute: () => void;
+  /** Closes the active tab, firing `Tabs.Changed` and no route event. */
+  readonly closeTab: () => void;
   /** Fires `Sessions.Changed` with a session's current record. */
   readonly change: (sessionId: string) => void;
   /** Replaces one session's record, e.g. to move its `messagesVersion` on. */
@@ -915,7 +918,9 @@ export function createStubHost(options: StubOptions): StubHost {
     },
   };
 
+  const tabsChanged = stubSignal<undefined>();
   const TabsService: TabsService = {
+    Changed: tabsChanged,
     List: () => (activeTab === undefined ? [] : [{ sessionId: activeTab, active: true }]),
     Open: (spec) => {
       openedTabs.push(spec.sessionId);
@@ -1123,6 +1128,10 @@ export function createStubHost(options: StubOptions): StubHost {
     loseRoute: () => {
       routed = undefined;
       routedChanged.fire(sessionRecord(undefined));
+    },
+    closeTab: () => {
+      activeTab = undefined;
+      tabsChanged.fire(undefined);
     },
     change: (sessionId) => {
       const session = sessionRecord(sessionId);

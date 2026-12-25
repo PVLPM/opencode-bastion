@@ -1753,6 +1753,28 @@ describe("a route the host loses for a moment", () => {
     expect(data.family()?.root.id).toBe(ROOT);
   });
 
+  it("releases it when the tab closes after the route was lost", async () => {
+    const { host, data, settle } = setup(familyOf());
+    data.start();
+    await settle();
+
+    host.loseRoute();
+    host.closeTab();
+    expect(data.family()).toBeUndefined();
+  });
+
+  it("reads nothing again when the same session is routed back", async () => {
+    const { host, data, settle } = setup(familyOf());
+    data.start();
+    await settle();
+    const requests = host.requestMethods().length;
+
+    host.loseRoute();
+    host.routeTo(ROOT);
+    await settle();
+    expect(host.requestMethods()).toHaveLength(requests);
+  });
+
   it("releases it once no active tab holds that session", async () => {
     const { host, data, settle } = setup(familyOf());
     data.start();

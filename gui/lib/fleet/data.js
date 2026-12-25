@@ -1302,6 +1302,8 @@ function createFleetData(ctx, spawn, wait) {
 
   /** The route generation: a parent read started for an older route never wins. */
   let routeGeneration = 0;
+  /** The host's last route was none while its active tab still held the family. */
+  let routeLost = false;
 
   /**
    * Whether a session belongs to the family this window already holds: its root, a card, or a
@@ -1416,7 +1418,8 @@ function createFleetData(ctx, spawn, wait) {
     // For about 100 ms, often after a click, the host answers no routed session and no open one
     // while it keeps showing the same session (2.6.7): the tab strip still says which. Releasing the
     // family here would blank the panel and read all of it again.
-    if ((routed === null || routed === undefined) && tabShows()) return;
+    routeLost = (routed === null || routed === undefined) && tabShows();
+    if (routeLost) return;
     routeGeneration += 1;
     const generation = routeGeneration;
     if (routed === null || routed === undefined) {
@@ -1493,6 +1496,10 @@ function createFleetData(ctx, spawn, wait) {
   function start() {
     const routed = Sessions.Routed();
     Sessions.RoutedChanged.Connect((session) => route(session));
+    // A tab that closes while the route is lost sends no further route event.
+    Tabs.Changed.Connect(() => {
+      if (routeLost) route(null);
+    });
     Sessions.Changed.Connect((session) => {
       if (session.id !== rootID && !paged.includes(session.id)) return;
       // The list answers cost, usage, status and revert, and the head page carries a new message: both

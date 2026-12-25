@@ -161,7 +161,7 @@ function register(deps: FleetDeps): Registered {
       if (name === "System") return { Now: () => 0, RandomId: () => "token-1" };
       if (name === "Layout")
         return { Narrow: () => false, OpenPanel: () => undefined, Focus: () => undefined };
-      if (name === "Tabs") return { Open: () => undefined };
+      if (name === "Tabs") return { Open: () => undefined, List: () => [], Changed: signal };
       if (name === "Sessions")
         return {
           Routed: () => null,

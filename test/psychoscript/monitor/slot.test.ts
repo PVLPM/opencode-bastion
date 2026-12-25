@@ -150,6 +150,11 @@ interface SessionsService {
   readonly RoutedChanged: StubSignal<HostSession | undefined>;
 }
 
+interface TabsService {
+  readonly List: () => ReadonlyArray<Readonly<{ sessionId: string; active: boolean }>>;
+  readonly Changed: StubSignal<undefined>;
+}
+
 interface SystemService {
   readonly RandomId: () => string;
 }
@@ -197,6 +202,7 @@ type Service =
   | ConsoleService
   | SessionsService
   | SystemService
+  | TabsService
   | PopoverService
   | LayoutService
   | StoreService;
@@ -508,6 +514,10 @@ interface Harness {
   readonly connected: (on: boolean) => void;
   /** Routes another session, or none, as the window does: `RoutedChanged` fires with the same. */
   readonly routeTo: (session: HostSession | null) => void;
+  /** Answers no routed session while the tab strip still holds it, as 2.6.7 does briefly. */
+  readonly loseRoute: () => void;
+  /** Closes the active tab, firing `Tabs.Changed` and no route event. */
+  readonly closeTab: () => void;
   readonly render: (props: SlotProps) => Node | null;
   /** The popover's body, as the host would draw it while it is open. */
   readonly renderPopover: () => Node | null;
@@ -556,6 +566,8 @@ function harness(options: HarnessOptions = {}): Harness {
   const connection = stubSignal<boolean>();
   const routedChanged = stubSignal<HostSession | undefined>();
   let routed: HostSession | null = { id: "ses_root" };
+  let activeTab: string | undefined = "ses_root";
+  const tabsChanged = stubSignal<undefined>();
 
   let popoverOpen = false;
   const focused: string[] = [];
@@ -650,6 +662,12 @@ function harness(options: HarnessOptions = {}): Harness {
         };
       }
       if (name === "Sessions") return sessions;
+      if (name === "Tabs") {
+        return {
+          List: () => (activeTab === undefined ? [] : [{ sessionId: activeTab, active: true }]),
+          Changed: tabsChanged,
+        };
+      }
       if (name === "System") return { RandomId: () => "random-client-id" };
       if (name === "Popover") return popover;
       if (name === "Layout") return { Focus: (key: string) => void focused.push(key) };
@@ -743,7 +761,16 @@ function harness(options: HarnessOptions = {}): Harness {
     },
     routeTo: (session) => {
       routed = session;
+      activeTab = session?.id;
       routedChanged.fire(session ?? undefined);
+    },
+    loseRoute: () => {
+      routed = null;
+      routedChanged.fire(undefined);
+    },
+    closeTab: () => {
+      activeTab = undefined;
+      tabsChanged.fire(undefined);
     },
     render: (props) => spec.render(view, props),
     renderPopover: () => popoverSpec.render(view, {}),
@@ -966,6 +993,24 @@ describe("the session header slot", () => {
     expect(page.tasks.pending()).toBe(0);
   });
 
+  it("keeps sampling while the host loses the route of a tab that stays", async () => {
+    const page = harness({ history: [wireSample(1, 8)] });
+    mounted = page.tasks;
+    page.render({ sessionId: "ses_root", active: true });
+    page.tasks.run(0);
+    await flush();
+
+    page.loseRoute();
+    page.tasks.run(0);
+    await flush();
+    expect(page.unsubscribes()).toBe(0);
+
+    page.closeTab();
+    page.tasks.run(0);
+    await flush();
+    expect(page.unsubscribes()).toBe(1);
+  });
+
   it("keeps the subscription closed until the server has answered with its settings", async () => {
     const page = harness({ settingsAnswered: false });
     mounted = page.tasks;
@@ -1035,6 +1080,7 @@ describe("the session header slot", () => {
         if (name === "Sessions") {
           return { Routed: () => null, RoutedChanged: stubSignal<HostSession | undefined>() };
         }
+        if (name === "Tabs") return { List: () => [], Changed: stubSignal<undefined>() };
         if (name === "Popover") {
           return {
             Open: () => {
