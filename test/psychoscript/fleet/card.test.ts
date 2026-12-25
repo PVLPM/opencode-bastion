@@ -29,6 +29,16 @@ interface CardAt {
   readonly markPhase: number;
   readonly markInk: string;
   readonly toggleDetails: (sessionID: string) => void;
+  readonly ticker?: Slide | undefined;
+}
+
+/** The ticker's slide offsets, as the content tracker reports them. */
+interface Slide {
+  readonly leaving: string;
+  readonly inY: number;
+  readonly inOpacity: number;
+  readonly outY: number;
+  readonly outOpacity: number;
 }
 
 /** The fields these tests read from one canvas op; the contract's CanvasOp carries more. */
@@ -146,6 +156,7 @@ describe("one built card", () => {
       rotate?: number;
     }> = { open: false, revealed: false },
     mark: Readonly<{ phase?: number; ink?: string }> = {},
+    ticker?: Slide,
   ): Node {
     const ui = recordingUi();
     return card.buildCard(ui.ui, agent(overrides), {
@@ -162,6 +173,7 @@ describe("one built card", () => {
       markPhase: mark.phase ?? 0,
       markInk: mark.ink ?? (dark ? "#dbdbdbff" : "#808080ff"),
       toggleDetails: () => undefined,
+      ticker,
     });
   }
 
@@ -291,14 +303,24 @@ describe("one built card", () => {
     expect(settled?.props["enter"]).toBe("fade scale:0.6 spring:0.26");
   });
 
-  it("times the activity ticker's enter and exit inside its clipped fixed row", () => {
-    const drawn = build(560);
-    const ticker = ofKind(drawn, "box").find((node) => node.props["key"] === "ticker");
+  it("lays the leaving words over the entering ones inside the clipped fixed row", () => {
+    const still = build(560);
+    const ticker = ofKind(still, "box").find((node) => node.props["key"] === "ticker");
     expect(ticker?.props["clip"]).toBe(true);
     expect(ticker?.props["h"]).toBe(18);
-    const line = ofKind(drawn, "frame").find((node) => node.props["key"] === "Working…");
-    expect(line?.props["enter"]).toBe("slide-up fade spring:0.22");
-    expect(line?.props["exit"]).toBe("slide-up fade spring:0.18");
+    expect(ticker?.children).toHaveLength(1);
+
+    const slide = { leaving: "Running Shell", inY: 6, inOpacity: 0.5, outY: -8, outOpacity: 0.25 };
+    const drawn = build(560, {}, false, { open: false, revealed: false }, {}, slide);
+    const lines = ofKind(drawn, "frame").filter((node) =>
+      ["leaving", "current"].includes(String(node.props["key"])),
+    );
+    expect(lines.map((line) => [texts(line), line.props["offset"], line.props["opacity"]])).toEqual(
+      [
+        [["Running Shell"], { x: 0, y: -8 }, 0.25],
+        [["Working…"], { x: 0, y: 6 }, 0.5],
+      ],
+    );
   });
 
   it("draws the details control as a 24px hover-only frame button, its state in the label", () => {

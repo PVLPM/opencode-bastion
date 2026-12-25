@@ -39,6 +39,8 @@ const LABEL_DELAY_MS = 80;
 const LIVE_MS = 1000;
 /** The running mark's wake: about 30 steps a second while a running card is drawn. */
 const MARK_STEP_SECONDS = 1 / 30;
+/** The activity ticker's settle: 220ms in, 180ms out, and a frame, as 0.2.2. */
+const TICKER_MS = 240;
 
 /**
  * A key that runs whether or not the lanes region is collapsed: the lanes' own height, a card's
@@ -497,6 +499,7 @@ module.exports = {
   LABEL_MS,
   LIVE_MS,
   MARK_STEP_SECONDS,
+  TICKER_MS,
   createFrameLoop,
   createMarkLoop,
   transitionEase,

@@ -32,6 +32,7 @@ const {
 } = require("../lib/fleet/beams");
 const { buildCard } = require("../lib/fleet/card");
 const { createCardMotion } = require("../lib/fleet/card-motion");
+const { createContentMotion } = require("../lib/fleet/content-motion");
 const { radarPhase } = require("../lib/fleet/radar");
 const {
   CARD_GAP,
@@ -64,6 +65,7 @@ const { clockWanted, createFleetClock } = require("../lib/fleet-view/clock");
 const {
   FAMILY_TOKENS_TIP,
   NO_SESSION,
+  activityOf,
   blockTip,
   familyCount,
   memberVersion,
@@ -305,6 +307,7 @@ function memoNode(view, key, version, build) {
  *   detailsProgress: (sessionID: string) => number,
  *   detailsRotate: (sessionID: string) => number,
  *   rowVersion: (id: string) => string,
+ *   contentVersion?: (id: string) => string,
  *   markPhase: number,
  *   openable: (sessionID: string) => boolean,
  *   reducedMotion: boolean,
@@ -368,7 +371,7 @@ function cardRows(fleet, at) {
     // setting, whether the session can open, and this row's beam markers.
     return {
       key: member.sessionID,
-      version: `${at.versions.get(member.sessionID) ?? ""}:${wire.index}:${wire.top}:${wire.inactive ? 1 : 0}:${layout.lastActive}:${layout.rows.length}:${expanded ? 1 : 0}:${at.reducedMotion ? 1 : 0}:${at.openable(member.sessionID) ? 1 : 0}:${detailsVersion(member.sessionID)}:${at.rowVersion(member.sessionID)}:${markVersion(member)}:${beamVersion(member.sessionID)}`,
+      version: `${at.versions.get(member.sessionID) ?? ""}:${wire.index}:${wire.top}:${wire.inactive ? 1 : 0}:${layout.lastActive}:${layout.rows.length}:${expanded ? 1 : 0}:${at.reducedMotion ? 1 : 0}:${at.openable(member.sessionID) ? 1 : 0}:${detailsVersion(member.sessionID)}:${at.rowVersion(member.sessionID)}:${at.contentVersion?.(member.sessionID) ?? ""}:${markVersion(member)}:${beamVersion(member.sessionID)}`,
       member,
       index,
       wire,
@@ -381,7 +384,7 @@ function cardRows(fleet, at) {
   if (root !== undefined) {
     items.push({
       key: "root",
-      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${activeCount + inactiveCount > 0}:${at.openable(root.sessionID) ? 1 : 0}:${detailsVersion(root.sessionID)}:${markVersion(root)}`,
+      version: `${at.versions.get(root.sessionID) ?? ""}:${activeCount > 0}:${activeCount + inactiveCount > 0}:${at.openable(root.sessionID) ? 1 : 0}:${detailsVersion(root.sessionID)}:${at.contentVersion?.(root.sessionID) ?? ""}:${markVersion(root)}`,
       member: root,
       index: 0,
       wire: undefined,
@@ -412,6 +415,31 @@ function cardRows(fleet, at) {
 }
 
 /**
+ * Hands the values each card shows to the content animations. A row's place in the list says
+ * whether it is in view: the root, the active children, the finished group, the finished children.
+ *
+ * @param {FleetView} fleet
+ * @param {Readonly<{
+ *   visibleRows: () => Readonly<{ first: number, last: number }>,
+ *   contentMotion: ReturnType<typeof createContentMotion>,
+ * }>} at
+ * @param {boolean} reduced
+ * @returns {void}
+ */
+function syncContent(fleet, at, reduced) {
+  const { first, last } = at.visibleRows();
+  const shown = members(fleet).map((member, position) => {
+    const row = position > fleet.active.length ? position + 1 : position;
+    return {
+      id: member.sessionID,
+      inView: row >= first && row <= last,
+      activity: activityOf(member),
+    };
+  });
+  at.contentMotion.sync({ family: fleet.root.sessionID, reduced, members: shown });
+}
+
+/**
  * The panel, drawn from one snapshot: the header, the family's cards in their own scroll area,
  * and the lanes seam. The cards are a virtual list: root row, active children, the finished
  * group, finished children, each row built only while it is in view and kept by its key.
@@ -435,6 +463,7 @@ function cardRows(fleet, at) {
  *   detailsProgress: (sessionID: string) => number,
  *   detailsRotate: (sessionID: string) => number,
  *   cardMotion: ReturnType<typeof createCardMotion>,
+ *   contentMotion: ReturnType<typeof createContentMotion>,
  *   visibleRows: () => Readonly<{ first: number, last: number }>,
  *   markPhase: number,
  *   markInk: string,
@@ -459,10 +488,12 @@ function familyPanel(ui, fleet, lanesNode, at) {
     detailsProgress: at.detailsProgress,
     detailsRotate: at.detailsRotate,
     rowVersion: at.cardMotion.version,
+    contentVersion: at.contentMotion.version,
     markPhase: at.markPhase,
     openable: at.openable,
     reducedMotion,
   };
+  syncContent(fleet, at, reducedMotion);
   let built = cardRows(fleet, rowAt);
   const firstInactive = built.layout.rows[activeCount];
   const groupTop =
@@ -512,6 +543,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
       markPhase: at.markPhase,
       markInk: at.markInk,
       toggleDetails: at.toggleDetails,
+      ticker: at.contentMotion.ticker(member.sessionID),
     });
   }
   const identity = items.map((item) => item.key).join("\n");
@@ -530,6 +562,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
       member.status === "running" ? at.markPhase.toFixed(4) : "",
       at.cardMotion.move(member.sessionID),
       at.cardMotion.enter(member.sessionID),
+      at.contentMotion.version(member.sessionID),
     ]),
     inactiveCount > 0
       ? ["finished", at.cardMotion.move("finished"), at.cardMotion.enter("finished")]
@@ -724,6 +757,12 @@ function register(ctx, deps) {
     },
   });
   const cardMotion = createCardMotion({ motion });
+  const contentMotion = createContentMotion({ motion });
+  /** Nothing is drawn: the next frame shown starts from a fresh baseline, so nothing replays. */
+  function forgetMotion() {
+    cardMotion.reset();
+    contentMotion.reset();
+  }
 
   // The running mark's shared wake: one timer chain for every running card, armed only while the
   // panel is drawn, the window is shown, motion is not reduced and a member is running.
@@ -953,7 +992,7 @@ function register(ctx, deps) {
   });
   App.VisibilityChanged.Connect((shown) => {
     visible = shown;
-    if (!shown) cardMotion.reset();
+    if (!shown) forgetMotion();
     motion.sync();
     marks.sync();
     if (!shown) {
@@ -1192,7 +1231,7 @@ function register(ctx, deps) {
   ctx.Disposing.Connect(() => {
     clock.dispose();
     lanesRegion.dispose();
-    cardMotion.reset();
+    forgetMotion();
     motion.dispose();
     marks.dispose();
     tip.close();
@@ -1226,7 +1265,7 @@ function register(ctx, deps) {
     // rather than when the next frame happens not to arrive.
     onClose: () => {
       drawing = false;
-      cardMotion.reset();
+      forgetMotion();
       restMotion();
       clock.sync(false);
       motion.sync();
@@ -1240,7 +1279,7 @@ function register(ctx, deps) {
     },
     render: (view, props) => {
       drawing = props.active === true;
-      if (!drawing) cardMotion.reset();
+      if (!drawing) forgetMotion();
       reduced = view.reducedMotion;
       live.fleet.panel(drawing && enabled());
       // Without the host's nodes and the shared view the panel has nothing to draw and nothing
@@ -1323,6 +1362,7 @@ function register(ctx, deps) {
               detailsProgress,
               detailsRotate,
               cardMotion,
+              contentMotion,
               visibleRows: () => shownRows,
               markPhase,
               markInk,

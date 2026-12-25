@@ -66,6 +66,7 @@ function ownIcon(name) {
  *   markPhase: number,
  *   markInk: string,
  *   toggleDetails: (sessionID: string) => void,
+ *   ticker?: import("./content-motion.js").TickerView | undefined,
  * }>} CardAt
  * @typedef {Readonly<{
  *   cost: boolean,
@@ -170,6 +171,8 @@ const ACTIVITY_WAITING = Object.freeze({ ...ACTIVITY, color: "status-warning" })
 const ACTIVITY_FAILED = Object.freeze({ ...ACTIVITY, color: "status-danger" });
 const TICKER = Object.freeze({ h: 18, clip: true, grow: 1 });
 const TICKER_LINE = Object.freeze({ direction: "row", align: "center", w: "full", h: 18 });
+/** The leaving line lies over the entering one, as 0.2.2's absolutely positioned `__prev` did. */
+const TICKER_OVER = Object.freeze({ left: 0, top: 0, right: 0 });
 const MODEL = Object.freeze({ size: 12, color: "text-chrome", noWrap: true, truncate: true });
 const EFFORT = Object.freeze({ size: 12, color: "text-muted", noWrap: true });
 const ADDED = Object.freeze({ size: 12, color: "status-success", tabular: true });
@@ -302,9 +305,45 @@ function filesRow(ui, lines) {
 }
 
 /**
+ * The activity words in their clipped 18pt window. While a new activity settles, the old line
+ * leaves upward over it as the new one rises from below.
+ *
+ * @param {UiLibrary} ui
+ * @param {AgentView} agent
+ * @param {string | undefined} activity
+ * @param {CardAt["ticker"]} slide
+ * @returns {UiNode | undefined} undefined when there are no words to show
+ */
+function tickerBox(ui, agent, activity, slide) {
+  /** @type {UiTextProps} */
+  let style = ACTIVITY;
+  if (agent.status === "waiting") style = ACTIVITY_WAITING;
+  if (agent.status === "failed") style = ACTIVITY_FAILED;
+  const lines = [];
+  if (slide?.leaving !== undefined) {
+    const props = {
+      key: "leaving",
+      role: /** @type {const} */ ("none"),
+      pin: TICKER_OVER,
+      offset: { x: 0, y: slide.outY },
+      opacity: slide.outOpacity,
+    };
+    lines.push(ui.frame(TICKER_LINE, props, [ui.text(slide.leaving, style, { key: "line" })]));
+  }
+  if (activity !== undefined) {
+    const props = {
+      key: "current",
+      offset: { x: 0, y: slide?.inY ?? 0 },
+      opacity: slide?.inOpacity ?? 1,
+    };
+    lines.push(ui.frame(TICKER_LINE, props, [ui.text(activity, style, { key: "line" })]));
+  }
+  return lines.length === 0 ? undefined : ui.box(TICKER, { key: "ticker" }, lines);
+}
+
+/**
  * Row two: the last prompt line (at most half the row), the activity ticker, and the changed-file
- * counts. The ticker is a clipped row whose line is keyed by its own words, so a new activity
- * leaves upward while the next rises in, and the card never changes height.
+ * counts. The card never changes height.
  *
  * @param {UiLibrary} ui
  * @param {AgentView} agent
@@ -321,30 +360,13 @@ function workRow(ui, agent, at, drops) {
   if (work.separator) {
     children.push(ui.text("•", SEPARATOR, { key: "separator", role: "none" }));
   }
-  if (work.activity !== undefined) {
-    /** @type {UiTextProps} */
-    let style = ACTIVITY;
-    if (agent.status === "waiting") style = ACTIVITY_WAITING;
-    if (agent.status === "failed") style = ACTIVITY_FAILED;
-    children.push(
-      ui.box(TICKER, { key: "ticker" }, [
-        ui.frame(
-          TICKER_LINE,
-          {
-            key: work.activity,
-            enter: "slide-up fade spring:0.22",
-            exit: "slide-up fade spring:0.18",
-          },
-          [ui.text(work.activity, style, { key: "line" })],
-        ),
-      ]),
-    );
-  }
+  const ticker = tickerBox(ui, agent, work.activity, at.ticker);
+  if (ticker !== undefined) children.push(ticker);
   const lines = agent.lines;
   if (lines !== undefined && (lines.added > 0 || lines.removed > 0) && drops.diff) {
     // 0.2.2 puts the diff at the row's trailing edge; without a ticker to grow there, a spacer
     // takes that space instead.
-    if (work.activity === undefined) children.push(ui.spacer({ key: "gap" }));
+    if (ticker === undefined) children.push(ui.spacer({ key: "gap" }));
     children.push(filesRow(ui, lines));
   }
   return ui.row(ROW_WORK, { key: "work" }, children);
