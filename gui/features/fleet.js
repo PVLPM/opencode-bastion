@@ -127,7 +127,14 @@ const PANEL = Object.freeze({ h: "full", gap: 0, px: 12, pt: 6, pb: 0 });
  * and this col is what the memo's key lands on. The bleed sits here, not on the list: a list with
  * `w: "full"` and a negative margin only shifts, and its content loses the margin's width twice.
  */
-const LIST_FRAME = Object.freeze({ grow: 1, minH: 0, shrink: false, mx: -LIST_BLEED });
+const LIST_FRAME = Object.freeze({
+  grow: 1,
+  minH: 0,
+  shrink: false,
+  mx: -LIST_BLEED,
+  // An arriving card starts beyond the pane's right edge: cut there, never scrolled to.
+  clip: true,
+});
 const EMPTY = Object.freeze({ size: 12, color: "text-muted", px: 2, pt: 6 });
 const HEAD = Object.freeze({
   direction: "row",
@@ -529,6 +536,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
     last: visible.last,
     reduced: reducedMotion,
     measured,
+    width: at.width,
   });
   if (moved) built = cardRows(fleet, rowAt);
   const { items, layout, expanded } = built;

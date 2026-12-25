@@ -14,7 +14,6 @@ interface Row {
 
 interface MotionRow {
   readonly offset: Readonly<{ x?: number; y?: number }>;
-  readonly scale: number;
   readonly opacity: number;
 }
 
@@ -26,6 +25,7 @@ interface CardMotion {
     readonly last: number;
     readonly reduced: boolean;
     readonly measured: boolean;
+    readonly width: number;
   }) => boolean;
   readonly move: (id: string) => number;
   readonly enter: (id: string) => number;
@@ -35,8 +35,6 @@ interface CardMotion {
 }
 
 interface CardMotionModule {
-  readonly ENTER_RISE: number;
-  readonly ENTER_SCALE: number;
   readonly createCardMotion: (deps: { readonly motion: FrameLoop }) => CardMotion;
 }
 
@@ -77,8 +75,12 @@ function sync(
     last: options.last ?? 30,
     reduced: options.reduced ?? false,
     measured: options.measured ?? true,
+    width: PANE,
   });
 }
+
+const PANE = 360;
+const AT_REST = { offset: { x: 0, y: 0 }, opacity: 1 };
 
 function row(id: string, index: number, top: number): Row {
   return { id, index, top };
@@ -118,11 +120,7 @@ describe("card row motion", () => {
     await host.run(beams.CARD_MOVE_MS);
     expect(host.card.move("a")).toBe(0);
     expect(host.card.move("b")).toBe(0);
-    expect(host.card.transform("a")).toEqual({
-      offset: { x: 0, y: 0 },
-      scale: 1,
-      opacity: 1,
-    });
+    expect(host.card.transform("a")).toEqual(AT_REST);
     expect(host.loop.active()).toBe(false);
     expect(host.pendingFrames()).toBe(0);
   });
@@ -159,6 +157,21 @@ describe("card row motion", () => {
     expect(host.card.move("h")).toBe(0);
   });
 
+  it("slides an arrival in from the pane's right edge, never vertically", async () => {
+    const host = harness();
+    sync(host.card, [row("held", 0, 2)]);
+    sync(host.card, [row("held", 0, 2), row("new", 1, 81)]);
+    expect(host.card.transform("new")).toEqual({ offset: { x: PANE, y: 0 }, opacity: 0 });
+    await host.run(140);
+    const half = host.card.transform("new");
+    expect(half.offset.x).toBeGreaterThan(0);
+    expect(half.offset.x).toBeLessThan(PANE / 2);
+    expect(half.offset.y).toBe(0);
+    expect(half.opacity).toBeCloseTo(1 - (half.offset.x ?? 0) / PANE, 8);
+    await host.run(200);
+    expect(host.card.transform("new")).toEqual(AT_REST);
+  });
+
   it("staggers arrivals by 40 ms, caps the delay at 160 ms and settles at rest", async () => {
     const host = harness();
     const base = [row("held", 0, 2)];
@@ -168,11 +181,7 @@ describe("card row motion", () => {
     const arrived = [...base, ...ids.map((id, index) => row(id, index + 1, 81 + index * 79))];
     expect(sync(host.card, arrived)).toBe(true);
     for (const id of ids) {
-      expect(host.card.transform(id)).toEqual({
-        offset: { x: 0, y: cardMotionModule.ENTER_RISE },
-        scale: cardMotionModule.ENTER_SCALE,
-        opacity: 0,
-      });
+      expect(host.card.transform(id)).toEqual({ offset: { x: PANE, y: 0 }, opacity: 0 });
     }
 
     // 160 ms in: the four uncapped arrivals are ordered, and both capped arrivals are still absent.
@@ -193,12 +202,8 @@ describe("card row motion", () => {
 
     await host.run(400);
     for (const id of ids) {
-      expect(host.card.transform(id)).toEqual({
-        offset: { x: 0, y: 0 },
-        scale: 1,
-        opacity: 1,
-      });
-      expect(host.card.version(id)).toBe("0.00:1.000:1.000");
+      expect(host.card.transform(id)).toEqual(AT_REST);
+      expect(host.card.version(id)).toBe("0.00:0.00:1.000");
     }
     expect(host.loop.active()).toBe(false);
     expect(host.pendingFrames()).toBe(0);
@@ -232,11 +237,7 @@ describe("card row motion", () => {
     expect(host.pendingFrames()).toBe(0);
     for (const id of ["a", "b"]) {
       expect(host.card.move(id)).toBe(0);
-      expect(host.card.transform(id)).toEqual({
-        offset: { x: 0, y: 0 },
-        scale: 1,
-        opacity: 1,
-      });
+      expect(host.card.transform(id)).toEqual(AT_REST);
     }
   });
 

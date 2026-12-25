@@ -29,7 +29,6 @@ interface Motion {
 
 interface RowMotion {
   readonly offset: Readonly<{ x: number; y: number }>;
-  readonly scale: number;
   readonly opacity: number;
 }
 
@@ -379,47 +378,55 @@ describe("card-wire alignment", () => {
 });
 
 describe("row motion transforms", () => {
-  it("carries offset, scale and opacity on child, group and root rows without the host animation", () => {
+  const noBeams: Motion = {
+    beams: () => [],
+    beamProgress: () => undefined,
+    beamOpacity: () => undefined,
+  };
+  const layout = connections.wireLayout(MEMBERS, 1);
+  const arriving = { offset: { x: 300, y: 18 }, opacity: 0.5 };
+
+  function childRow(rowMotion?: RowMotion): Node {
     const ui = recordingUi();
-    const layout = connections.wireLayout(MEMBERS, 1);
-    const row = required(layout.rows[0], "row a");
-    const noBeams: Motion = {
-      beams: () => [],
-      beamProgress: () => undefined,
-      beamOpacity: () => undefined,
-    };
-    const moved = { offset: { x: 0, y: 18 }, scale: 0.98, opacity: 0.5 };
-    const child = connections.childRow(
+    return connections.childRow(
       ui.ui,
       ui.ui.box({ key: "card" }),
       layout,
-      row,
+      required(layout.rows[0], "row a"),
       noBeams,
       false,
       false,
-      moved,
+      rowMotion,
     );
-    expect(child.props).toMatchObject(moved);
-    expect(child.props["layout"]).toBeUndefined();
+  }
 
-    const group = connections.groupRow(ui.ui, ui.ui.box({ key: "group" }), moved);
-    expect(group.props).toMatchObject(moved);
-    expect(group.props["layout"]).toBeUndefined();
+  it("slides the card in sideways while its wire stays on the rail and fades in", () => {
+    const row = childRow(arriving);
+    // The row carries only the vertical part, so a move between groups stays vertical.
+    expect(row.props["offset"]).toEqual({ x: 0, y: 18 });
+    expect(row.props["layout"]).toBeUndefined();
+    const gutter = required(keyed(row, `wire-${layout.rows[0]?.sessionID}`), "gutter");
+    expect(gutter.props["offset"]).toBeUndefined();
+    expect(gutter.props["opacity"]).toBe(0.5);
+    const slide = required(keyed(row, "card-slide"), "card slide");
+    expect(slide.props["offset"]).toEqual({ x: 300, y: 0 });
+    expect(slide.props["opacity"]).toBe(0.5);
+  });
 
+  it("rests at no offset, and keeps the same nodes, without motion", () => {
+    const row = childRow();
+    expect(row.props["offset"]).toEqual({ x: 0, y: 0 });
+    const slide = required(keyed(row, "card-slide"), "card slide");
+    expect(slide.props["offset"]).toEqual({ x: 0, y: 0 });
+    expect(slide.props["opacity"]).toBe(1);
+  });
+
+  it("moves and fades the finished group's row, and never the root's", () => {
+    const ui = recordingUi();
+    const group = connections.groupRow(ui.ui, ui.ui.box({ key: "group" }), arriving);
+    expect(group.props["offset"]).toEqual({ x: 0, y: 18 });
+    expect(group.props["opacity"]).toBe(0.5);
     const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true, true);
-    expect(root.props["layout"]).toBeUndefined();
-    const still = connections.childRow(
-      ui.ui,
-      ui.ui.box({ key: "card" }),
-      layout,
-      row,
-      noBeams,
-      false,
-    );
-    expect(still.props).toMatchObject({
-      offset: { x: 0, y: 0 },
-      scale: 1,
-      opacity: 1,
-    });
+    expect(root.props["offset"]).toBeUndefined();
   });
 });

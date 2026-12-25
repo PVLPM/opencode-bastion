@@ -1,11 +1,9 @@
 // Card rows' move and arrival transitions on the shared frame loop. The panel reports the ordered
 // rows and their derived tops; this owns the previous order and starts keyed transitions, so the
-// row nodes only read their current visual transform.
+// row nodes only read their current visual transform. A move is vertical; a new card slides in
+// from the panel's right edge.
 
 const { CARD_ENTER_MS, CARD_MOVE_MS, CARD_STAGGER_MAX_MS, CARD_STAGGER_MS } = require("./beams.js");
-
-const ENTER_RISE = 6;
-const ENTER_SCALE = 0.98;
 
 /** @typedef {import("./connections.js").RowMotion} RowMotion */
 /** @typedef {Readonly<{ id: string, top: number, index: number }>} CardRowPosition */
@@ -17,6 +15,7 @@ const ENTER_SCALE = 0.98;
  *   last: number,
  *   reduced: boolean,
  *   measured: boolean,
+ *   width: number,
  * }>} CardMotionInput
  */
 
@@ -55,6 +54,8 @@ function createCardMotion(deps) {
   let family;
   /** @type {Set<string>} keys this tracker started, so a reset cancels nothing else. */
   const keys = new Set();
+  /** The pane's width at the last sync: how far right an arrival starts. */
+  let width = 0;
 
   /**
    * @param {string} id
@@ -93,23 +94,11 @@ function createCardMotion(deps) {
 
   /**
    * @param {string} id
-   * @returns {number}
-   */
-  function offsetY(id) {
-    return move(id) + ENTER_RISE * (1 - enter(id));
-  }
-
-  /**
-   * @param {string} id
    * @returns {RowMotion}
    */
   function transform(id) {
     const progress = enter(id);
-    return {
-      offset: { x: 0, y: offsetY(id) },
-      scale: ENTER_SCALE + (1 - ENTER_SCALE) * progress,
-      opacity: progress,
-    };
+    return { offset: { x: width * (1 - progress), y: move(id) }, opacity: progress };
   }
 
   /**
@@ -117,9 +106,8 @@ function createCardMotion(deps) {
    * @returns {string}
    */
   function version(id) {
-    const progress = enter(id);
-    const scale = ENTER_SCALE + (1 - ENTER_SCALE) * progress;
-    return `${offsetY(id).toFixed(2)}:${scale.toFixed(3)}:${progress.toFixed(3)}`;
+    const { offset, opacity } = transform(id);
+    return `${offset.x.toFixed(2)}:${offset.y.toFixed(2)}:${opacity.toFixed(3)}`;
   }
 
   /**
@@ -133,6 +121,7 @@ function createCardMotion(deps) {
       return changed;
     }
     let changed = false;
+    width = input.width;
     if (family !== input.family) {
       if (family !== undefined || tops !== undefined || keys.size > 0) changed = true;
       reset();
@@ -193,7 +182,7 @@ function createCardMotion(deps) {
       }
       if (Math.abs(old - row.top) <= 0.5) continue;
       const key = moveKey(row.id);
-      const from = old + offsetY(row.id) - row.top;
+      const from = old + move(row.id) - row.top;
       if (motion.move(key, "move", CARD_MOVE_MS, from, 0)) {
         keys.add(key);
         changed = true;
@@ -213,4 +202,4 @@ function createCardMotion(deps) {
   return Object.freeze({ sync, move, enter, transform, version, reset });
 }
 
-module.exports = { ENTER_RISE, ENTER_SCALE, createCardMotion };
+module.exports = { createCardMotion };

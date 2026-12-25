@@ -31,6 +31,8 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
   leaves upward, as in 0.2.2.
 - **Rolling figures.** Changed digits of the token totals and the cost roll on
   the cards and in the header.
+- **Arriving cards.** A new subagent's card slides in from the panel's right
+  edge to its line.
 - **Background work.** An agent whose turn ended with a background shell or
   subagent still running now shows as running, not finished.
 - **CPU and RAM on a busy machine.** The monitor now recovers by itself after a

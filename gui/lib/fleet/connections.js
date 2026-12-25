@@ -10,7 +10,7 @@ const { COLLAPSED_HEIGHT: CARD_HEIGHT } = require("./card.js");
  * @typedef {Readonly<{ sessionID: string, top: number, centerY: number, inactive: boolean, index: number }>} WireRow
  * @typedef {Readonly<{ nodeY: number, lastActive: number, rows: readonly WireRow[] }>} WireLayout
  * @typedef {Readonly<{ id: string, sessionID: string, direction: "out" | "in" }>} Beam
- * @typedef {Readonly<{ offset: UiPoint, scale: number, opacity: number }>} RowMotion
+ * @typedef {Readonly<{ offset: Required<UiPoint>, opacity: number }>} RowMotion
  * @typedef {Readonly<{
  *   beams: () => readonly (Beam & { elapsed: number })[],
  *   beamProgress: (id: string) => number | undefined,
@@ -38,7 +38,6 @@ const CURVE_SAMPLES = 16;
 /** At rest a row carries no visual transform. */
 const STILL = Object.freeze({
   offset: Object.freeze({ x: 0, y: 0 }),
-  scale: 1,
   opacity: 1,
 });
 
@@ -307,8 +306,7 @@ function groupRow(ui, node, rowMotion = STILL) {
     {
       key: "finished-row",
       w: "full",
-      offset: rowMotion.offset,
-      scale: rowMotion.scale,
+      offset: { x: 0, y: rowMotion.offset.y },
       opacity: rowMotion.opacity,
     },
     [gutter, node],
@@ -433,19 +431,25 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false, rowM
       // A child row is inside the branch's left indent, so the gutter is pulled back by it: the
       // spine lines up with the root's at SPINE_X instead of running under the cards.
       pin: { left: -BRANCH_INDENT, top: 0, bottom: 0 },
+      opacity: rowMotion.opacity,
     },
     children,
   );
-  return ui.box(
+  // An arriving card slides in sideways on its own; its wire stays on the rail and fades in as
+  // the card lands.
+  const slide = ui.box(
     {
-      key: `card-row-${id}`,
+      key: "card-slide",
       w: "full",
-      offset: rowMotion.offset,
-      scale: rowMotion.scale,
+      offset: { x: rowMotion.offset.x, y: 0 },
       opacity: rowMotion.opacity,
     },
-    [gutter, card],
+    [card],
   );
+  return ui.box({ key: `card-row-${id}`, w: "full", offset: { x: 0, y: rowMotion.offset.y } }, [
+    gutter,
+    slide,
+  ]);
 }
 
 module.exports = {
