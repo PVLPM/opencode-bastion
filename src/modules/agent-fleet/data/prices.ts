@@ -1,9 +1,7 @@
 import type { JsonValue } from "@opencode/client/promise";
 
+import { pricePlans, type PriceBody } from "../model/plan-prices";
 import { parsePriceTable, type PriceTable } from "../model/pricing";
-
-/** The models.dev body as received: one provider entry per id. */
-type PriceBody = { readonly [providerID: string]: JsonValue };
 
 interface Prices {
   readonly body: PriceBody;
@@ -29,9 +27,10 @@ export function createPriceCache(request: typeof fetch = fetch) {
     // the window, which decodes the same shape again.
     const payload: JsonValue = await response.json();
     if (!isRecord(payload)) throw new Error("models.dev returned an unexpected body");
-    const table = parsePriceTable(payload);
+    const body = pricePlans(payload);
+    const table = parsePriceTable(body);
     if (table === undefined) throw new Error("models.dev returned an unexpected body");
-    return { body: payload, table };
+    return { body, table };
   }
 
   function cached(): Promise<Prices> {

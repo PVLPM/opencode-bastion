@@ -79,7 +79,8 @@ export function canonicalPriceProvider(providerID: string): string | undefined {
  * Providers that meter usage in dollars even when a plan covers it. OpenCode answers a covered
  * Go or Zen request with a charge of 0, and the host records that zero, yet the route's own rates
  * are what the usage counts at, so such a price is exact. Every other zero stays an estimate: a
- * Claude or ChatGPT login has no published dollar meter.
+ * Claude or ChatGPT login has no published dollar meter. No other provider needs naming here, since
+ * the host records a real cost wherever it knows a price.
  */
 const DOLLAR_METERED: ReadonlySet<string> = new Set(["opencode", "opencode-go", "commandcode"]);
 

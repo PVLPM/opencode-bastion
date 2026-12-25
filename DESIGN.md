@@ -705,7 +705,10 @@ labels and axis, which is why the panel is usable at 320px.
   for its loaded zero-cost requests. `~` marks a value with estimates, so a free
   model's zero has none. A zero-cost request on `opencode`, `opencode-go` or
   `commandcode` is priced the same way without `~`: they meter usage in dollars,
-  and OpenCode reports a request its plan covers as a charge of 0. No panel text
+  and OpenCode reports a request its plan covers as a charge of 0. models.dev
+  lists coding and token plans (`*-plan`) at zero, like free models, so their
+  models are priced at their maker's own API price instead, with `~`; one with no
+  known maker price has no cost. No panel text
   explains `~`: Desktop has the tooltip, and the TUI shows the same words while
   the pointer is on a `~` cost. The 2.6
   GUI prices from the server's `prices.table` (models.dev list prices) as well,

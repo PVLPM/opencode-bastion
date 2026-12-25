@@ -32,6 +32,9 @@ in how it shows costs and providers.
   that OpenCode Zen, OpenCode Go or CommandCode counts in dollars has no `~`,
   even when a plan covers it. `~` stays for subscriptions such as Claude or
   ChatGPT, and hovering it explains it on Desktop and in the TUI (#6).
+- **Coding plans.** Plans such as Z.ai, Kimi or MiniMax show an API-price
+  equivalent with `~`, taken from the model maker's own price. They used to show
+  zero, as if they were free. A plan model with no known price shows no cost.
 - **Full TUI costs.** The TUI now prices a session's whole history, as Desktop
   does. It used to count only the newest messages the terminal had loaded, so a
   long session showed too little.
