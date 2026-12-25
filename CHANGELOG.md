@@ -12,6 +12,8 @@ User-facing release notes for OpenCode Bastion.
   once you answer. The composer pill no longer counts one subagent request twice.
 - **Desktop: the panel no longer flashes "No session."** Clicking in the panel
   could blank it for about half a second and draw the family again.
+- **TUI: the CPU and RAM footer stays on one line.** In a narrow footer it
+  wrapped over several rows. A reading that does not fit is now left out whole.
 
 ## 0.3.0
 
