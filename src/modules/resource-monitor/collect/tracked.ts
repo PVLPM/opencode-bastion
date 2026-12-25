@@ -1,5 +1,5 @@
-import { isShellOrTerminal } from "../model/attribution";
-import { descendantsOf, indexByPid, parentOf } from "../model/tree";
+import { desktopOf } from "../model/attribution";
+import { descendantsOf, indexByPid } from "../model/tree";
 import type { ProcessRow } from "../model/types";
 
 /**
@@ -26,7 +26,7 @@ function addTree(
 
 /**
  * The rows the collector must resolve a command and private memory for: the
- * server, its tree, the client's subtree and any caller-supplied service roots.
+ * server, its tree, the Desktop's subtree and any caller-supplied service roots.
  */
 export function trackedKeys(
   rows: readonly ProcessRow[],
@@ -37,11 +37,8 @@ export function trackedKeys(
   const byPid = indexByPid(rows);
   const keys = new Set<string>();
   addTree(rows, byPid, serverPid, keys);
-  const server = byPid.get(serverPid);
-  const parent = server === undefined ? undefined : parentOf(byPid, server);
-  if (parent !== undefined && parent.pid === clientPid && !isShellOrTerminal(parent.name)) {
-    addTree(rows, byPid, parent.pid, keys);
-  }
+  const desktop = desktopOf(rows, byPid, serverPid, clientPid);
+  if (desktop !== undefined) addTree(rows, byPid, desktop.pid, keys);
   for (const pid of extraPids) addTree(rows, byPid, pid, keys);
   return keys;
 }

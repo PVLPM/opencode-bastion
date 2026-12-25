@@ -194,9 +194,39 @@ function harnessName(row: ProcessRow): string | undefined {
 const SHELL_OR_TERMINAL =
   /^(?:cmd|powershell|pwsh|explorer|conhost|wt|windowsterminal|bash|sh|dash|zsh|fish|nu|wsl|wslhost|mintty|tmux|screen|alacritty|kitty|wezterm(?:-gui)?|terminal|iterm2?|gnome-terminal(?:-server)?-?|konsole|xterm|tilix|warp|code|cursor)$/iu;
 
-export function isShellOrTerminal(name: string): boolean {
+function isShellOrTerminal(name: string): boolean {
   const parts = name.split(/[\\/]/u);
   return SHELL_OR_TERMINAL.test((parts[parts.length - 1] ?? name).replace(/\.exe$/iu, ""));
+}
+
+/**
+ * The Desktop app's image name: `OpenCode` on macOS, where only the case tells it from the
+ * `opencode` CLI, else `opencode-desktop`, which Linux cuts to 15 characters.
+ */
+const DESKTOP_APP = /^(?:OpenCode|opencode-desktop?(?:\.exe)?)$/u;
+
+/**
+ * The Desktop main process: the server's parent when the host reports launching it. A server
+ * outlives the Desktop that started it, or is shared with one that did not, so otherwise it is
+ * the app by name; the oldest one, because a second launch hands over to it and exits.
+ */
+export function desktopOf(
+  rows: readonly ProcessRow[],
+  byPid: ReadonlyMap<number, ProcessRow>,
+  serverPid: number,
+  clientPid: number | undefined,
+): ProcessRow | undefined {
+  const server = byPid.get(serverPid);
+  const parent = server === undefined ? undefined : parentOf(byPid, server);
+  if (parent !== undefined && parent.pid === clientPid && !isShellOrTerminal(parent.name)) {
+    return parent;
+  }
+  let oldest: ProcessRow | undefined;
+  for (const row of rows) {
+    if (!DESKTOP_APP.test(row.name)) continue;
+    if (oldest === undefined || row.startTime < oldest.startTime) oldest = row;
+  }
+  return oldest;
 }
 
 /**
@@ -220,14 +250,11 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
   const inTree = new Set<string>();
   for (const row of tree) inTree.add(row.key);
 
-  // The client is the server's own parent when the host reports launching it; its
-  // subtree is the Desktop app, minus the server tree, which keeps its own groups.
-  const parent = server === undefined ? undefined : parentOf(byPid, server);
-  let desktop: string | undefined;
-  if (parent !== undefined && parent.pid === context.clientPid && !isShellOrTerminal(parent.name)) {
-    groups.set(parent.key, "opencode");
-    desktop = parent.key;
-    for (const child of descendantsOf(byPid, snapshot.processes, parent.pid)) {
+  // The Desktop's subtree is the app, minus the server tree, which keeps its own groups.
+  const app = desktopOf(snapshot.processes, byPid, context.serverPid, context.clientPid);
+  if (app !== undefined) {
+    groups.set(app.key, "opencode");
+    for (const child of descendantsOf(byPid, snapshot.processes, app.pid)) {
       if (!inTree.has(child.key)) groups.set(child.key, "opencode");
     }
   }
@@ -283,6 +310,6 @@ export function attribute(snapshot: RawSnapshot, context: AttributionContext): A
   const runtime = server === undefined ? undefined : { key: server.key, plugins: context.plugins };
   let result: Attribution = { groups, names, remote };
   if (runtime !== undefined) result = { ...result, runtime };
-  if (desktop !== undefined) result = { ...result, desktop };
+  if (app !== undefined) result = { ...result, desktop: app.key };
   return result;
 }

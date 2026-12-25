@@ -34,6 +34,14 @@ describe("trackedKeys", () => {
     ]);
   });
 
+  it("never takes a CLI or the browser engine for the Desktop", () => {
+    const others = ["opencode", "opencode.exe", "opencode-cli", "opencode-browser-engine"].map(
+      (name, index) => processRow({ pid: 200 + index, ppid: 1, name }),
+    );
+    const keys = trackedKeys([processRow({ pid: 100, ppid: 1 }), ...others], 100, undefined);
+    expect([...keys]).toEqual(["100:1700000000000"]);
+  });
+
   it("tracks no parent when the host reports no client", () => {
     const rows = [
       processRow({
@@ -46,6 +54,25 @@ describe("trackedKeys", () => {
     ];
     const keys = trackedKeys(rows, 100, undefined);
     expect([...keys]).toEqual(["100:1700000000000"]);
+  });
+
+  it.each([
+    "opencode-desktop.exe",
+    "opencode-deskto",
+    "OpenCode",
+  ])("tracks a Desktop that did not launch the server: %s", (name) => {
+    const rows = [
+      processRow({ pid: 100, ppid: 1, name: "opencode" }),
+      processRow({ pid: 90, ppid: 1, name, startTime: 1_700_000_005_000 }),
+      processRow({
+        pid: 91,
+        ppid: 90,
+        name: "opencode-browser-engine",
+        startTime: 1_700_000_006_000,
+      }),
+    ];
+    const keys = trackedKeys(rows, 100, 1);
+    expect([...keys].sort()).toEqual(["100:1700000000000", "90:1700000005000", "91:1700000006000"]);
   });
 
   it("refuses a shell parent even when the host names it as the client", () => {
