@@ -216,7 +216,6 @@ export const setProp = () => {};
     "gui/init.js",
     "gui/features",
     "gui/lib",
-    "gui/lib/model.bundle.js",
     "gui/icons",
     "LICENSE",
     "README.md",
