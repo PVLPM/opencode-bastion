@@ -58,6 +58,30 @@ function rowsOf(
 }
 
 describe("the card row list", () => {
+  it.each([
+    { details: "open", open: true, progress: 1, expanded: true },
+    { details: "closing", open: false, progress: 0.4, expanded: true },
+    { details: "closed", open: false, progress: 0, expanded: false },
+  ])("counts $details details as expanded: $expanded", ({ open, progress, expanded }) => {
+    const rows = fleetModule.cardRows(
+      { root: { sessionID: ROOT }, active: [{ sessionID: "ses_live" }], inactive: [] },
+      {
+        versions: new Map(),
+        beams: [],
+        beamProgress: () => undefined,
+        beamOpacity: () => undefined,
+        detailsOpen: () => open,
+        detailsProgress: () => progress,
+        detailsRotate: () => 0,
+        rowVersion: () => "",
+        markPhase: 0,
+        openable: () => true,
+        reducedMotion: false,
+      },
+    );
+    expect(rows.expanded).toBe(expanded);
+  });
+
   it("lists the root, the active children, the finished group and the finished children", () => {
     const rows = rowsOf({
       root: { sessionID: ROOT },

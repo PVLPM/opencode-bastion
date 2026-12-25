@@ -300,6 +300,20 @@ function memoNode(view, key, version, build) {
  */
 
 /**
+ * Whether a card's details take height now: open, or still closing.
+ *
+ * @param {Readonly<{
+ *   detailsOpen: (sessionID: string) => boolean,
+ *   detailsProgress: (sessionID: string) => number,
+ * }>} at
+ * @param {string} sessionID
+ * @returns {boolean}
+ */
+function detailsTall(at, sessionID) {
+  return at.detailsOpen(sessionID) || at.detailsProgress(sessionID) > 0;
+}
+
+/**
  * The card list's rows, in draw order: the root, the active children, the finished group and the
  * finished children. Pure: it reads the members' versions and beam markers and builds no node, so
  * a test can ask what a family of any size would list.
@@ -326,9 +340,9 @@ function cardRows(fleet, at) {
   const activeCount = fleet.active.length;
   const inactiveCount = fleet.inactive.length;
   const layout = wireLayout(rows, activeCount);
-  // Only details that are open make a row taller than the rail's fixed metrics; a card that was
-  // opened once and closed again measures as a collapsed one.
-  const expanded = rows.some((member) => at.detailsOpen(member.sessionID));
+  // Only details with height make a row taller than the rail's fixed metrics, a closing block
+  // included; a card that was opened once and has closed again measures as a collapsed one.
+  const expanded = rows.some((member) => detailsTall(at, member.sessionID));
   /**
    * A running member's mark sweeps on the wall clock, so its row version carries the phase and
    * the host rebuilds that row on each step; a row without a running mark keeps its node.
@@ -526,9 +540,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
     }
   }
   const visible = at.visibleRows();
-  const measured = !rows.some(
-    (member) => at.detailsOpen(member.sessionID) || at.detailsProgress(member.sessionID) > 0,
-  );
+  const measured = !rows.some((member) => detailsTall(at, member.sessionID));
   const moved = at.cardMotion.sync({
     family: fleet.root.sessionID,
     rows: positions,
