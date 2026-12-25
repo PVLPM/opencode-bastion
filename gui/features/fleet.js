@@ -33,6 +33,7 @@ const {
 const { buildCard } = require("../lib/fleet/card");
 const { createCardMotion } = require("../lib/fleet/card-motion");
 const { createContentMotion } = require("../lib/fleet/content-motion");
+const { rollingText } = require("../lib/fleet/rolling");
 const { radarPhase } = require("../lib/fleet/radar");
 const {
   CARD_GAP,
@@ -104,6 +105,8 @@ const memoVersions = createVersionGate();
  */
 const NO_PRICE_TABLE = Object.freeze({});
 
+/** The header's name among the content animations; no session takes it. */
+const HEADER = "head";
 /** The card list's bleed back to the panel's edges: the panel pads 12, the list re-adds it. */
 const LIST_BLEED = 12;
 /** What a card's content loses from the pane's width: the panel's padding and the card's own. */
@@ -178,9 +181,10 @@ function contentWidth(width, root) {
  * @param {FleetView} fleet
  * @param {number} width the header's own width inside the panel's padding
  * @param {() => void} onWaiting
+ * @param {ReturnType<typeof createContentMotion>} contentMotion
  * @returns {UiNode}
  */
-function header(ui, fleet, width, onWaiting) {
+function header(ui, fleet, width, onWaiting, contentMotion) {
   const all = members(fleet);
   let running = 0;
   let waiting = 0;
@@ -209,12 +213,10 @@ function header(ui, fleet, width, onWaiting) {
   children.push(ui.spacer({ key: "gap" }));
   if (fleet.totalTokens !== undefined) {
     children.push(
-      ui.metric({
+      rollingText(ui, {
         key: "tokens",
-        value: fleet.totalTokens,
         text: formatTokenMetric(fleet.totalTokens),
-        animate: true,
-        size: 12,
+        reels: contentMotion.reels(HEADER, "tokens"),
         color: "text-muted",
         help: FAMILY_TOKENS_TIP,
       }),
@@ -222,12 +224,10 @@ function header(ui, fleet, width, onWaiting) {
   }
   if (fleet.totalCost !== undefined) {
     children.push(
-      ui.metric({
+      rollingText(ui, {
         key: "cost",
-        value: fleet.totalCost.usd,
         text: formatMoney(fleet.totalCost),
-        animate: true,
-        size: 12,
+        reels: contentMotion.reels(HEADER, "cost"),
         color: "text-chrome",
         help: moneyTip(),
       }),
@@ -434,7 +434,16 @@ function syncContent(fleet, at, reduced) {
       id: member.sessionID,
       inView: row >= first && row <= last,
       activity: activityOf(member),
+      tokens: member.tokens === undefined ? undefined : formatTokenMetric(member.tokens.total),
+      cost: member.cost === undefined ? undefined : formatMoney(member.cost),
     };
+  });
+  shown.push({
+    id: HEADER,
+    inView: true,
+    activity: undefined,
+    tokens: fleet.totalTokens === undefined ? undefined : formatTokenMetric(fleet.totalTokens),
+    cost: fleet.totalCost === undefined ? undefined : formatMoney(fleet.totalCost),
   });
   at.contentMotion.sync({ family: fleet.root.sessionID, reduced, members: shown });
 }
@@ -544,6 +553,10 @@ function familyPanel(ui, fleet, lanesNode, at) {
       markInk: at.markInk,
       toggleDetails: at.toggleDetails,
       ticker: at.contentMotion.ticker(member.sessionID),
+      reels: {
+        tokens: at.contentMotion.reels(member.sessionID, "tokens"),
+        cost: at.contentMotion.reels(member.sessionID, "cost"),
+      },
     });
   }
   const identity = items.map((item) => item.key).join("\n");
@@ -641,9 +654,10 @@ function familyPanel(ui, fleet, lanesNode, at) {
     fleet.totalCost?.usd,
     fleet.totalCost?.estimated,
     rows.map((member) => member.status),
+    at.contentMotion.version(HEADER),
   ];
   const head = memoNode(at.view, "fleet-header", headVersion, () =>
-    header(ui, fleet, at.width - PANEL_INSET, at.cycleWaiting),
+    header(ui, fleet, at.width - PANEL_INSET, at.cycleWaiting, at.contentMotion),
   );
   const sections = [head, cards];
   if (lanesNode !== undefined) sections.push(lanesNode);

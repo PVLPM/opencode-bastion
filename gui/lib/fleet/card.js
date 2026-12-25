@@ -31,6 +31,7 @@ const {
   openLabel,
 } = require("../fleet-view/view.js");
 const { radarOps } = require("./radar.js");
+const { rollingText } = require("./rolling.js");
 
 /** This plugin's id: the namespace its own icon names resolve under. */
 const PLUGIN_ID = "opencode-bastion";
@@ -67,6 +68,10 @@ function ownIcon(name) {
  *   markInk: string,
  *   toggleDetails: (sessionID: string) => void,
  *   ticker?: import("./content-motion.js").TickerView | undefined,
+ *   reels?: Readonly<{
+ *     tokens: ReadonlyMap<number, import("./content-motion.js").Reel>,
+ *     cost: ReadonlyMap<number, import("./content-motion.js").Reel>,
+ *   }> | undefined,
  * }>} CardAt
  * @typedef {Readonly<{
  *   cost: boolean,
@@ -181,6 +186,7 @@ const FILES = Object.freeze({ gap: 4, align: "center" });
 const MARK = Object.freeze({ w: 16, h: 16, center: true, mr: 3 });
 const DOT = Object.freeze({ w: 7, h: 7, radius: 4 });
 const RING_BOOK = Object.freeze({ w: 7, h: 7, radius: 4, border: "icon-weak", borderWidth: 1.5 });
+const NO_REELS = Object.freeze(new Map());
 const RADAR_VIEW = Object.freeze([16, 16]);
 const DETAILS = Object.freeze({
   direction: "col",
@@ -410,12 +416,10 @@ function metaRow(ui, agent, at, drops) {
   const metrics = [];
   if (agent.tokens !== undefined) {
     metrics.push(
-      ui.metric({
+      rollingText(ui, {
         key: "tokens",
-        value: agent.tokens.total,
         text: formatTokenMetric(agent.tokens.total),
-        animate: true,
-        size: 12,
+        reels: at.reels?.tokens ?? NO_REELS,
         color: "text-muted",
         help: TOKENS_TIP,
       }),
@@ -423,12 +427,10 @@ function metaRow(ui, agent, at, drops) {
   }
   if (agent.cost !== undefined && drops.cost) {
     metrics.push(
-      ui.metric({
+      rollingText(ui, {
         key: "cost",
-        value: agent.cost.usd,
         text: formatMoney(agent.cost),
-        animate: true,
-        size: 12,
+        reels: at.reels?.cost ?? NO_REELS,
         color: "text-muted",
         help: moneyTip(),
       }),

@@ -574,6 +574,37 @@ describe("the Agent Fleet panel", () => {
   });
 });
 
+describe("the panel's rolling figures", () => {
+  it.each([
+    { reducedMotion: false, rolls: true },
+    { reducedMotion: true, rolls: false },
+  ])("rolls a new token total (reduced motion: $reducedMotion)", async ({
+    rolls,
+    reducedMotion,
+  }) => {
+    const host = createStubHost({
+      settings: { agentFleet: true, resourceMonitor: true },
+      sessions: [storeSession({ id: ROOT }), storeSession({ id: CHILD_A, parentId: ROOT })],
+      routed: ROOT,
+      now: T0,
+    });
+    seedCatalogs(host);
+    seedDetailsFamily(host);
+    const mounted = mountPanel({ host, reducedMotion });
+    running = mounted;
+    await draw(mounted);
+    host.emit("session.usage.updated", {
+      sessionID: CHILD_A,
+      cost: 0.42,
+      tokens: { input: 900, output: 20, reasoning: 5, cache: { read: 1_000, write: 50 } },
+    });
+    await mounted.task.flush();
+    const tree = mounted.render({ width: 560 });
+    const reels = ofKind(tree, "col").filter((node) => node.props["key"] === "reel");
+    expect(reels.length > 0).toBe(rolls);
+  });
+});
+
 describe("the panel's prices wiring", () => {
   const FREE_TOKENS: Json = {
     input: 1_000_000,
@@ -650,7 +681,7 @@ describe("the panel's prices wiring", () => {
     expect(firstCalls.length).toBeGreaterThan(0);
     // The descendant's own provider is in the asked set, or the family total stays unknown.
     expect(firstCalls.flat()).toContain("descprov");
-    expect(ofKind(firstDrawn, "metric").map((m) => m.props["text"])).not.toContain("~$3.00");
+    expect(ofKind(firstDrawn, "row").map((row) => row.props["label"])).not.toContain("~$3.00");
     first.dispose();
     running = undefined;
 
@@ -668,7 +699,7 @@ describe("the panel's prices wiring", () => {
     await second.task.settle();
     const secondDrawn = await draw(second);
     expect(priceCalls(second.host).length).toBeGreaterThan(0);
-    expect(ofKind(secondDrawn, "metric").map((m) => m.props["text"])).toContain("~$3.00");
+    expect(ofKind(secondDrawn, "row").map((row) => row.props["label"])).toContain("~$3.00");
   });
 
   it("asks for the compaction agent's provider when its catalog lands after the walk", async () => {

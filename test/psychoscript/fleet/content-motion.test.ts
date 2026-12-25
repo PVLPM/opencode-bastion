@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { beams, frameHarness, type FrameHarness, type FrameLoop } from "./frame-harness";
+import { ofKind, recordingUi, texts, type Node, type UiSurface } from "./panel-harness";
 
 const require = createRequire(import.meta.url);
 
@@ -10,6 +11,8 @@ interface Member {
   readonly id: string;
   readonly inView: boolean;
   readonly activity: string | undefined;
+  readonly tokens?: string | undefined;
+  readonly cost?: string | undefined;
 }
 
 interface TickerView {
@@ -20,6 +23,11 @@ interface TickerView {
   readonly outOpacity: number;
 }
 
+interface Reel {
+  readonly chars: readonly string[];
+  readonly at: number;
+}
+
 interface ContentMotion {
   readonly sync: (input: {
     readonly family: string;
@@ -27,6 +35,7 @@ interface ContentMotion {
     readonly members: readonly Member[];
   }) => void;
   readonly ticker: (id: string) => TickerView | undefined;
+  readonly reels: (id: string, field: "tokens" | "cost") => ReadonlyMap<number, Reel>;
   readonly version: (id: string) => string;
   readonly reset: () => void;
 }
@@ -150,5 +159,151 @@ describe("the activity ticker", () => {
     show("Writing response…");
     expect(content.ticker("a")).toBeUndefined();
     expect(host.loop.active()).toBe(false);
+  });
+});
+
+describe("the rolling figures", () => {
+  function figures() {
+    const made = setup();
+    const show = (
+      tokens: string | undefined,
+      options: Readonly<{ reduced?: boolean; inView?: boolean }> = {},
+    ) => {
+      made.content.sync({
+        family: "family-a",
+        reduced: options.reduced ?? false,
+        members: [{ id: "a", inView: options.inView ?? true, activity: undefined, tokens }],
+      });
+    };
+    /** The rolling cells by their place from the end. */
+    const rolling = () => Object.fromEntries(made.content.reels("a", "tokens"));
+    return { ...made, show, rolling };
+  }
+
+  it.each([
+    ["only the changed digit", "12.4k tok", "12.8k tok", { 6: ["4", "8"] }],
+    ["every changed digit", "$1.29", "$1.34", { 1: ["9", "4"], 2: ["2", "3"] }],
+    ["a figure growing a suffix", "999 tok", "1.0k tok", { 6: ["9", "0"] }],
+    [
+      "a figure growing a digit",
+      "$9.99",
+      "$10.00",
+      { 1: ["9", "0"], 2: ["9", "0"], 4: ["9", "0"] },
+    ],
+  ])("rolls %s", (_name, from, to, cells) => {
+    const { show, rolling } = figures();
+    show(from);
+    show(to);
+    expect(rolling()).toEqual(
+      Object.fromEntries(Object.entries(cells).map(([place, chars]) => [place, { chars, at: 0 }])),
+    );
+  });
+
+  it("rolls over 440 ms and leaves the loop idle", async () => {
+    const { host, content, show, rolling } = figures();
+    show("12.4k tok");
+    show("12.8k tok");
+    expect(content.version("a")).not.toBe("");
+    await host.run(200);
+    const half = rolling()[6]?.at ?? 0;
+    expect(half).toBeGreaterThan(0);
+    expect(half).toBeLessThan(1);
+    await host.run(beams.ROLL_MS - 200);
+    expect(rolling()).toEqual({});
+    expect(content.version("a")).toBe("");
+    expect(host.loop.active()).toBe(false);
+    expect(host.pendingFrames()).toBe(0);
+  });
+
+  it("continues from where the digit is when the value changes mid-roll", async () => {
+    const { host, show, rolling } = figures();
+    show("12.4k tok");
+    show("12.8k tok");
+    await host.run(100);
+    const before = rolling()[6]?.at ?? 0;
+    show("12.9k tok");
+    expect(rolling()[6]).toEqual({ chars: ["4", "8", "9"], at: before });
+    await host.run(beams.ROLL_MS);
+    expect(rolling()).toEqual({});
+  });
+
+  it("never holds more than the two digits in the window and the target", async () => {
+    const { host, show, rolling } = figures();
+    show("$0.00");
+    for (let step = 1; step <= 9; step += 1) {
+      show(`$0.0${step}`);
+      await host.run(20);
+      expect(rolling()[1]?.chars.length).toBeLessThanOrEqual(3);
+      expect(rolling()[1]?.chars.at(-1)).toBe(String(step));
+    }
+  });
+
+  it.each([
+    ["first sight", undefined, "12 tok", {}],
+    ["a value that appears", "", "12 tok", {}],
+    ["an unchanged value", "12 tok", "12 tok", {}],
+    ["reduced motion", "12 tok", "13 tok", { reduced: true }],
+    ["a row out of view", "12 tok", "13 tok", { inView: false }],
+  ])("rolls nothing on %s", (_name, from, to, options) => {
+    const { host, content, show, rolling } = figures();
+    if (from !== undefined) show(from === "" ? undefined : from);
+    show(to, options);
+    expect(rolling()).toEqual({});
+    expect(content.version("a")).toBe("");
+    expect(host.loop.active()).toBe(false);
+  });
+});
+
+describe("the rolling text", () => {
+  // SAFETY: gui/lib/fleet/rolling.js is a plain CommonJS view module.
+  const { rollingText } = require("../../../gui/lib/fleet/rolling.js") as {
+    readonly rollingText: (
+      ui: UiSurface,
+      figure: Readonly<{
+        key: string;
+        text: string;
+        reels: ReadonlyMap<number, Reel>;
+        color: string;
+        help: string;
+      }>,
+    ) => Node;
+  };
+
+  function draw(reels: ReadonlyMap<number, Reel>): Node {
+    return rollingText(recordingUi().ui, {
+      key: "tokens",
+      text: "13 tok",
+      reels,
+      color: "text-muted",
+      help: "Tokens",
+    });
+  }
+
+  it("is named by its whole text, with one fixed cell per digit", () => {
+    const drawn = draw(new Map());
+    expect(drawn.props["label"]).toBe("13 tok");
+    expect(drawn.props["help"]).toBe("Tokens");
+    expect(drawn.children.map((child) => [child.props["key"], texts(child)])).toEqual([
+      ["d6", ["1"]],
+      ["d5", ["3"]],
+      ["s4", ["\u00a0tok"]],
+    ]);
+    for (const text of ofKind(drawn, "text")) {
+      expect(text.props["tabular"]).toBe(true);
+      expect(text.props["role"]).toBe("none");
+    }
+  });
+
+  it("clips the rolling digit to its own box and moves only that reel", () => {
+    const drawn = draw(new Map([[5, { chars: ["2", "3"], at: 0.5 }]]));
+    const [still, rolled] = drawn.children;
+    expect(ofKind(still ?? null, "col")).toEqual([]);
+    expect(rolled?.props["clip"]).toBe(true);
+    expect(rolled?.props["h"]).toBe(15);
+    const [reel] = ofKind(rolled ?? null, "col");
+    expect(reel?.props["pin"]).toEqual({ left: 0, top: -7.5 });
+    expect(texts(reel ?? null)).toEqual(["2", "3"]);
+    // The in-flow digit keeps the cell its width, unseen while the reel covers it.
+    expect(rolled?.children[0]?.props["opacity"]).toBe(0);
   });
 });

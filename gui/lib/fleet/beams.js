@@ -37,6 +37,8 @@ const HEIGHT_MS = 240;
 const LABEL_MS = 240;
 const LABEL_DELAY_MS = 80;
 const LIVE_MS = 1000;
+/** One roll of a changed digit, as 0.2.2's `bn-money-roll`. */
+const ROLL_MS = 440;
 /** The running mark's wake: about 30 steps a second while a running card is drawn. */
 const MARK_STEP_SECONDS = 1 / 30;
 /** The activity ticker's settle: 220ms in, 180ms out, and a frame, as 0.2.2. */
@@ -499,6 +501,7 @@ module.exports = {
   LABEL_MS,
   LIVE_MS,
   MARK_STEP_SECONDS,
+  ROLL_MS,
   TICKER_MS,
   createFrameLoop,
   createMarkLoop,
