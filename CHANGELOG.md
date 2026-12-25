@@ -44,6 +44,12 @@ in how it shows costs and providers.
   up on the right.
 - **Provider and model ID.** The TUI names each agent's provider, and a Desktop
   card's details show the exact model ID (#6).
+- **Missing after a cold start.** Desktop could ask for the module settings before
+  the server had loaded Bastion, and then never showed it. It now asks again.
+- **Desktop in Resource Monitor.** Desktop is now listed when it did not start the
+  server itself, for example after it was closed and reopened.
+- **System memory on macOS.** Used memory read slightly low, because some free
+  pages were counted twice.
 - **Activity ticker.** A new activity slides in from below while the old line
   leaves upward, as in 0.2.2.
 - **Rolling figures.** Changed digits of the token totals and the cost roll on
