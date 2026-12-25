@@ -602,7 +602,6 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
   let recorded = 0;
   let estimated = 0;
   let covered = 0;
-  let estimatedApplied = false;
   let unknown = false;
 
   for (const record of input.records) {
@@ -630,7 +629,6 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
       continue;
     }
     estimated += quote;
-    estimatedApplied = true;
   }
 
   if (unknown) return { money: undefined, extra: undefined };
@@ -651,8 +649,8 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
   return {
     money: {
       usd,
-      // Free records add nothing to a reported cost, so the total stays exact.
-      estimated: estimatedApplied && (estimated > 0 || reported === 0),
+      // A free model adds nothing, so the total stays exact, a zero included.
+      estimated: estimated > 0,
     },
     extra: estimated,
   };

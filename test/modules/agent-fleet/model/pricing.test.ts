@@ -669,12 +669,12 @@ const sessionCases: readonly SessionCase[] = [
     expectedExtra: 0,
   },
   {
-    name: "treats an explicit free record as an estimated zero",
+    name: "reports a free model as an exact zero",
     base: 0,
     sessionTokens: makeTokens({ input: 100 }),
     records: [makeAssistant({ tokens: makeTokens({ input: 100 }), completed: 10 })],
     price: () => 0,
-    expected: { usd: 0, estimated: true },
+    expected: { usd: 0, estimated: false },
     expectedExtra: 0,
   },
   {
