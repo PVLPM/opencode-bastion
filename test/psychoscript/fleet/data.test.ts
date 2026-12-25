@@ -1202,7 +1202,6 @@ describe("the paged walk", () => {
     await settle();
     host.answerRequest();
     await parked;
-    await settle();
 
     // The page was requested before the revert, so the entry it wrote keeps that era's mark: the
     // newer revert is never stamped onto content gathered before it.
@@ -1216,6 +1215,26 @@ describe("the paged walk", () => {
 
     expect(entryOf(host, ROOT)?.list).toEqual([user("msg1", 30)]);
     expect(entryOf(host, ROOT)).toMatchObject({ count: 1, revert: { messageID: "msg1" } });
+  });
+
+  // The head page predates the change, so the change is still unread when that walk ends.
+  it("reads the head again for a change that arrived while it was on the wire", async () => {
+    const { host, data, settle, startNext } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
+    data.start();
+    data.panel(true);
+    await startNext();
+    host.holdNextRequest(HEAD);
+    const parked = startNext();
+    host.change(ROOT);
+    await settle();
+    host.answerRequest();
+    await parked;
+    host.answer(HEAD, page([user("msg2", 20), user("msg1", 10)], undefined));
+    await settle();
+
+    expect(entryOf(host, ROOT)).toMatchObject({ count: 2 });
   });
 
   it("stops a walk whose session left the family while its page was on the wire", async () => {

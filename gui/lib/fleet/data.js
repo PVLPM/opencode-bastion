@@ -475,6 +475,8 @@ function createFleetData(ctx, spawn, wait) {
   const denied = new Set();
   /** Sessions whose head must be read again before the pass may sleep: a reconnect, a change. */
   const again = new Set();
+  /** Those asked for since their walk began: the pages on the wire may predate the change. */
+  const moved = new Set();
 
   /** @type {Map<string, Member>} */
   const meta = new Map();
@@ -1110,6 +1112,7 @@ function createFleetData(ctx, spawn, wait) {
    * @returns {Promise<void>}
    */
   async function walk(sessionID, root) {
+    moved.delete(sessionID);
     const prior = adopt(sessionID);
     let first = true;
     /** The oldest id the head write left, for the rule-4 comparison. */
@@ -1175,7 +1178,7 @@ function createFleetData(ctx, spawn, wait) {
         }
         const list = [...older.toReversed(), ...held.list];
         write(sessionID, list, page.next === undefined, requested, revert, true, held);
-        if (page.next === undefined) again.delete(sessionID);
+        if (page.next === undefined) caughtUp(sessionID);
         return;
       }
       validate(sessionID, prior, page.items);
@@ -1239,12 +1242,23 @@ function createFleetData(ctx, spawn, wait) {
       write(sessionID, list, complete || reached, requested, revert, true, held);
       written = list[0]?.id ?? "";
       if (reached || complete) {
-        again.delete(sessionID);
+        caughtUp(sessionID);
         return;
       }
       if (!gateOpen() || rootID !== root) return;
       cursor = page.next;
     }
+  }
+
+  /** @param {string} sessionID */
+  function reread(sessionID) {
+    again.add(sessionID);
+    moved.add(sessionID);
+  }
+
+  /** @param {string} sessionID */
+  function caughtUp(sessionID) {
+    if (!moved.has(sessionID)) again.delete(sessionID);
   }
 
   /**
@@ -1345,6 +1359,7 @@ function createFleetData(ctx, spawn, wait) {
     keepJobs(undefined);
     denied.clear();
     again.clear();
+    moved.clear();
     rootID = root;
     routedID = currentID;
     serverID = server;
@@ -1514,7 +1529,7 @@ function createFleetData(ctx, spawn, wait) {
       jobsDue = true;
       keepJobs(undefined);
       for (const [sessionID, entry] of entries) {
-        if (entry.count > 0) again.add(sessionID);
+        if (entry.count > 0) reread(sessionID);
       }
       if (rootID !== null) readFamilyOf(rootID);
       pump();
@@ -1538,7 +1553,7 @@ function createFleetData(ctx, spawn, wait) {
       if (session.id !== rootID && !paged.includes(session.id)) return;
       // The list answers cost, usage, status and revert, and the head page carries a new message: both
       // re-read, and neither is re-armed by a timer.
-      again.add(session.id);
+      reread(session.id);
       if (rootID !== null) readFamilyOf(rootID);
       pump();
     });
@@ -1631,7 +1646,7 @@ function createFleetData(ctx, spawn, wait) {
      * @returns {void}
      */
     refresh(sessionID) {
-      again.add(sessionID);
+      reread(sessionID);
       pump();
     },
     /**
