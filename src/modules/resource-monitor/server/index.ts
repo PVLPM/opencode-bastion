@@ -3,7 +3,7 @@ import type { Listeners } from "../collect/ports/types";
 import type { Collector } from "../collect/types";
 import { attribute, type AttributionContext } from "../model/attribution";
 import type { ParsedConfig } from "../model/config";
-import type { ResourceSample, SubscribeResult } from "../model/types";
+import type { ProcessRow, ResourceSample, SubscribeResult } from "../model/types";
 import { readEnvironment, type Environment, type ServerIdentity } from "./environment";
 import { createSampler } from "./sampler";
 
@@ -18,12 +18,12 @@ interface ResourceMonitorContext {
 }
 
 export interface MonitorOptions extends ResourceMonitorContext {
-  readonly now?: () => number;
   readonly schedule?: (tick: () => void, everyMs: number) => () => void;
 }
 
 export interface ResourceMonitor {
-  readonly subscribe: (client: string, config: ParsedConfig) => Promise<SubscribeResult>;
+  /** `config` is absent from a client that has not read one yet. */
+  readonly subscribe: (client: string, config?: ParsedConfig) => Promise<SubscribeResult>;
   readonly ack: (client: string) => void;
   readonly unsubscribe: (client: string) => void;
   readonly dispose: () => void;
@@ -37,6 +37,9 @@ function everySecond(tick: () => void, everyMs: number): () => void {
 export function createResourceMonitor(options: MonitorOptions): ResourceMonitor {
   let collector: Collector | undefined;
   let environment: Environment | undefined;
+  let latestConfig: ParsedConfig = { mcp: [], endpoints: [], plugins: [] };
+  let reading = false;
+  let disposed = false;
   const platform = (): Collector => (collector ??= options.collector());
   const bare: AttributionContext = {
     serverPid: options.identity.pid,
@@ -51,7 +54,6 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
     attribute: (snapshot) => attribute(snapshot, environment ?? bare),
     cores: () => platform().cores,
     emit: options.emit,
-    now: options.now ?? Date.now,
     schedule: options.schedule ?? everySecond,
     log: options.log,
   });
@@ -62,28 +64,42 @@ export function createResourceMonitor(options: MonitorOptions): ResourceMonitor 
     return sample === undefined ? { history } : { history, sample };
   };
 
+  // The host's MCP list can stay slow while servers connect, so nothing waits for this and only
+  // one read is in flight. It takes the newest config when the list lands, not when it was asked.
+  const refresh = async (processes: readonly ProcessRow[]): Promise<void> => {
+    if (reading) return;
+    reading = true;
+    try {
+      const mcp = options.mcp();
+      const next = await readEnvironment(
+        { mcp: () => mcp, config: () => mcp.then(() => latestConfig) },
+        options.identity,
+        processes,
+        () => (disposed ? new Map() : options.listeners()),
+      );
+      if (!disposed) environment = next;
+    } catch (cause) {
+      if (!disposed) options.log("environment read failed", cause);
+    }
+    reading = false;
+  };
+
   return {
     async subscribe(client, config) {
+      latestConfig = config ?? latestConfig;
       // A failed collector read rejects this subscribe once; only the environment read is optional.
       const baseline = platform().snapshot(environment?.listenerPids ?? []);
-      // The host's MCP list can stay slow while servers connect; sampling must
-      // not wait for it. Early ticks attribute against `bare` until it lands.
+      // Early ticks attribute against `bare`, later renewals against the environment already held.
       sampler.subscribe(client, baseline);
-      try {
-        environment = await readEnvironment(
-          { mcp: options.mcp, config: async () => config },
-          options.identity,
-          baseline.processes,
-          options.listeners,
-        );
-      } catch (cause) {
-        options.log("environment read failed", cause);
-      }
+      void refresh(baseline.processes);
       return answer();
     },
     ack: (client) => sampler.ack(client),
     unsubscribe: (client) => sampler.unsubscribe(client),
-    dispose: () => sampler.dispose(),
+    dispose: () => {
+      disposed = true;
+      sampler.dispose();
+    },
   };
 }
 

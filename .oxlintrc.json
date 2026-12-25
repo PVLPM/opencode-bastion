@@ -8,7 +8,9 @@
     ".opencode/**",
     "dist/**",
     "coverage/**",
-    "tools/oxlint/anti-slop/**"
+    "types/opencode",
+    "tools/oxlint/anti-slop/**",
+    "types/generated/**"
   ],
   "jsPlugins": [{ "name": "anti-slop", "specifier": "./tools/oxlint/anti-slop/index.ts" }],
   "rules": {

@@ -11,7 +11,7 @@ import type {
   LineStats,
   ModelLabel,
 } from "../../../../src/modules/agent-fleet/model/types";
-import { pillView } from "../../../../src/modules/agent-fleet/gui/pill";
+import { pillView } from "../../../../src/modules/agent-fleet/model/pill";
 import {
   makeAssistant,
   makeCompactionCompleted,

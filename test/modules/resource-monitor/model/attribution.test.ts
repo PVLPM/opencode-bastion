@@ -86,6 +86,23 @@ describe("attribute", () => {
     expect(result.groups.has(shell.key)).toBe(false);
   });
 
+  it("finds a reopened Desktop by name, and keeps to the first when a second one starts", () => {
+    const orphan = processRow({ pid: SERVER, ppid: 1, name: "opencode" });
+    const app = processRow({ pid: 300, ppid: 1, name: "opencode-desktop.exe" });
+    const helper = processRow({ pid: 301, ppid: 300, name: "opencode-browser-engine.exe" });
+    const second = processRow({
+      pid: 310,
+      ppid: 1,
+      startTime: 1_700_000_009_000,
+      name: "opencode-desktop.exe",
+    });
+    const result = attribute(rawSnapshot([second, orphan, app, helper]), context());
+    expect(result.desktop).toBe(app.key);
+    expect(result.groups.get(app.key)).toBe("opencode");
+    expect(result.groups.get(helper.key)).toBe("opencode");
+    expect(result.groups.has(second.key)).toBe(false);
+  });
+
   it("refuses a shell parent even when the host names it as the client", () => {
     const bash = processRow({
       pid: 50,

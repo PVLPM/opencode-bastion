@@ -8,63 +8,56 @@ follows them.
 
 - Use native `--v2-*` tokens with the existing fallbacks. Do not introduce new
   brand colors, gradients, shadows or fonts.
-- Keep class names under `bn-` and styles under `.bn-panel`. Never patch host
-  components or global selectors outside the panel.
+- The Psychoscript view draws with the host's `ui` nodes, canvas and theme
+  values, so it carries no stylesheet and no `bn-` classes. Do not patch host
+  components or global selectors. The 0.2.2 Solid GUI's `bn-` CSS rules live on
+  `legacy-0.2.x` (tag `v0.2.2`) and are not current code.
 - A value with no host data stays absent. A visual change must not make a card
   look more certain than the underlying data.
 - If a design rule changes, update `DESIGN.md` and the code in the same change.
 
-## Preview
+## Visual checks
 
-```sh
-pnpm exec vite --config preview/vite.config.ts
-```
+There is no preview gallery: it was removed with the Solid GUI. Check the
+Desktop half in a real OpenCode Desktop 2.6 window loaded from `gui/`, at narrow
+and wide pane widths, in both themes and with reduced motion on and off. The
+0.2.2 gallery and its fixtures are kept on `legacy-0.2.x` (tag `v0.2.2`) for
+reference only.
 
-Open `http://localhost:5199`. The gallery renders the real panel at 320px and
-560px against synthetic fixtures.
-
-| URL | Purpose |
-| --- | --- |
-| `/` | Dark theme (default), full motion |
-| `?theme=light` | Light theme first |
-| `?motion=reduce` | Host reduced-motion setting before mount |
-| `?theme=light&motion=reduce` | Both |
-
-The header buttons toggle theme and motion at runtime; the motion toggle remounts
-the gallery so entrance states are reproducible.
+| Setting        | How                                      |
+| -------------- | ---------------------------------------- |
+| Dark theme     | The host's default                       |
+| Light theme    | Switch the host's color scheme           |
+| Reduced motion | The host's setting, or the OS preference |
+| Narrow width   | Resize the side panel to its 320px range |
 
 Scenes to check when relevant: no session, no subagents, one active agent,
 parallel agents, repeated agent names, long session with gaps and a failure,
 every status, long names with a closed session, needs you, failed and completed,
-full family, and the live-activity scene with beams.
+full family, and beams during live activity.
 
-Preview limitations:
+Notes, so you do not chase ghosts:
 
-- The preview's host `Tooltip` stub portals a fixed bubble that opens above the
-  trigger, flips below near the top, clamps to the viewport and wraps at the
-  real compact tooltip's 320px bound; lane popovers do render there. Exact
-  popper placement still needs OpenCode Desktop, or at least verify the
-  accessible name in the DOM.
-- The host tab strip is not part of the preview. The panel tab's 16px logo is
-  sized against the host's own trigger CSS (32px strip, 6px trigger padding, 13px
-  text); confirm it there in Desktop.
-- `preview/fonts/` is gitignored; a fresh clone uses the system sans fallback and
-  will not match screenshots taken with Inter.
-- Fixtures are synthetic. Do not add real session data for a better screenshot.
+- The host's real `Tooltip` and popover placement is what you see in Desktop;
+  there is no stub to compare against.
+- Fixtures in `test/` are synthetic. Never add real session data for a better
+  screenshot.
 
 ## Visual matrix
 
 - **Themes**: dark is the primary acceptance theme for this project. Light must
-  still be checked for legibility, fallbacks and any token that is missing from
-  the preview stand-ins.
+  still be checked for legibility and any host token that is missing.
 - **Widths**: 320px and 560px. 320px exposes the narrow drop order; 560px shows
   the intended spacing.
-- **Motion**: full motion and `?motion=reduce`. Layout must be identical; only
+- **Motion**: full motion and reduced motion. Layout must be identical; only
   movement disappears.
 - **States**: running, waiting, failed, done, unknown; a fresh child; a missing
   session; long agent, title, model and task strings.
 
 ## Checklist
+
+The checklist was written against the 0.2.2 Solid implementation: its DOM and
+CSS specifics are legacy, and the design result is what to verify in Desktop.
 
 Cards:
 
@@ -171,6 +164,6 @@ Motion and accessibility:
   the change touches color, and once with reduced motion if it touches movement.
 - Keep captures in `preview/.screens/` (gitignored) or another local scratch
   location. Do not commit them.
-- In the handoff, name the scenes, widths, themes and motion setting you checked,
-  and the checks you could not perform (for example real tooltips, which need
+- In the handoff, name the widths, themes and motion setting you checked, and
+  the checks you could not perform (for example real tooltips, which need
   Desktop). Do not claim a visual check you did not perform.

@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/gui.tsx", "preview/main.tsx", "preview/vite.config.ts"],
-  "project": ["src/**/*.{ts,tsx}", "preview/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
-  "ignoreBinaries": ["ffmpeg", "ffprobe", "opencode"]
+  "entry": ["preview/render-tui-demo.mjs"],
+  "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}", "preview/**/*.mjs"],
+  "ignoreBinaries": ["ffprobe", "opencode"]
 }

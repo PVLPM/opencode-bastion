@@ -20,7 +20,6 @@ const CPU_LOAD_INTS = 4;
 const VM_INFO_INTS = 64;
 const VM_FREE = 0;
 const VM_INACTIVE = 8;
-const VM_SPECULATIVE = 92;
 const UINT32_RANGE = 2 ** 32;
 const KERN_PROCARGS2 = 49;
 const CTL_KERN = 1;
@@ -132,10 +131,8 @@ export function createDarwinCollector(cores: number, clientPid = clientPidOf()):
       throw new Error("host_statistics64(HOST_VM_INFO64) failed");
     }
     const view = new DataView(stats.buffer, stats.byteOffset, stats.byteLength);
-    const freePages =
-      view.getUint32(VM_FREE, true) +
-      view.getUint32(VM_INACTIVE, true) +
-      view.getUint32(VM_SPECULATIVE, true);
+    // The free count already includes the speculative pages, which `vm_stat` lists apart.
+    const freePages = view.getUint32(VM_FREE, true) + view.getUint32(VM_INACTIVE, true);
     return { totalMemory, freeMemory: freePages * pageSize };
   }
 

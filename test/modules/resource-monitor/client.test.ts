@@ -1,4 +1,4 @@
-import { createRoot } from "solid-js";
+import { createRoot, createSignal, type Accessor } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -20,12 +20,13 @@ function mount(
     readonly log?: (message: string, cause: unknown) => void;
     readonly config?: () => Promise<StoredValue | undefined>;
     readonly scheduleOnce?: (run: () => void, ms: number) => () => void;
+    readonly current?: Accessor<FakeRpc>;
   } = {},
 ): Mounted {
   return createRoot((stop) => {
     const client = createResourceClient({
       client: "gui",
-      rpc: () => fake.rpc,
+      rpc: () => (options.current?.() ?? fake).rpc,
       config: options.config ?? (async () => undefined),
       log: options.log ?? vi.fn(),
       scheduleOnce: options.scheduleOnce ?? (() => () => {}),
@@ -165,7 +166,7 @@ describe("createResourceClient", () => {
       await vi.waitFor(() => expect(fake.calls.subscribe).toBe(2));
       await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(1));
       expect(mounted.client.connected()).toBe(false);
-      expect(fake.calls.unsubscribe).toBe(1);
+      expect(fake.calls.unsubscribe).toBe(0);
     } finally {
       mounted.dispose();
     }
@@ -193,25 +194,66 @@ describe("createResourceClient", () => {
     }
   });
 
-  it("retries while the host config read is still pending", async () => {
+  it("subscribes after the lease while the config hangs, then sends it when it lands", async () => {
     const fake = fakeRpc();
     let fire: (() => void) | undefined;
+    let land: (() => void) | undefined;
     const mounted = mount(fake, {
-      config: () => new Promise<StoredValue | undefined>(() => {}),
+      config: () =>
+        new Promise<StoredValue>((resolve) => {
+          land = () => resolve([{ info: { plugins: ["hindsight"] } }]);
+        }),
       scheduleOnce: (run) => {
         fire = run;
-        return () => {
-          fire = undefined;
-        };
+        return () => {};
       },
     });
     try {
       await vi.waitFor(() => expect(fire).toBeDefined());
       fire?.();
-      await vi.waitFor(() => expect(fake.calls.unsubscribe).toBe(1));
+      expect(fake.inputs).toEqual([{ client: "gui" }]);
+      land?.();
+      await vi.waitFor(() => expect(fake.calls.subscribe).toBe(2));
+      expect(fake.inputs[1]).toEqual({
+        client: "gui",
+        config: { mcp: [], endpoints: [], plugins: ["hindsight"] },
+      });
+      expect(fake.calls.unsubscribe).toBe(0);
     } finally {
       mounted.dispose();
     }
+  });
+
+  it("subscribes at once when the config read is rejected", async () => {
+    const fake = fakeRpc();
+    const mounted = mount(fake, {
+      config: async () => {
+        throw new Error("down");
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(fake.calls.subscribe).toBe(1));
+      expect(fake.inputs[0]).toEqual({ client: "gui" });
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  it("sends no unsubscribe when the host hands out a new client", async () => {
+    const first = fakeRpc();
+    const second = fakeRpc();
+    const [current, setCurrent] = createSignal(first);
+    const mounted = mount(first, { current });
+    try {
+      await vi.waitFor(() => expect(first.calls.subscribe).toBe(1));
+      setCurrent(second);
+      await vi.waitFor(() => expect(second.calls.subscribe).toBe(1));
+      // The new client may reach the same server, where a late unsubscribe would drop us.
+      expect(first.calls.unsubscribe + second.calls.unsubscribe).toBe(0);
+    } finally {
+      mounted.dispose();
+    }
+    expect(second.calls.unsubscribe).toBe(1);
   });
 
   it("unsubscribes on dispose", async () => {

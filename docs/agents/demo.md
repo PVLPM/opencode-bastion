@@ -1,23 +1,28 @@
 # README demos
 
-Four recorded assets show the real Agent Fleet and Resource Monitor UI. The
-sessions are synthetic; the cards, statuses, activity, costs, context, beams,
-lanes, charts and breakdowns are the production UI and model. Nothing in
-`src/` is demo-specific.
+Four recorded assets show Agent Fleet and Resource Monitor. The two TUI assets
+are current: the scripts below drive the real TUI. The two Desktop WebPs were
+recorded from the 0.2.2 Solid preview, which has been removed with the Solid
+GUI: no script on this branch regenerates them, and a Psychoscript-based
+Desktop demo is still needed. Nothing in `src/` is demo-specific.
 
-| Asset | Surface | Recorder |
-| --- | --- | --- |
-| `docs/images/agent-fleet.webp` | Desktop panel | `preview/record-demo.mjs` |
-| `docs/images/agent-fleet-tui.webp` | TUI session panel | `preview/record-tui-demo.mjs` |
-| `docs/images/resource-monitor.webp` | Desktop header and popover | `preview/record-resource-demo.mjs` |
-| `docs/images/resource-monitor-tui.webp` | TUI footer and details | `preview/record-tui-demo.mjs --mode rm` |
+| Asset                                   | Surface                                      | Recorder                                             |
+| --------------------------------------- | -------------------------------------------- | ---------------------------------------------------- |
+| `docs/images/agent-fleet.webp`          | Desktop panel (0.2.2 Solid GUI)              | none current; the 0.2.2 gallery is on `legacy-0.2.x` |
+| `docs/images/agent-fleet-tui.webp`      | TUI session panel                            | `preview/record-tui-demo.mjs`                        |
+| `docs/images/resource-monitor.webp`     | Desktop header and popover (0.2.2 Solid GUI) | none current; the 0.2.2 gallery is on `legacy-0.2.x` |
+| `docs/images/resource-monitor-tui.webp` | TUI footer and details                       | `preview/record-tui-demo.mjs --mode rm`              |
 
-The Desktop scenes exist only in the preview (`?demo=1` and `?demo=resource`).
 The TUI recordings run an isolated OpenCode against a local mock model and the
 built plugin from this worktree; the Resource Monitor window replays a real
 collector snapshot, so its rows and charts are real recorded data, not live.
 
 ## Desktop recording
+
+> **Legacy.** The Desktop scenes existed only in the Solid preview gallery,
+> which is gone. This section describes the 0.2.2 pipeline kept on `legacy-0.2.x`
+> (tag `v0.2.2`); a Psychoscript-based demo has to be designed before the two
+> Desktop WebPs can be re-recorded. Do not treat these commands as current.
 
 Prerequisites:
 
@@ -42,23 +47,23 @@ or an encoder failure.
 
 ### Storyboard
 
-| Approx. | State |
-| --- | --- |
-| 0 s | Orchestrator alone, planning |
-| 2.3 s | Explorer appears; delegation beam |
-| 3.7 s | Designer appears |
-| 5.0 s | Fixer appears |
-| 6.3 s | Oracle appears |
-| 7.6 s | Validator appears; five parallel children |
-| 8.7 s | Explorer returns |
-| 9–12 s | Designer enters Needs you (permission) |
-| 11–13 s | Oracle fails with `provider error` |
-| 13–15 s | Designer resumes; Oracle retries |
-| 18.9 s | Fixer receives a follow-up execution |
-| 20.5–22.4 s | Validator and the Fixer follow-up return |
-| 26.9 s | Final verification ends; every card is Done |
-| 27.4–29.6 s | Orchestrator details expand, then collapse |
-| ~31 s | Final state, then loop |
+| Approx.     | State                                       |
+| ----------- | ------------------------------------------- |
+| 0 s         | Orchestrator alone, planning                |
+| 2.3 s       | Explorer appears; delegation beam           |
+| 3.7 s       | Designer appears                            |
+| 5.0 s       | Fixer appears                               |
+| 6.3 s       | Oracle appears                              |
+| 7.6 s       | Validator appears; five parallel children   |
+| 8.7 s       | Explorer returns                            |
+| 9–12 s      | Designer enters Needs you (permission)      |
+| 11–13 s     | Oracle fails with `provider error`          |
+| 13–15 s     | Designer resumes; Oracle retries            |
+| 18.9 s      | Fixer receives a follow-up execution        |
+| 20.5–22.4 s | Validator and the Fixer follow-up return    |
+| 26.9 s      | Final verification ends; every card is Done |
+| 27.4–29.6 s | Orchestrator details expand, then collapse  |
+| ~31 s       | Final state, then loop                      |
 
 The panel opens in Detail, as it does for a user. At 8.6 s, once all five
 children exist, the recording picks Fit; the whole session then maps onto the
@@ -197,14 +202,14 @@ encoder fails.
 
 ### Storyboard
 
-| Approx. | State |
-| --- | --- |
-| 0–0.2 s | Routed session with the four seeded agents |
-| 0.2–0.9 s | Palette opens, `open Agent` filters to Bastion |
-| ~1 s | Agent Fleet panel opens |
-| 1.5–6 s | Explorer, Designer and Fixer run again; rows show running and `+N` |
-| 4–9 s | Each revision writes a file and finishes; rows move to Finished |
-| 9 s–end | Final state; Lanes keep the execution blocks |
+| Approx.   | State                                                              |
+| --------- | ------------------------------------------------------------------ |
+| 0–0.2 s   | Routed session with the four seeded agents                         |
+| 0.2–0.9 s | Palette opens, `open Agent` filters to Bastion                     |
+| ~1 s      | Agent Fleet panel opens                                            |
+| 1.5–6 s   | Explorer, Designer and Fixer run again; rows show running and `+N` |
+| 4–9 s     | Each revision writes a file and finishes; rows move to Finished    |
+| 9 s–end   | Final state; Lanes keep the execution blocks                       |
 
 The panel shows the production TUI rows: header, orchestrator, active agents,
 `Finished (n)`, and the Lanes with each agent's blocks. The header, section

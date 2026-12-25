@@ -12,6 +12,7 @@ import type {
   SessionMessageAssistant,
   SessionMessageAssistantTool,
   SessionMessageCompactionCompleted,
+  SessionMessageCompactionFailed,
   SessionMessageCompactionRunning,
   SessionMessageIdle,
   SessionMessageSynthetic,
@@ -78,6 +79,7 @@ export interface AssistantValues {
   id?: string;
   created?: number;
   completed?: number;
+  agent?: string;
   content?: SessionMessageAssistant["content"];
   model?: ModelRef;
   tokens?: TokenUsageInfo;
@@ -93,7 +95,7 @@ export function makeAssistant(values: AssistantValues = {}): SessionMessageAssis
     id: values.id ?? "msg-assistant",
     time,
     type: "assistant",
-    agent: "orchestrator",
+    agent: values.agent ?? "orchestrator",
     model: values.model ?? { id: "claude", providerID: "anthropic" },
     content: values.content ?? [],
   };
@@ -200,6 +202,22 @@ export function makeCompactionCompleted(
   return message;
 }
 
+export function makeCompactionFailed(
+  values: { id?: string; created?: number; tokens?: TokenUsageInfo; cost?: number } = {},
+): SessionMessageCompactionFailed {
+  const message: SessionMessageCompactionFailed = {
+    type: "compaction",
+    id: values.id ?? "msg-compaction-failed",
+    time: { created: values.created ?? 0 },
+    status: "failed",
+    reason: "auto",
+    error: makeError("compaction failed"),
+  };
+  if (values.tokens !== undefined) message.tokens = values.tokens;
+  if (values.cost !== undefined) message.cost = values.cost;
+  return message;
+}
+
 export interface UserValues {
   readonly displayText?: string;
   readonly files?: readonly PromptFileAttachment[];
@@ -246,17 +264,22 @@ export function makeSynthetic(values: SyntheticValues = {}): SessionMessageSynth
 export interface AgentValues {
   id?: string;
   name?: string;
+  mode?: AgentInfo["mode"];
+  hidden?: boolean;
+  model?: ModelRef;
 }
 
 export function makeAgent(values: AgentValues = {}): AgentInfo {
-  return {
+  const agent: AgentInfo = {
     id: values.id ?? "build",
     name: values.name ?? "build",
     request: { settings: {}, headers: {}, body: {} },
-    mode: "primary",
-    hidden: false,
+    mode: values.mode ?? "primary",
+    hidden: values.hidden ?? false,
     permissions: [],
   };
+  if (values.model !== undefined) agent.model = values.model;
+  return agent;
 }
 
 export function makeError(

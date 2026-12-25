@@ -1,0 +1,369 @@
+import { createRequire } from "node:module";
+import { describe, expect, it } from "vitest";
+
+// The Psychoscript plugin folder is plain CommonJS, loaded by the host's Rune runtime rather than
+// by a bundler, so the tests load its modules the same way in plain Node.
+const require = createRequire(import.meta.url);
+
+type BastionJson =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly BastionJson[]
+  | { readonly [key: string]: BastionJson };
+
+type Settings = Readonly<{ agentFleet: boolean; resourceMonitor: boolean }>;
+type Patch = { agentFleet?: boolean; resourceMonitor?: boolean };
+
+interface Transport {
+  readonly get: () => Promise<BastionJson | undefined>;
+  readonly set: (patch: Patch) => Promise<BastionJson | undefined>;
+}
+
+interface SettingsModel {
+  readonly values: () => Settings;
+  readonly loading: () => boolean;
+  // The settings page disables both switches until this is true: only a read makes a switch's
+  // position the server's.
+  readonly committed: () => boolean;
+  readonly readFailed: () => boolean;
+  readonly load: () => Promise<void>;
+  readonly set: (id: string, on: boolean) => Promise<void>;
+  readonly apply: (settings: BastionJson | undefined) => void;
+}
+
+interface SettingsModule {
+  readonly DEFAULT_SETTINGS: Settings;
+  readonly createSettingsView: (
+    transport: Transport,
+    notify: () => void,
+    log?: (message: string, cause: unknown) => void,
+  ) => SettingsModel;
+  readonly parseSettings: (value: BastionJson | undefined) => Settings;
+}
+
+// SAFETY: gui/lib/settings.js is plain CommonJS, so a runtime require is the only loader; the
+// declared shape repeats its module.exports and is checked against behavior by these tests.
+const settings = require("../../gui/lib/settings.js") as SettingsModule;
+
+const BOTH_ON: Settings = { agentFleet: true, resourceMonitor: true };
+
+const settingsCases: ReadonlyArray<readonly [BastionJson | undefined, Settings]> = [
+  [undefined, BOTH_ON],
+  [null, BOTH_ON],
+  ["on", BOTH_ON],
+  [{}, BOTH_ON],
+  [{ agentFleet: false }, { agentFleet: false, resourceMonitor: true }],
+  [
+    { agentFleet: "no", resourceMonitor: false },
+    { agentFleet: true, resourceMonitor: false },
+  ],
+  [
+    { agentFleet: false, extra: 1 },
+    { agentFleet: false, resourceMonitor: true },
+  ],
+];
+
+describe("parseSettings", () => {
+  it.each(settingsCases)("parses %j", (value, expected) => {
+    expect(settings.parseSettings(value)).toEqual(expected);
+  });
+});
+
+interface Recorder {
+  readonly notified: () => number;
+}
+
+function recorder(): Recorder & { notify: () => void } {
+  let count = 0;
+  return {
+    notified: () => count,
+    notify: () => {
+      count += 1;
+    },
+  };
+}
+
+interface LogLines {
+  readonly lines: () => ReadonlyArray<string>;
+}
+
+function logRecorder(): LogLines & { log: (message: string, cause: unknown) => void } {
+  const lines: string[] = [];
+  return {
+    lines: () => lines,
+    log: (message) => {
+      lines.push(message);
+    },
+  };
+}
+
+function answeringTransport(stored: Settings, broken = false) {
+  const writes: Patch[] = [];
+  return {
+    writes,
+    get: async (): Promise<BastionJson> => {
+      if (broken) throw new Error("the server did not answer");
+      return stored;
+    },
+    set: async (patch: Patch): Promise<BastionJson> => {
+      writes.push(patch);
+      if (broken) throw new Error("the server did not answer");
+      return { ...stored, ...patch };
+    },
+  };
+}
+
+/** The first read fails, the next one answers: the cold start the second read covers. */
+function recoveringTransport(stored: Settings) {
+  let attempts = 0;
+  return {
+    attempts: () => attempts,
+    get: async (): Promise<BastionJson> => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("the server did not answer");
+      return stored;
+    },
+    set: async (patch: Patch): Promise<BastionJson> => ({ ...stored, ...patch }),
+  };
+}
+
+/** Holds a write's answer open, so a change from another client can land while it is in flight. */
+function pendingWriteTransport(stored: Settings, answer: Settings) {
+  const writes: Patch[] = [];
+  let settle: (value: BastionJson) => void = () => undefined;
+  return {
+    writes,
+    release: () => settle(answer),
+    get: async (): Promise<BastionJson> => stored,
+    set: (patch: Patch): Promise<BastionJson> => {
+      writes.push(patch);
+      return new Promise<BastionJson>((resolve) => {
+        settle = resolve;
+      });
+    },
+  };
+}
+
+/** Holds a read's answer open, so a change from another client can land while it is in flight. */
+function pendingReadTransport(answer: Settings) {
+  let settle: (value: BastionJson) => void = () => undefined;
+  return {
+    release: () => settle(answer),
+    get: (): Promise<BastionJson> =>
+      new Promise<BastionJson>((resolve) => {
+        settle = resolve;
+      }),
+    set: async (patch: Patch): Promise<BastionJson> => ({ ...answer, ...patch }),
+  };
+}
+
+/** Answers the first read, then holds the next one, so a write can confirm while it is in flight. */
+function pendingLaterReadTransport(stored: Settings) {
+  let settle: (value: BastionJson) => void = () => undefined;
+  let reads = 0;
+  return {
+    release: () => settle(stored),
+    get: (): Promise<BastionJson> => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve(stored);
+      return new Promise<BastionJson>((resolve) => {
+        settle = resolve;
+      });
+    },
+    set: async (patch: Patch): Promise<BastionJson> => ({ ...stored, ...patch }),
+  };
+}
+
+describe("createSettingsView", () => {
+  it("starts on the defaults, loading, and not committed", () => {
+    const log = recorder();
+    const view = settings.createSettingsView(answeringTransport(BOTH_ON), log.notify);
+    expect(view.values()).toEqual(settings.DEFAULT_SETTINGS);
+    expect(view.loading()).toBe(true);
+    expect(view.committed()).toBe(false);
+    expect(view.readFailed()).toBe(false);
+  });
+
+  it("takes the server's settings once and commits the switches", async () => {
+    const log = recorder();
+    const transport = answeringTransport({ agentFleet: false, resourceMonitor: true });
+    const view = settings.createSettingsView(transport, log.notify);
+    await view.load();
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
+    expect(view.loading()).toBe(false);
+    expect(view.committed()).toBe(true);
+    expect(log.notified()).toBeGreaterThan(0);
+  });
+
+  it("leaves the switches un-committed and disabled when the first read fails", async () => {
+    const log = recorder();
+    const lines = logRecorder();
+    const view = settings.createSettingsView(
+      answeringTransport(BOTH_ON, true),
+      log.notify,
+      lines.log,
+    );
+    await view.load();
+    // Committed false is what the page turns into two disabled switches: nothing is shown as the
+    // server's state, and no edit can carry a value nobody read.
+    expect(view.committed()).toBe(false);
+    expect(view.loading()).toBe(false);
+    // A failed read is not a failed save.
+    expect(view.readFailed()).toBe(true);
+    expect(view.values()).toEqual(settings.DEFAULT_SETTINGS);
+    expect(lines.lines()).toHaveLength(1);
+  });
+
+  it("retries a failed read on the next load, and logs the failure once", async () => {
+    const log = recorder();
+    const lines = logRecorder();
+    const transport = recoveringTransport({ agentFleet: false, resourceMonitor: true });
+    const view = settings.createSettingsView(transport, log.notify, lines.log);
+
+    await view.load();
+    expect(view.readFailed()).toBe(true);
+    expect(view.committed()).toBe(false);
+
+    await view.load();
+    expect(transport.attempts()).toBe(2);
+    expect(view.readFailed()).toBe(false);
+    expect(view.committed()).toBe(true);
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
+    // Once, not once per attempt.
+    expect(lines.lines()).toHaveLength(1);
+  });
+
+  it("declines a write before a read has committed the switches", async () => {
+    const log = recorder();
+    const transport = answeringTransport(BOTH_ON, true);
+    const view = settings.createSettingsView(transport, log.notify);
+    await view.load();
+    await view.set("agentFleet", false);
+    expect(transport.writes).toEqual([]);
+    expect(view.values()).toEqual(BOTH_ON);
+  });
+
+  it("writes only the named module and moves the switch on the announcement", async () => {
+    const log = recorder();
+    const transport = answeringTransport({ agentFleet: true, resourceMonitor: false });
+    const view = settings.createSettingsView(transport, log.notify);
+    await view.load();
+
+    await view.set("agentFleet", false);
+    expect(transport.writes).toEqual([{ agentFleet: false }]);
+    // The set answer is not the announcement: even an answer echoing the patch changes nothing.
+    expect(view.values()).toEqual({ agentFleet: true, resourceMonitor: false });
+
+    view.apply({ agentFleet: false, resourceMonitor: false });
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
+  });
+
+  it("ignores an unknown module and a value that is not a boolean", async () => {
+    const log = recorder();
+    const transport = answeringTransport(BOTH_ON);
+    const view = settings.createSettingsView(transport, log.notify);
+    await view.load();
+    await view.set("resourceMonitors", false);
+    await view.set("agentFleet", "off" as unknown as boolean);
+    expect(transport.writes).toEqual([]);
+    expect(view.values()).toEqual(BOTH_ON);
+  });
+
+  it("runs two quick toggles one at a time, so neither overwrites the other", async () => {
+    const log = recorder();
+    const patches: Patch[] = [];
+    const releases: Array<() => void> = [];
+    // The server merges each patch onto what it stored, and answers with the full settings.
+    let stored: Settings = BOTH_ON;
+    const view = settings.createSettingsView(
+      {
+        get: async () => stored,
+        set: (patch) =>
+          new Promise((resolve) => {
+            patches.push(patch);
+            releases.push(() => {
+              stored = { ...stored, ...patch };
+              resolve(stored);
+            });
+          }),
+      },
+      log.notify,
+    );
+    await view.load();
+
+    const first = view.set("agentFleet", false);
+    const second = view.set("resourceMonitor", false);
+    await Promise.resolve();
+    // The second write waits for the first: only one patch has reached the server.
+    expect(patches).toEqual([{ agentFleet: false }]);
+
+    releases.shift()?.();
+    await first;
+    await Promise.resolve();
+    expect(patches).toEqual([{ agentFleet: false }, { resourceMonitor: false }]);
+
+    releases.shift()?.();
+    await second;
+    // Neither answer moves either switch; the server's announcements do.
+    expect(view.values()).toEqual(BOTH_ON);
+    view.apply({ agentFleet: false, resourceMonitor: false });
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
+  });
+
+  it("does not mask a change another client made while a write was in flight", async () => {
+    const log = recorder();
+    const transport = pendingWriteTransport(BOTH_ON, { agentFleet: false, resourceMonitor: true });
+    const view = settings.createSettingsView(transport, log.notify);
+    await view.load();
+
+    const write = view.set("agentFleet", false);
+    await Promise.resolve();
+    expect(transport.writes).toEqual([{ agentFleet: false }]);
+
+    // Another client's announcement lands while this write waits; the later set answer cannot
+    // overwrite it.
+    view.apply({ agentFleet: false, resourceMonitor: false });
+    transport.release();
+    await write;
+
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
+  });
+
+  it("does not mask a change another client made while a read was in flight", async () => {
+    const log = recorder();
+    // The read's answer was computed before the other client's change, so it is the stale one.
+    const transport = pendingReadTransport(BOTH_ON);
+    const view = settings.createSettingsView(transport, log.notify);
+
+    const read = view.load();
+    view.apply({ agentFleet: false, resourceMonitor: false });
+    transport.release();
+    await read;
+
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: false });
+    expect(view.committed()).toBe(true);
+  });
+
+  // A write answer invalidates an older read snapshot, but only an announcement supplies the value.
+  it("keeps the announced value when a read in flight answers after a write", async () => {
+    const log = recorder();
+    const transport = pendingLaterReadTransport(BOTH_ON);
+    const view = settings.createSettingsView(transport, log.notify);
+    await view.load();
+
+    const read = view.load();
+    const write = view.set("agentFleet", false);
+    await write;
+    expect(view.values()).toEqual(BOTH_ON);
+
+    transport.release();
+    await read;
+    expect(view.values()).toEqual(BOTH_ON);
+    expect(view.committed()).toBe(true);
+
+    view.apply({ agentFleet: false, resourceMonitor: true });
+    expect(view.values()).toEqual({ agentFleet: false, resourceMonitor: true });
+  });
+});

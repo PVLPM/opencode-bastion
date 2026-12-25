@@ -36,7 +36,7 @@ export function firstLine(text: string | undefined): string | undefined {
 
 function basename(path: string): string {
   const parts = path.split(/[\\/]/u).filter((part) => part !== "");
-  return parts.at(-1) ?? path;
+  return parts[parts.length - 1] ?? path;
 }
 
 function urlHost(value: string | undefined): string | undefined {
@@ -226,7 +226,7 @@ export function deriveActivity(
 
   // A running agent between live parts is still working; the host's own view says
   // the same. A finished part must not keep claiming its old activity.
-  const part = assistant.content.at(-1);
+  const part = assistant.content[assistant.content.length - 1];
   if (part === undefined) return "Working…";
   if (part.type === "tool") return toolActivity(part) ?? "Working…";
   if (part.type === "reasoning") {

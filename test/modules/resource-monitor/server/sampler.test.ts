@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { LEASE_MS, SAMPLE_INTERVAL_MS } from "../../../../src/modules/resource-monitor/model/lease";
+import { SAMPLE_INTERVAL_MS } from "../../../../src/modules/resource-monitor/model/lease";
 import { createSampler } from "../../../../src/modules/resource-monitor/server/sampler";
 import type { GroupId, ResourceSample } from "../../../../src/modules/resource-monitor/model/types";
 import { processRow, rawSnapshot } from "../fixtures";
@@ -9,16 +9,19 @@ function harness() {
   let now = 1_000_000;
   let run: (() => void) | undefined;
   let scheduled = 0;
+  let cost = 0;
   const emit = vi.fn<(sample: ResourceSample) => void>();
   const sampler = createSampler({
-    collect: () => rawSnapshot([processRow({ pid: 1 })], {}, now),
+    collect: () => {
+      now += cost;
+      return rawSnapshot([processRow({ pid: 1 })], {}, now);
+    },
     attribute: () => ({
       groups: new Map<string, GroupId>([["1:1700000000000", "opencode"]]),
       names: new Map(),
       remote: [],
     }),
     cores: () => 8,
-    now: () => now,
     schedule: (tick) => {
       run = tick;
       scheduled += 1;
@@ -34,6 +37,9 @@ function harness() {
     emit,
     scheduled: () => scheduled,
     tick: () => run?.(),
+    slowCollects: (ms: number) => {
+      cost = ms;
+    },
     advance: (ms: number) => {
       now += ms;
     },
@@ -63,13 +69,48 @@ describe("sampler", () => {
     expect(h.sampler.latest()).toBeUndefined();
   });
 
-  it("drops a silent client after the lease and stops at zero", () => {
+  it("drops a silent client after three unanswered samples and stops the timer", () => {
     const h = harness();
     h.sampler.subscribe("gui");
-    h.advance(LEASE_MS + 1);
+    for (let index = 0; index < 3; index += 1) {
+      h.advance(SAMPLE_INTERVAL_MS);
+      h.tick();
+    }
+    expect(h.sampler.clients()).toBe(1);
+    h.advance(SAMPLE_INTERVAL_MS);
     h.tick();
     expect(h.sampler.clients()).toBe(0);
-    expect(h.emit).not.toHaveBeenCalled();
+    expect(h.emit).toHaveBeenCalledTimes(3);
+    h.tick();
+    expect(h.emit).toHaveBeenCalledTimes(3);
+  });
+
+  // A stall (a blocked loop, a slow collect, a suspended machine) emits nothing, so it may not
+  // count against a client that is still there.
+  it("keeps the client and its history across slow collects and clock gaps", () => {
+    const h = harness();
+    h.sampler.subscribe("gui");
+    h.slowCollects(2_500);
+    for (const gap of [SAMPLE_INTERVAL_MS, 60_000, 60_000]) {
+      h.advance(gap);
+      h.tick();
+      h.sampler.ack("gui");
+    }
+    h.advance(60_000);
+    h.tick();
+    expect(h.sampler.clients()).toBe(1);
+    expect(h.sampler.current()).toHaveLength(4);
+  });
+
+  it.each(["ack", "subscribe"] as const)("counts again from zero after %s", (renewal) => {
+    const h = harness();
+    h.sampler.subscribe("gui");
+    for (let index = 0; index < 8; index += 1) {
+      h.tick();
+      if (index % 3 === 2) h.sampler[renewal]("gui");
+    }
+    expect(h.sampler.clients()).toBe(1);
+    expect(h.emit).toHaveBeenCalledTimes(8);
   });
 
   it("stops sampling and logs once when a tick throws", () => {
@@ -87,7 +128,6 @@ describe("sampler", () => {
       attribute: () => ({ groups: new Map(), names: new Map(), remote: [] }),
       cores: () => 8,
       emit,
-      now: () => now,
       schedule: (tick) => {
         run = tick;
         return () => {
@@ -123,7 +163,6 @@ describe("sampler", () => {
       }),
       cores: () => 8,
       emit,
-      now: () => now,
       schedule: (tick) => {
         run = tick;
         return () => {

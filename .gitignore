@@ -1,5 +1,8 @@
 node_modules/
 dist/
+types/generated/
+gui/lib/model.bundle.js
+gui/lib/model.bundle.d.ts
 coverage/
 *.log
 *.tgz
@@ -9,6 +12,5 @@ coverage/
 .omo/
 .slim/
 docs/superpowers/
-preview/fonts/
 preview/.screens/
 /package-artifacts/

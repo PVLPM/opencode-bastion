@@ -6,8 +6,10 @@ import {
   formatMemory,
   formatSystem,
   memoryPeakLabel,
+  memoryPeakValue,
   memorySeries,
   peakLabel,
+  peakValue,
   seriesPeak,
   sparkline,
   splitPid,
@@ -103,6 +105,11 @@ describe("peakLabel", () => {
     expect(peakLabel([2, 6.25, undefined])).toBe("peak 6.3%");
     expect(peakLabel([])).toBe("peak 0%");
   });
+
+  it("offers the value alone for a scale that labels only the number", () => {
+    expect(peakValue([2, 6.25, undefined])).toBe("6.3%");
+    expect(peakValue([])).toBe("0%");
+  });
 });
 
 describe("memorySeries and memoryPeakLabel", () => {
@@ -121,7 +128,9 @@ describe("memorySeries and memoryPeakLabel", () => {
     ];
     expect(memorySeries(history)).toEqual([512 * 1024 * 1024, 1024 ** 3]);
     expect(memoryPeakLabel(memorySeries(history))).toBe("peak 1.0 GB");
+    expect(memoryPeakValue(memorySeries(history))).toBe("1.0 GB");
     expect(memoryPeakLabel([])).toBe("peak 0 B");
+    expect(memoryPeakValue([])).toBe("0 B");
   });
 });
 

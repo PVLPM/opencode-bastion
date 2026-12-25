@@ -1,7 +1,7 @@
 {
   "reporters": ["consoleFull"],
-  "format": ["typescript", "tsx", "css"],
-  "ignore": ["**/dist/**", "**/node_modules/**"],
+  "format": ["typescript", "tsx", "javascript", "css"],
+  "ignore": ["**/dist/**", "**/node_modules/**", "gui/lib/model.bundle.js"],
   "threshold": 0,
   "absolute": true
 }

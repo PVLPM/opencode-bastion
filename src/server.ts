@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 
+import { priceTable } from "./modules/agent-fleet/data/prices";
 import { createCollector } from "./modules/resource-monitor/collect";
 import { listListeners } from "./modules/resource-monitor/collect/ports";
 import {
@@ -52,6 +53,19 @@ export default Plugin.define({
         // SAFETY: RPC input crosses the wire as JSON; parseResourceClient validates its shape.
         resource.current()?.unsubscribe(clientOf(input as StoredValue | undefined));
         return {};
+      },
+      "prices.table": async (input, context) => {
+        try {
+          // SAFETY: the host validates the input against BastionRpc's schema before a handler runs.
+          return { table: await priceTable((input as { readonly providers: string[] }).providers) };
+        } catch (cause) {
+          log("agent fleet: models.dev price table unavailable", cause);
+          return context.error(
+            "prices.unavailable",
+            "models.dev did not answer with a price table",
+            {},
+          );
+        }
       },
     });
     const host = createModuleHost(

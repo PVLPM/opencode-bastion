@@ -1,7 +1,7 @@
 import type { Attribution } from "../model/attribution";
 import { deriveSample } from "../model/derive";
 import { appendSample } from "../model/history";
-import { LEASE_MS, SAMPLE_INTERVAL_MS } from "../model/lease";
+import { MISSED_SAMPLES, SAMPLE_INTERVAL_MS } from "../model/lease";
 import type { RawSnapshot, ResourceSample } from "../model/types";
 
 export interface SamplerOptions {
@@ -9,7 +9,6 @@ export interface SamplerOptions {
   readonly attribute: (snapshot: RawSnapshot) => Attribution;
   readonly cores: () => number;
   readonly emit: (sample: ResourceSample) => void;
-  readonly now: () => number;
   readonly schedule: (tick: () => void, everyMs: number) => () => void;
   readonly log: (message: string, cause: unknown) => void;
 }
@@ -27,6 +26,7 @@ export interface Sampler {
 }
 
 export function createSampler(options: SamplerOptions): Sampler {
+  /** Each client's emitted samples still unacknowledged. */
   const clients = new Map<string, number>();
   let history: readonly ResourceSample[] = [];
   let latest: ResourceSample | undefined;
@@ -44,9 +44,8 @@ export function createSampler(options: SamplerOptions): Sampler {
 
   const tick = (): void => {
     try {
-      const at = options.now();
-      for (const [client, seen] of clients) {
-        if (at - seen > LEASE_MS) clients.delete(client);
+      for (const [client, missed] of clients) {
+        if (missed >= MISSED_SAMPLES) clients.delete(client);
       }
       if (clients.size === 0) {
         stop();
@@ -59,6 +58,7 @@ export function createSampler(options: SamplerOptions): Sampler {
       previous = snapshot;
       history = appendSample(history, sample);
       latest = sample;
+      for (const [client, missed] of clients) clients.set(client, missed + 1);
       options.emit(sample);
     } catch (cause) {
       // A failed OS read must stop this module only, never the host's event loop.
@@ -71,13 +71,13 @@ export function createSampler(options: SamplerOptions): Sampler {
   return {
     subscribe(client, baseline) {
       if (disposed) return;
-      clients.set(client, options.now());
+      clients.set(client, 0);
       if (stopTimer !== undefined) return;
       previous = baseline ?? options.collect();
       stopTimer = options.schedule(tick, SAMPLE_INTERVAL_MS);
     },
     ack(client) {
-      if (clients.has(client)) clients.set(client, options.now());
+      if (clients.has(client)) clients.set(client, 0);
     },
     unsubscribe(client) {
       clients.delete(client);

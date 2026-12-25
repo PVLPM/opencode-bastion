@@ -13,6 +13,7 @@ import {
   parsePriceTable,
   priceSession,
   resolveTariff,
+  tariffProviders,
   usageCost,
   usageRecords,
   type ModelTariff,
@@ -362,6 +363,87 @@ describe("resolveTariff", () => {
   });
 });
 
+describe("tariffProviders", () => {
+  /** The host record for a gateway route whose model resolves to another provider. */
+  const gateway = nativeModel({
+    providerID: "openrouter",
+    modelID: "claude-sonnet-4-5",
+    id: "claude-sonnet-4-5",
+    canonical: "anthropic",
+  });
+  const gatewayRef = ref("openrouter", "claude-sonnet-4-5");
+
+  const ROUTES: ReadonlyArray<{
+    readonly name: string;
+    readonly ref: ModelRef;
+    readonly native: ModelInfo | undefined;
+    readonly expected: readonly string[];
+  }> = [
+    {
+      name: "a route with no alias and no resolved provider",
+      ref: ref("openrouter", "claude-sonnet-4-5"),
+      native: undefined,
+      expected: ["openrouter"],
+    },
+    {
+      name: "a route whose record resolves to its own provider",
+      ref: ref("anthropic", "claude-x"),
+      native: nativeModel({
+        providerID: "anthropic",
+        modelID: "claude-x",
+        id: "claude-x",
+        canonical: "anthropic",
+      }),
+      expected: ["anthropic"],
+    },
+    {
+      name: "a route whose record resolves to none",
+      ref: gatewayRef,
+      native: nativeModel({
+        providerID: "openrouter",
+        modelID: "claude-sonnet-4-5",
+        id: "claude-sonnet-4-5",
+        canonical: "",
+      }),
+      expected: ["openrouter"],
+    },
+    {
+      name: "a gateway whose model resolves to a priced provider",
+      ref: gatewayRef,
+      native: gateway,
+      expected: ["openrouter", "anthropic"],
+    },
+    {
+      name: "an explicit billing alias",
+      ref: ref("claude-agent", "sonnet"),
+      native: nativeModel(),
+      expected: ["claude-agent", "anthropic"],
+    },
+  ];
+
+  it.each(ROUTES)("names every provider $name may be priced through", (row) => {
+    expect(tariffProviders(row.ref, row.native)).toStrictEqual(row.expected);
+  });
+
+  it("names every provider the route is then priced through", () => {
+    // The body a fetch would serve, pruned to exactly the ids the helper names: leave one out and the
+    // tariff below has nothing to read the route through.
+    const full: PriceTable = {
+      anthropic: { models: { "claude-sonnet-4-5": { cost: { input: 3, output: 15 } } } },
+    };
+    const pruned: PriceTable = {};
+    for (const providerID of tariffProviders(gatewayRef, gateway)) {
+      const entries = full[providerID];
+      if (entries !== undefined) pruned[providerID] = entries;
+    }
+
+    expect(resolveTariff({ table: pruned, ref: gatewayRef, native: gateway })).toStrictEqual({
+      base: { input: 3, output: 15 },
+      tiers: [],
+    });
+  });
+});
+
 describe("usageCost", () => {
   it("prices input, output, reasoning and cache buckets", () => {
     expect(
@@ -587,12 +669,12 @@ const sessionCases: readonly SessionCase[] = [
     expectedExtra: 0,
   },
   {
-    name: "treats an explicit free record as an estimated zero",
+    name: "reports a free model as an exact zero",
     base: 0,
     sessionTokens: makeTokens({ input: 100 }),
     records: [makeAssistant({ tokens: makeTokens({ input: 100 }), completed: 10 })],
     price: () => 0,
-    expected: { usd: 0, estimated: true },
+    expected: { usd: 0, estimated: false },
     expectedExtra: 0,
   },
   {
@@ -631,6 +713,49 @@ describe("priceSession", () => {
 
     expect(result.money).toStrictEqual(expected);
     if (expected !== undefined) expect(result.extra).toBe(expectedExtra);
+  });
+
+  it.each([
+    ["opencode-go", false],
+    ["opencode", false],
+    ["commandcode", false],
+    ["claude-agent", true],
+    ["openai", true],
+    // SuperGrok logins also report a covered request as zero, and publish no dollar meter.
+    ["xai", true],
+  ])("prices a zero-cost %s request, estimated: %s", (providerID, estimated) => {
+    const result = priceSession({
+      base: 0,
+      tokens: makeTokens({ input: 500 }),
+      records: usageRecords([
+        makeAssistant({
+          model: { providerID, id: "model" },
+          tokens: makeTokens({ input: 500 }),
+          cost: 0,
+          completed: 10,
+        }),
+      ]),
+      price: () => 0.5,
+    });
+    expect(result).toStrictEqual({ money: { usd: 0.5, estimated }, extra: 0.5 });
+  });
+
+  it("keeps the `~` when one session mixes a metered and a subscription provider", () => {
+    const row = (id: string, providerID: string) =>
+      makeAssistant({
+        id,
+        model: { providerID, id: "model" },
+        tokens: makeTokens({ input: 500 }),
+        cost: 0,
+        completed: 10,
+      });
+    const result = priceSession({
+      base: 0,
+      tokens: makeTokens({ input: 1_000 }),
+      records: usageRecords([row("msg-a", "opencode-go"), row("msg-b", "claude-agent")]),
+      price: () => 0.5,
+    });
+    expect(result).toStrictEqual({ money: { usd: 1, estimated: true }, extra: 1 });
   });
 
   it("passes compaction usage as aggregated", () => {

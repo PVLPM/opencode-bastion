@@ -1,48 +1,18 @@
 import { fileURLToPath } from "node:url";
-import solid from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
 
-// DOM tests must share one Solid instance between the test and the compiled
-// component; otherwise signals created in one copy are invisible to the other.
+// Tests mount a source inside createRoot and rely on effects running, so
+// solid-js must resolve to its client development build; Node would otherwise
+// pick the server build, where effects never run.
 const solidDev = fileURLToPath(new URL("./node_modules/solid-js/dist/dev.js", import.meta.url));
-const solidWebDev = fileURLToPath(
-  new URL("./node_modules/solid-js/web/dist/dev.js", import.meta.url),
-);
 
 export default defineConfig({
+  resolve: {
+    conditions: ["browser", "development"],
+    alias: [{ find: /^solid-js$/u, replacement: solidDev }],
+  },
   test: {
     passWithNoTests: true,
-    projects: [
-      {
-        resolve: {
-          conditions: ["browser", "development"],
-          alias: [
-            { find: /^solid-js$/u, replacement: solidDev },
-            { find: /^solid-js\/web$/u, replacement: solidWebDev },
-          ],
-        },
-        test: {
-          name: "model",
-          environment: "node",
-          include: ["test/**/*.test.ts"],
-        },
-      },
-      {
-        plugins: [solid()],
-        resolve: {
-          conditions: ["browser", "development"],
-          alias: [
-            { find: /^solid-js$/u, replacement: solidDev },
-            { find: /^solid-js\/web$/u, replacement: solidWebDev },
-          ],
-        },
-        test: {
-          name: "dom",
-          environment: "happy-dom",
-          include: ["test/**/*.test.tsx"],
-          server: { deps: { inline: [/solid-js/], external: [/solid-js/] } },
-        },
-      },
-    ],
+    include: ["test/**/*.test.ts"],
   },
 });

@@ -152,6 +152,26 @@ describe("deriveSample", () => {
     ]);
   });
 
+  it("orders rows by memory, then pid, whatever order they were discovered in", () => {
+    const processes = [
+      processRow({ pid: 4, ppid: 0, memory: 20 }),
+      processRow({ pid: 1, ppid: 0, memory: 10 }),
+      processRow({ pid: 3, ppid: 0, memory: 20 }),
+      processRow({ pid: 2, ppid: 0, memory: 30 }),
+    ];
+    const owners = attributionOf(processes.map((row) => [row.pid, "opencode"]));
+    for (const found of [processes, [...processes].reverse()]) {
+      const snapshot = rawSnapshot(found);
+      const sample = deriveSample(snapshot, snapshot, 1_000, 8, owners);
+      expect(sample.rows?.map((row) => row.label)).toEqual([
+        "node · pid 2",
+        "node · pid 3",
+        "node · pid 4",
+        "node · pid 1",
+      ]);
+    }
+  });
+
   it("keeps a larger child under its smaller parent, with siblings biggest first", () => {
     const snapshot = rawSnapshot([
       processRow({ pid: 1, ppid: 0, memory: 10 }),

@@ -2,6 +2,99 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## 0.3.0
+
+The Desktop half is now a Psychoscript plugin folder, `gui/`, for OpenCode
+Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI. In the TUI, agent
+rows have a new three-line layout, and costs and providers show differently.
+
+### Changed
+
+- **Psychoscript GUI.** The Desktop panel, pill, menu row, command and settings
+  page are plain CommonJS run by the host's Rune interpreter in `gui/`, against
+  host contract 1.22. The manifest declares `server-rpc` as its one capability,
+  for the settings and the models.dev price table it reads from the server. The
+  0.2.2 Solid GUI is kept on `legacy-0.2.x` (tag `v0.2.2`).
+- **Scoped history and session events.** Contract 1.22 syncs no messages, so a
+  window subscribes once to session events and keeps each transcript's paged
+  history in memory for the family on screen, released when its last window
+  closes. This is the GUI's only exception to reading the host store.
+- **Running mark.** The card's running Soft Radar now sweeps clockwise like
+  OpenCode's at one 1.8-second turn, drawn as a 14×14 canvas of 25 dots from the
+  wall clock so the host's idle frame pacing no longer stretches it; one shared
+  30 Hz wake redraws every running card while the panel is shown.
+- **Agent name.** A session without a chosen agent now shows the agent that
+  actually runs it, instead of "Unknown".
+- **Cost after a failed compaction.** A compaction that names no model is now
+  estimated (`~`) by the model OpenCode would run it on, so one failed
+  compaction no longer hides the card's cost and the family total.
+- **Clearer costs.** A free model shows `$0.00` instead of `~$0.00`. Usage
+  that OpenCode Zen, OpenCode Go or CommandCode counts in dollars has no `~`,
+  even when a plan covers it. `~` stays for subscriptions such as Claude or
+  ChatGPT, and hovering it explains it on Desktop and in the TUI (#6).
+- **Coding plans.** Plans such as Z.ai, Kimi or MiniMax show an API-price
+  equivalent with `~`, taken from the model maker's own price. They used to show
+  zero, as if they were free. A plan model with no known price shows no cost.
+- **Full TUI costs.** The TUI now prices a session's whole history, as Desktop
+  does. It used to count only the newest messages the terminal had loaded, so a
+  long session showed too little.
+- **TUI agent rows.** An agent now has the Desktop card's three lines: its name,
+  session and time with a status mark; the prompt, current action and changed
+  lines; the provider, model, tokens, cost and context use. Times and usage line
+  up on the right.
+- **Provider and model ID.** The TUI names each agent's provider, and a Desktop
+  card's details show the exact model ID (#6).
+- **Missing after a cold start.** Desktop could ask for the module settings before
+  the server had loaded Bastion, and then never showed it. It now asks again.
+- **Desktop in Resource Monitor.** Desktop is now listed when it did not start the
+  server itself, for example after it was closed and reopened.
+- **System memory on macOS.** Used memory read slightly low, because some free
+  pages were counted twice.
+- **Activity ticker.** A new activity slides in from below while the old line
+  leaves upward, as in 0.2.2.
+- **Rolling figures.** Changed digits of the token totals and the cost roll on
+  the cards and in the header.
+- **Arriving cards.** A new subagent's card slides in from the panel's right
+  edge to its line.
+- **Background work.** An agent whose turn ended with a background shell or
+  subagent still running now shows as running, not finished.
+- **CPU and RAM on a busy machine.** The monitor now recovers by itself after a
+  stall or a slow answer, instead of staying on dashes.
+- **CPU and RAM popup.** Hovering the readout previews the charts and groups;
+  clicking it, or pressing Enter on it, opens the popup whose groups expand. In
+  0.2.2 hover opened the popup itself.
+- **Agent Status pill, always in reach.** It shows for the routed session from
+  the main agent alone on, not only once it has subagents: `1 agent` before
+  anything is delegated, then the same count and most actionable state.
+- **Agent Lanes scrolling.** The wheel, trackpad and keys scroll the lanes; the
+  0.2.2 scrollbars and touch dragging are gone.
+- **Drawing errors stay local.** If Agent Lanes, the panel, the pill or the
+  Resource Monitor cannot draw a frame, only that part is lost and it retries by
+  itself, 1 to 30 seconds later. A render that runs past OpenCode's 250 ms limit
+  still stops the plugin until it is reloaded; no plugin can restart itself.
+
+### Compatibility
+
+- OpenCode Desktop asks once whether to enable the plugin.
+- OpenCode Desktop 2.6.4 and later, and the TUI; `@opencode/plugin` peer range
+  `>=2.6.4`.
+- On an older Desktop, pin the previous release: `opencode-bastion@0.2`.
+- A few 0.2.2 Desktop behaviors have no equivalent in contract 1.22. The
+  `DESIGN.md` table "Contract 1.22 gaps" records each one, what 0.2.2 did and
+  what the GUI does instead.
+
+### Known gaps
+
+- **Card motion.** Cards glide 240ms from their old row top to their new one and new cards
+  arrive with the 0.2.2 280ms rise/fade and 40ms stagger capped at 160ms, their wires moving
+  with them. A pure reorder with an unchanged row count — a card moving within the finished
+  group — is left to the host: the rows keep their keys and start no move of ours, so the
+  host's `ui.virtualList` slides its keyed rows itself (it can step and overshoot slightly
+  when a second reorder re-sorts the group mid-slide). Two further limits remain: contract 1.22 exposes no row height
+  measurement, so a reorder while a details block is open jumps, and rows outside the visible
+  range plus one screen jump; nothing animates on first open, a family change or reduced
+  motion. A move that drops focus does not restore it; see `DESIGN.md`, "Contract 1.22 gaps".
+
 ## 0.2.2
 
 ### Improved

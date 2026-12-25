@@ -17,6 +17,7 @@ import type {
   FleetSession,
 } from "../../../../src/modules/agent-fleet/data/fleet-source";
 import type { SessionDiffRange } from "../../../../src/modules/agent-fleet/data/fleet-view";
+import type { JobRef } from "../../../../src/modules/agent-fleet/model/background";
 import type { PriceTable } from "../../../../src/modules/agent-fleet/model/pricing";
 
 interface FakeSession {
@@ -125,6 +126,8 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     ),
   );
 
+  const [jobs, setJobs] = createSignal<readonly JobRef[]>([]);
+
   const failSessionSyncs = new Set(options.failSessionSyncOnce ?? []);
   const failMessageSyncs = new Set(options.failMessageSyncOnce ?? []);
   const failLoadMores = new Set<string>();
@@ -221,7 +224,9 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       .map((info) => info.id);
   }
 
-  const data: FleetData = {
+  const data: FleetData & { readonly job: { list(sessionID: string): readonly JobRef[] } } = {
+    // The host lists the running jobs of a session and of those below it.
+    job: { list: (sessionID) => jobs().filter((job) => rootOf(job.sessionID) === sessionID) },
     session: {
       get: (sessionID) => (isLoaded(sessionID) ? sessions()[sessionID] : undefined),
       missing: (sessionID) => deleted()[sessionID] === true,
@@ -481,6 +486,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       setPermissions((currentPermissions) => ({ ...currentPermissions, [sessionID]: [...list] })),
     setForms: (sessionID: string, list: readonly FormInfo[]) =>
       setForms((currentForms) => ({ ...currentForms, [sessionID]: [...list] })),
+    setJobs: (list: readonly JobRef[]) => setJobs([...list]),
     setAgents: (list: readonly AgentInfo[]) => setAgentsSignal([...list]),
     setModels: (list: readonly ModelInfo[]) => setModelsSignal([...list]),
     calls: {

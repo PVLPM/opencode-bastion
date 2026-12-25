@@ -2,12 +2,35 @@
 
 OpenCode Bastion should look like part of OpenCode Desktop: quiet, native, and
 honest about what it knows. This file records the visual rules the panel follows
-and the reasons behind them. `src/modules/agent-fleet/gui/styles.css`,
-`src/modules/agent-fleet/gui/*.tsx` and
-`src/modules/agent-fleet/gui/lane-geometry.ts` are the implementation of record;
-if this file and the code disagree, the code is current and this file must be
-updated in the same change. The Resource Monitor's
-`src/modules/resource-monitor/gui/*` follows the same rule.
+and the reasons behind them. The Psychoscript view in `gui/` is the current
+implementation; the CSS and DOM specifics below describe the 0.2.2 Solid GUI,
+kept on `legacy-0.2.x` (tag `v0.2.2`), where `src/modules/agent-fleet/gui/styles.css`,
+its `*.tsx` components and `lane-geometry.ts` were the implementation of record.
+If this file and the code disagree, the code is current and this file must be
+updated in the same change.
+
+## Contract 1.22 gaps
+
+The host API is contract 1.22 (`types/opencode/opencode.d.ts`). Some things the
+0.2.2 Solid GUI did through the DOM have no native equivalent, so `gui/` does
+them another way. This table is the record: one row per gap, what 0.2.2 did, the
+contract line that closes the door, and the substitute. Everything not listed
+here is a port of the same behavior, not a re-design.
+
+| Gap                                    | 0.2.2 behaviour                                                                                                                                                                                                                                                                   | Contract 1.22 evidence                                                                                                                                                                                                                                                          | Substitute in `gui/`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Focus and blur on panel nodes          | `onFocusIn`/`onFocusOut` opened the lane tip and the Resource Monitor popover, with `:focus-visible` CSS (`agent-lanes.tsx:161-162`, `header.tsx:151-152` at `v0.2.2`)                                                                                                            | Only the text field exposes focus (`Editor.Focus`/`Blur`/`Focused`/`FocusChanged`, `opencode.d.ts:851-858`); a node takes `focusable` (`:1189`) and the host draws its ring                                                                                                     | Lane blocks are `focusable`, and the lanes ancestor's `keys`/`onKey` move inspection; the readout is a focusable button box that opens its popover on Enter                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Dialog role                            | The Resource Monitor popover was `role="dialog" aria-label="Resource Monitor"` (`header.tsx:184`)                                                                                                                                                                                 | `Role` has no `"dialog"` (`opencode.d.ts:157`)                                                                                                                                                                                                                                  | The host owns the popover surface, its placement and its focus (`Popover.Open`/`Close`, `features/monitor.js`); the content is a labelled region (`monitor/view.js`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `aria-valuenow`/`min`/`max`            | The lanes resize handle was a separator carrying the range and the current height (`agent-lanes.tsx:423-425`)                                                                                                                                                                     | `Role` has no `"separator"` (`:157`), and `UiLayoutProps` carries no value props (`:905-976`)                                                                                                                                                                                   | A focusable `role: "group"` box whose label states the height and its range (`lanes.js`), moved by the lanes ancestor's keys (`lanes.js`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `aria-details`                         | A lane block pointed at its open tooltip with it (`agent-lanes.tsx:179`)                                                                                                                                                                                                          | `UiLayoutProps` offers only `label` and `help` (`:957-961`)                                                                                                                                                                                                                     | The block's label carries agent, text and status (`lanes.js`), and the tip opens from the window's inspection state rather than being linked by id                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Layout and text measurement            | `offsetLeft`/`offsetWidth`/`getBoundingClientRect` sized connectors, clipped labels and placed the tip (`agent-lanes.tsx:66`, `:368`; `lane-tip.tsx:34-38`)                                                                                                                       | The panel knows only its own `width`/`height` (`PanelProps`, `:9634-9636`), and even a virtual list takes an `estimatedRowHeight` (`:6938`)                                                                                                                                     | Fixed collapsed-card metrics for beams (`connections.js`), a 48-column estimate for tip text (`tip.js`), and a per-character estimate for the monitor's scale column (`monitor/view.js`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Scroll position setter                 | The lanes scroller was pinned by assigning `scrollLeft` (`agent-lanes.tsx:356`, `:375`)                                                                                                                                                                                           | A node reports `onScroll` (`:1204`) but offers no setter; only the virtual list takes `scrollToIndex` (`:6963`)                                                                                                                                                                 | The lanes are a canvas that scrolls itself: wheel, trackpad and keys move its own offsets, labels and axis are pinned by them, and it opens at now. It has no scrollbar and no touch drag. The card list keeps the host's scroll, so "needs you" focuses a waiting card but cannot bring one that is out of view into it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Clip masks                             | An SVG `<mask>` wiped the handoff draw-in, and CSS `clip-path` hid the rolling money reel (`agent-lanes.tsx:594-629`; `styles.css:620-642`)                                                                                                                                       | A node clips only its own box: `clip?: boolean \| number` (`:1175-1176`)                                                                                                                                                                                                        | The lane label's own width is clamped to its block (`Math.min(block.labelWidth, w)`) and the text truncates (`lanes.js`); there is no animated mask, so draw-in uses the contract's enter/exit tokens. The rolling digits need no mask: each digit is its own box with `clip`, and its strip passes inside it (`rolling.js`) |
+| Closed card details                    | The details stayed mounted while closed, marked `inert` and `aria-hidden` (`agent-card.tsx:259-260`)                                                                                                                                                                              | No `inert` or `aria-hidden` prop exists (`UiLayoutProps`, `:905-976`)                                                                                                                                                                                                           | Details content is built only while the open/close progress is above zero; a closed mount keeps zero height, clips and holds no children (`card.js`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `aria-controls` on the card disclosure | The details chevron set `aria-expanded` and `aria-controls` to the details block's id (`agent-card.tsx:242-243`, `:263` at `v0.2.2`)                                                                                                                                              | A node has no element id or controls relation: `UiNode` is opaque (`:336-338`), `UiLayoutProps` carries neither (`:905-976`), `key` is identity among siblings (`:906-907`), a frame has no `expanded` state, and a button's only disclosure state is `expanded` (`:3447-3450`) | The disclosure is a 24×24 `ui.frame` with `role: "button"`, a hover-only fill (never the icon button's pressed square) and a Show/Hide label naming the card (`card.js`); because a frame cannot report `expanded`, the label carries the open state while the chevron rotates 180°. The details block follows `fleet.details`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Card move and arrival motion           | A keyed list's cards glided between places: 240ms move, arrivals 280ms ease-out with a 40ms stagger capped at 160ms (`flip.ts:7-20`, `:94-105`), the wires gliding along (`styles.css:268-273`), and a move that left focus on `body` refocused the card (`flip.ts:54`, `:69-70`) | A box animates its own bounds changes (`layout?: boolean`, `:1273-1277`) and matched geometry (`matched`, `:1278-1287`), but the timing is the host's, and the panel cannot measure card offsets (`PanelProps` gives only its own width/height, `:9634-9636`)                   | 0.3.0 derives collapsed row tops from card metrics, keeps previous tops and runs keyed frame-loop moves (240ms, cubic-bezier(0.77,0,0.175,1)) and arrivals (280ms ease-out, 40ms stagger capped at 160ms) as offset/opacity on rows. A move is vertical and carries its wire; an arriving card slides in from the pane's right edge with a fade, clipped by the list's frame so nothing scrolls sideways, while its wire stays on the rail and fades in with it (0.2.2 rose the card in place); a pure reorder with an unchanged row count (a card moving inside the finished group) starts no move of ours and keeps the rows' keys: the host's `ui.virtualList` keeps its old row tops for a moment after such a reorder and slides the keyed rows itself, so an offset of ours on the new tops would throw the cards the wrong way; the host's own slide runs in its place and can step and overshoot when a second reorder re-sorts the group mid-slide; open-details rows are unmeasured so those changes jump. No motion on first open, family change or reduced motion; interrupted moves continue; rows outside view plus one screen jump. layout/enter off, exit fade stays; focus not restored. |
+| Popover open state                     | The readout and the group rows carried `aria-expanded` (`header.tsx:166`, `:228`)                                                                                                                                                                                                 | A frame has no pressed/expanded; `selected` is the state a box reports (`:1149`), and `expanded` exists only on a button's disclosure props (`:3447`)                                                                                                                           | The readout and the group rows report `expanded`; the host's popover covers its trigger, so hover shows a read-only `ui.tooltip` preview and a press opens the popover                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| CPU and RAM header marks               | `MetricIcon` drew two inline SVG marks (`metric-icon.tsx:17`)                                                                                                                                                                                                                     | Not a contract gap: `IconName` accepts plugin icons (`:548`)                                                                                                                                                                                                                    | The plugin ships both marks as icons, `gui/icons/`, beside the numbers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ## Principles
 
@@ -25,28 +48,33 @@ updated in the same change. The Resource Monitor's
 
 ## Theme tokens and naming
 
-Every class is prefixed `bn-`, and all panel styles live under `.bn-panel`.
-Component styles are injected with the host `Style` primitive; they must not
-style host elements outside the panel.
+The native view has no stylesheet and no `bn-` classes: it draws with the host's
+`ui` nodes and passes the host's semantic tokens to them. The `bn-` names and CSS
+variables in this file are the 0.2.2 Solid GUI's (`legacy-0.2.x`, tag `v0.2.2`),
+kept as the design record they were.
 
-Each color is a `--v2-*` token, then the older token, then a literal fallback for
-the standalone preview. The literal fallbacks keep the preview legible; the panel
-overrides a few in the light and dark schemes where the host token is not enough.
+In that stylesheet each color was a `--v2-*` token, then the older token, then a
+literal fallback for a host that omitted the token. The literal fallbacks stayed
+legible; the panel overrode a few in the light and dark schemes where the host
+token was not enough. The table below is that mapping.
 
-| Panel variable | Native token | Fallback |
-| --- | --- | --- |
-| `--bn-text` | `--v2-text-text-base` | `#fafafa` |
-| `--bn-muted` | `--v2-text-text-muted` | `#aeaeae` |
-| `--bn-faint` | `--v2-text-text-muted` | `#5c5c5c` |
-| `--bn-icon` / `--bn-icon-muted` | `--v2-icon-icon-base` / `-muted` | `#dbdbdb` / `#808080` |
-| `--bn-icon-faint` | `--v2-icon-icon-faint` | `#5c5c5c` |
-| `--bn-layer` / `--bn-layer-2` | `--v2-background-bg-layer-01` / `-02` | `#242424` / `#2e2e2e` |
-| `--bn-border` / `--bn-border-base` | `--v2-border-border-muted` / `-base` | `#ffffff14` / `#ffffff1a` |
-| `--bn-focus` | `--v2-icon-icon-accent` | `#3b5cf6` |
-| `--bn-accent` | `--v2-icon-icon-accent` | `#a2bcff` |
+| Panel variable                               | Native token                                     | Fallback                          |
+| -------------------------------------------- | ------------------------------------------------ | --------------------------------- |
+| `--bn-text`                                  | `--v2-text-text-base`                            | `#fafafa`                         |
+| `--bn-muted`                                 | `--v2-text-text-muted`                           | `#aeaeae`                         |
+| `--bn-faint`                                 | `--v2-text-text-muted`                           | `#5c5c5c`                         |
+| `--bn-icon` / `--bn-icon-muted`              | `--v2-icon-icon-base` / `-muted`                 | `#dbdbdb` / `#808080`             |
+| `--bn-icon-faint`                            | `--v2-icon-icon-faint`                           | `#5c5c5c`                         |
+| `--bn-layer` / `--bn-layer-2`                | `--v2-background-bg-layer-01` / `-02`            | `#242424` / `#2e2e2e`             |
+| `--bn-border` / `--bn-border-base`           | `--v2-border-border-muted` / `-base`             | `#ffffff14` / `#ffffff1a`         |
+| `--bn-focus`                                 | `--v2-icon-icon-accent`                          | `#3b5cf6`                         |
+| `--bn-accent`                                | `--v2-icon-icon-accent`                          | `#a2bcff`                         |
 | `--bn-warn` / `--bn-danger` / `--bn-success` | `--v2-state-fg-warning` / `-danger` / `-success` | `#f2cf76` / `#f17471` / `#6bd586` |
-| `--bn-raised` | `--v2-elevation-raised` | `0 0 0 0.5px #ffffff29` |
-| `--bn-surface` | `--v2-background-bg-base` | `#161616` |
+| `--bn-raised`                                | `--v2-elevation-raised`                          | `0 0 0 0.5px #ffffff29`           |
+| `--bn-surface`                               | `--v2-background-bg-base`                        | `#161616`                         |
+
+In the Psychoscript view `--bn-accent` is the contract's `text-interactive` token
+(`#a2bcff` dark, `#3b5cf6` light); the contract's `accent` is the button fill.
 
 - `--bn-wire` is the accent at 85%; `--bn-wire-quiet` is `--bn-icon-faint`.
 - Under `[data-color-scheme="dark"]`, cards move from the base surface to layer
@@ -77,22 +105,18 @@ it would change what it is.
   WebP because the mark is reused outside a browser, where WebP is not
   dependable. npm renders the README, so the logo reaches the package page that
   way; `package.json` has no icon field to set instead.
-- `preview/favicon.png` — 64², the preview gallery's favicon.
-- `src/modules/agent-fleet/gui/logo-32.png` — 32² for a 16px box in the side panel tab, so HiDPI
-  screens stay sharp. It is inlined with `?inline` because the package ships one
-  CommonJS file and no assets.
+- `gui/icons/agent-fleet.svg` is the panel's line mark (a root agent and its
+  direct subagents), not the Bastion logo; the host draws it as an icon.
 
 Where the mark appears, and where it deliberately does not:
 
-- **The side panel tab** carries it at 16px before the tab name. The tab is host
-  chrome outside `.bn-panel`, so `TabLabel` sets its own inline box rather than a
-  `bn-` class, and the image is decorative: the tab's accessible name is its
-  title, so alt text repeating the name would announce it twice.
 - **The panel header does not.** That line is data — agents, running, needs you,
   tokens, cost — and it has a documented drop order at narrow widths. A bright
   tile would read before the numbers it sits beside.
 - **The composer pill and the session panel menu item cannot.** Both take a host
   `IconName`, which is a closed union of host icons, so neither accepts artwork.
+- The 0.2.2 Solid side-panel tab carried a 32² PNG of the mark; that
+  implementation is on `legacy-0.2.x`.
 
 ## Card anatomy
 
@@ -137,8 +161,8 @@ status mark and the disclosure sit above it so their tooltips and clicks work.
    metrics and the disclosure.
 
 The disclosure reveals a definition list (72px label column) in three groups:
-Agent, Session, Task and Now; then Provider, Model, Cost, Time and Changes; then
-Context, Total tokens, Input, Output, Reasoning, Cache read and Cache write. A
+Agent, Session, Task and Now; then Provider, Model, Model ID, Cost, Time and
+Changes; then Context, Total tokens, Input, Output, Reasoning, Cache read and Cache write. A
 row appears only when its value exists. A 1px `--bn-border` rule separates two
 neighboring groups only when both have rows; an empty group is skipped, so a
 sparse card never starts or ends with a divider. The rule keeps 8px above and
@@ -168,26 +192,29 @@ lane tooltip.
 
 ### Rolling metrics
 
-Cost and the cumulative token metric use an odometer. The exact formatted value
-(`$1.24`, `~$1.24`, `<$0.01`, `12.8k tok`) is the accessible text; the visible
-digit cells are `aria-hidden`. Only the
-digits that changed roll, each clipped to its one-character cell, over 440ms.
-Nothing rolls on mount, when the formatted value is unchanged, on a theme or
-width change, or on an unrelated fleet revision. Host `data-motion="reduce"` and
-the OS reduced-motion preference show the final value immediately. The estimate
-`~`, the `<$0.01` form and the list-price tooltip are unchanged.
+Cost and the cumulative token totals, on the cards and in the header, roll like an
+odometer. The whole formatted value (`$1.24`, `~$1.24`, `<$0.01`, `12.8k tok`) is
+the accessible name; the digit cells take no name of their own. Every digit has its
+own cell at rest too, so a roll shifts nothing, and only the digits that changed
+roll, each inside its cell's `clip` (contract 1.22 has no `clip-path`), over 440ms
+on `--bn-ease`. Cells are matched from the end, so `999 tok` to `1.0k tok` rolls
+only the digit that stays a digit. A value that changes mid-roll continues from
+where the digit is. Nothing rolls on mount, on a family change, in a hidden panel
+or a row out of view, when the formatted value is unchanged, or under reduced
+motion. The estimate `~`, the `<$0.01` form and the list-price tooltip are
+unchanged.
 
 ## Status marks
 
 The card follows the marks OpenCode puts on a session tab, never a word pill.
 
-| Status | Mark | Color | Accessible name |
-| --- | --- | --- | --- |
-| Running | Soft Radar, 14×14 | `--bn-radar-color` (muted; base icon in dark) | `Running`, or `Running: Retrying (attempt N)` |
-| Waiting | 7px dot | `--bn-warn` | `Needs you: Waiting for permission` / `… for your answer` |
-| Failed | 7px dot | `--bn-danger` | `Failed: rate limit` (safe category only) |
-| Done | `check-small`, 14×14 | `--bn-icon-muted` | `Done` |
-| Unknown | 7px hollow ring, 1.5px border | `--bn-icon-muted` | `Unknown`, or `Unknown: Interrupted` |
+| Status  | Mark                          | Color                            | Accessible name                                           |
+| ------- | ----------------------------- | -------------------------------- | --------------------------------------------------------- |
+| Running | Soft Radar canvas, 14×14      | `icon-weak`; `icon-base` in dark | `Running`, or `Running: Retrying (attempt N)`             |
+| Waiting | 7px dot                       | `--bn-warn`                      | `Needs you: Waiting for permission` / `… for your answer` |
+| Failed  | 7px dot                       | `--bn-danger`                    | `Failed: rate limit` (safe category only)                 |
+| Done    | `check-small`, 14×14          | `--bn-icon-muted`                | `Done`                                                    |
+| Unknown | 7px hollow ring, 1.5px border | `--bn-icon-muted`                | `Unknown`, or `Unknown: Interrupted`                      |
 
 Waiting and failed share a dot shape and differ by tone and by their accessible
 name, which is also the tooltip. A real status change settles the new glyph in
@@ -196,26 +223,45 @@ revision that leaves the primitive status unchanged animates nothing — the sta
 memo is the rule, not the fleet object. It does not animate at all when motion is
 reduced.
 
+The running mark is a 14×14 `ui.canvas` of 25 2pt rounded-square dots on the
+reference 16pt grid (1, 4, 7, 10, 13 on both axes). Its phase is the wall clock
+modulo 1.8 s, so a lit head sweeps clockwise around each ring at one 1.8 s turn
+whatever rate the host redraws at: dots rest at 0.2 opacity and light to 1 with
+the reference's fading trail, and the centre dot stays at 0.64. One shared timer
+chain at about 30 steps a second redraws every running card while the panel is
+drawn, the window is shown and a member is running; it stops when any of those
+(or motion) drops.
+
 Status evidence is fixed:
 
-| Status | Evidence |
-| --- | --- |
-| Waiting | pending permission or form for that session |
-| Running | `status(id) === "running"` and not waiting; retrying is a detail |
-| Failed | idle outcome `failed`, or the last assistant message's error |
-| Done | idle outcome `succeeded` |
-| Unknown | idle without outcome, `interrupted`, or missing data |
+| Status  | Evidence                                                     |
+| ------- | ------------------------------------------------------------ |
+| Waiting | pending permission or form for that session                  |
+| Running | executing or a running background job, not waiting           |
+| Failed  | idle outcome `failed`, or the last assistant message's error |
+| Done    | idle outcome `succeeded`                                     |
+| Unknown | idle without outcome, `interrupted`, or missing data         |
+
+A background job is a shell, subagent or other job the host still lists after a
+turn moved on: the TUI's `data.job.list`, the GUI's job route. A job below the
+cards counts for the nearest card above it. When it is all that is left, the
+activity line reads `Background shell`, `2 background shells`,
+`Background subagent` or `Background job`; the elapsed time and the lane block
+stay closed at the turn's end, and no clock runs for it. An unreadable job list
+changes nothing.
 
 A disconnected host cannot confirm a live state: Running and Needs you fall back
 to Unknown until the connection returns. Recorded cost, tokens, task and timeline
 stay visible. A lane block that was live closes at the last observed assistant
 activity with status Unknown, and no end is invented at disconnect time.
 
-The composer pill appears only after the orchestrator delegates. It shows the
-agent count and the most actionable state: waiting (`warning`), then failed
-(`danger`), then running; once everything is done it is `success` with a check,
-and an unknown member keeps it neutral with the stack icon. It never shows
-before there is a subagent.
+The composer pill shows above the routed session's composer whenever the module
+is on and the window is wide enough, from the main agent alone on: a session
+that has not delegated yet reads `1 agent`. It shows the agent count and the
+most actionable state: waiting (`warning`), then failed (`danger`), then
+running; once everything is done it is `success` with a check, and an unknown
+member keeps it neutral with the stack icon. A brand-new session whose status is
+not known yet gets that neutral line, never an invented state.
 
 ## Elevation means live
 
@@ -277,18 +323,18 @@ start, and the order is stable.
 
 ### Geometry
 
-| Measurement | Value |
-| --- | --- |
-| Time-axis height | 22px |
-| Lane height | 28px |
-| Block height / top inset | 20px / 4px |
-| Lane label column | 92px, sticky left |
-| Block radius | 4px |
-| Region minimum / default height | 96px / 176px |
-| Lanes bar height | 36px |
-| Scale control | 24px high, fit-content, no outer padding; items 24px high with 8px inline padding |
-| Room kept for cards when dragging | 160px |
-| Keyboard resize step | 24px (`Home` = minimum, `End` = maximum) |
+| Measurement                       | Value                                                                             |
+| --------------------------------- | --------------------------------------------------------------------------------- |
+| Time-axis height                  | 22px                                                                              |
+| Lane height                       | 28px                                                                              |
+| Block height / top inset          | 20px / 4px                                                                        |
+| Lane label column                 | 92px, sticky left                                                                 |
+| Block radius                      | 4px                                                                               |
+| Region minimum / default height   | 96px / 176px                                                                      |
+| Lanes bar height                  | 36px                                                                              |
+| Scale control                     | 24px high, fit-content, no outer padding; items 24px high with 8px inline padding |
+| Room kept for cards when dragging | 160px                                                                             |
+| Keyboard resize step              | 24px (`Home` = minimum, `End` = maximum)                                          |
 
 The time axis and agent names are sticky, so both stay visible while the region
 scrolls in either direction. The region is collapsible from its 36px bar and
@@ -297,13 +343,13 @@ resizable from a 9px handle above it; dragging is instant, collapsing animates
 
 ### Block appearance
 
-| Block | Surface | Meaning |
-| --- | --- | --- |
-| Done | layer 02, inset 1px border | neutral, finished |
-| Running | accent at 16% over the panel, 42% inset edge, bright 2px leading edge | live, reaching for now |
-| Waiting | warning, same treatment | live, blocked on the user |
-| Failed | danger, same treatment | ended badly |
-| Unknown | transparent, dashed 1px `--bn-border-strong` | no confirming outcome |
+| Block   | Surface                                                               | Meaning                   |
+| ------- | --------------------------------------------------------------------- | ------------------------- |
+| Done    | layer 02, inset 1px border                                            | neutral, finished         |
+| Running | accent at 16% over the panel, 42% inset edge, bright 2px leading edge | live, reaching for now    |
+| Waiting | warning, same treatment                                               | live, blocked on the user |
+| Failed  | danger, same treatment                                                | ended badly               |
+| Unknown | transparent, dashed 1px `--bn-border-strong`                          | no confirming outcome     |
 
 A live block's width extends to `now` with a 1000ms linear transition, so it
 grows at the current scale's rate (one pixel per second at the Detail floor). A
@@ -406,8 +452,9 @@ room before the now line.
 
 - Only the card list scrolls vertically; the header stays and the lanes dock
   below.
-- The lanes region scrolls independently in both directions, with thin
-  scrollbars that appear on hover or keyboard focus within the region.
+- The lanes region scrolls independently in both directions. A wheel scrolls the
+  lanes, or time when every lane fits; Shift makes it time. 0.2.2 had thin
+  scrollbars on hover; the native region has none (see Contract 1.22 gaps).
 - The resize handle shows a 24×3 grip at rest, with a stronger state on hover,
   drag and focus.
 - It follows the newest work while the user is at the right edge. Once the user
@@ -420,13 +467,13 @@ room before the now line.
 
 Hovering or focusing a block opens a popover table:
 
-| Field | Content |
-| --- | --- |
-| Provenance | One row per handoff kind that landed on the block: `Delegated by` for a delegation, `Follow-up from` for a follow-up; the value is the orchestrator agent's name |
-| Task (`Prompt` only on a root block with a recorded prompt) | The full task or prompt; falls back through the block's label to the lane title, `Not recorded` only when none exists |
-| Status | The status label |
-| Started | Local clock time, with an ISO `datetime` |
-| Duration | Block end minus start, shared duration format |
+| Field                                                       | Content                                                                                                                                                          |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Provenance                                                  | One row per handoff kind that landed on the block: `Delegated by` for a delegation, `Follow-up from` for a follow-up; the value is the orchestrator agent's name |
+| Task (`Prompt` only on a root block with a recorded prompt) | The full task or prompt; falls back through the block's label to the lane title, `Not recorded` only when none exists                                            |
+| Status                                                      | The status label                                                                                                                                                 |
+| Started                                                     | Local clock time, with an ISO `datetime`                                                                                                                         |
+| Duration                                                    | Block end minus start, shared duration format                                                                                                                    |
 
 The popover is a manual popover placed above the block when possible, else
 below, clamped to the viewport and to the scroller's frame. It is at most 340px
@@ -437,8 +484,8 @@ touch pointers.
 ## Resource Monitor header
 
 The Resource Monitor's Desktop form is one line in the session header: a CPU and
-a RAM mark next to their values, with two 60 s charts and the group breakdown on
-hover or focus. It keeps the module quiet — no resting surface and no motion.
+a RAM mark next to their values, with two 60 s charts and the group breakdown as
+a preview on hover and in a popover on click or Enter. It keeps the module quiet — no resting surface and no motion.
 
 - The line is 12px with a 1 line-height at weight 440 and tabular numerals;
   set in the host's own face (`font: inherit`) because the readout sits beside
@@ -455,20 +502,26 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   `expand`/`collapse` for the one header button that opens or closes all groups.
   That button is 22px, carries a `Tooltip` naming the action, and its
   `aria-label` repeats it.
-- The button opens on pointer enter or focus and closes on pointer leave, blur
-  or `Escape` (which also blurs). `aria-expanded` reports the state and the
-  `aria-label` repeats the values the line shows, so the text is not the only
-  accessible name. Focus is a 2px `--v2-border-border-focus` ring inset by 2px.
-- The popover sits 4px under the button, right-aligned: 344px wide, 10px
-  padding, 8px radius, `--v2-background-bg-layer-01` with a base border. It
-  appears with the data; it does not animate in, because the values changed, not
-  the surface.
+- Hover shows the breakdown as a read-only preview, which stays 250 ms after the
+  pointer leaves; a click or Enter opens the popover, whose rows take presses. It
+  closes on `Escape`, which returns focus to the button, or on a click outside.
+  The button reports the open state, and its label repeats the values the line
+  shows, so the text is not the only accessible name. The host draws the focus
+  ring.
+- The popover sits 4px under the button, right-aligned, and is the same rectangle
+  the hover preview occupies: 340px wide, 8px across and 6px down of padding,
+  6px radius, `--v2-background-bg-layer-01` with a base border. Those are the
+  host rich-tooltip's own numbers, measured in Desktop 2.6, so going from the
+  preview to the popover moves and resizes nothing. It appears with the data; it
+  does not animate in, because the values changed, not the surface.
 - Two charts stack over one shared 60 s axis: CPU above RAM. Each is a 34px
   line, 1.5px accent stroke, over three light vertical rules and a top and
   bottom rule, with `60s` and `now` under the pair. The left scale shows the
-  window's own peak and `0`; the peak is labelled in the same formatting as the
-  value it scales — `peak 6.3%`, `peak 1.2 GB` — and a window with no value
-  above zero draws the flat baseline and says `peak 0%`. The numbers around the
+  window's own peak and `0`; the peak is formatted like the value it scales
+  (`6.3%`, `1.2 GB`) and a window with no value above zero draws the flat
+  baseline and says `0%`. The word "peak" stays in each chart's accessible name
+  (`CPU over the last 60 seconds, peak 6.3%`), since the visible scale labels
+  only the number. The numbers around the
   charts stay machine-normalized (100% = every core); only the y-axis is local.
   A run of unknown samples leaves a gap; the line is never drawn through it.
   Each chart is a labelled `role="img"`, since the drawing alone conveys the
@@ -528,25 +581,26 @@ hover or focus. It keeps the module quiet — no resting surface and no motion.
   never pushes the dialog off the screen. The selection is one `›` in the mark
   column, for a group and for a row, so a group keeps showing `▾` or `▸` whether
   selected or not; both glyphs take one cell, so the columns never shift.
-- Classes are `bn-rm-*` under `.bn-rm`; colors are host tokens with dark
-  fallbacks, and no rule reaches outside the widget.
+- The 0.2.2 stylesheet named these `bn-rm-*` classes under `.bn-rm`; the native
+  view draws the same structure with `ui` nodes and passes the same host tokens
+  directly, so no rule can reach outside the widget.
 
 ## Motion
 
 Motion answers "what changed":
 
-| Event | Motion |
-| --- | --- |
-| Activity text changes | Old line leaves up and the new rises from below: 220ms in, 180ms out, clipped to keep the row height |
-| Card joins, or moves (including into Finished) | FLIP from its old position: 240ms move ease; arrivals 280ms ease-out, 40ms stagger capped at 160ms. A card moved to Finished is not remounted, so its open details and keyboard focus stay |
-| Status changes | A real change settles the mark from scale 0.6 over 260ms; a fleet revision with the same status animates nothing |
-| Cost or token metric changes | Only changed digits roll, clipped to their cell, over 440ms; no roll on mount or an unchanged formatted value |
-| Details open/close | Height and fade, 240ms out / 260ms in, interruptible both ways |
-| Block appears | Clip-path wipe, 320ms |
-| Connector appears | Draws along its path once, 220ms |
-| Delegation or result | Beam travels the wire, 680ms |
-| Scale selection | Indicator slides in about 150ms with no bounce; no first-mount animation |
-| Fit scale | Positions settle over 160ms, only on whole-pixel changes |
+| Event                                          | Motion                                                                                                                                                                                                                                |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Activity text changes                          | Old line leaves up and the new rises from below, 70% of the row: 220ms in, 180ms out, on the frame loop, clipped to keep the row height                                                                                               |
+| Card joins, or moves (including into Finished) | A move is FLIP from its old position: 240ms move ease. An arrival slides in from the pane's right edge with a fade: 280ms ease-out, 40ms stagger capped at 160ms; its wire fades in on the rail. A card moved to Finished is not remounted, so its open details and keyboard focus stay |
+| Status changes                                 | A real change settles the mark from scale 0.6 over 260ms; a fleet revision with the same status animates nothing                                                                                                                      |
+| Cost or token metric changes                   | Only changed digits roll, clipped to their cell, over 440ms; no roll on mount or an unchanged formatted value                                                                                                                         |
+| Details open/close                             | Height and fade together, 260ms in / 240ms out on the frame loop: the height is clipped to the estimated content while it opens, reversible midway, and the cards and wires below move with it. The chevron rotates 0–180° over 160ms |
+| Block appears                                  | Clip-path wipe, 320ms                                                                                                                                                                                                                 |
+| Connector appears                              | Draws along its path once, 220ms                                                                                                                                                                                                      |
+| Delegation or result                           | Beam travels the wire, 680ms                                                                                                                                                                                                          |
+| Scale selection                                | Indicator slides in about 150ms with no bounce; no first-mount animation                                                                                                                                                              |
+| Fit scale                                      | Positions settle over 160ms, only on whole-pixel changes                                                                                                                                                                              |
 
 Easing tokens: `--bn-ease` `cubic-bezier(0.2, 0, 0, 1)` for state changes,
 `--bn-ease-out` `cubic-bezier(0.23, 1, 0.32, 1)` for arrivals, `--bn-ease-move`
@@ -565,7 +619,8 @@ element) or the OS preference. When it is on:
 
 - the ticker does not slide and does not keep a leaving line;
 - no beams are rendered;
-- the Soft Radar shows its still frame;
+- the Soft Radar holds its phase-0 frame (head at 12 o'clock) and its wake never runs;
+- details open and close without height or fade motion and the chevron jumps to its end angle;
 - FLIP, status-change and rolling-metric animations are skipped;
 - the scale indicator jumps to the selected item;
 - all animations and transitions in the panel collapse to 0.001ms.
@@ -588,27 +643,33 @@ Layout is unchanged. Reduced motion is not a different layout.
   `Open <agent>, <title>, <status>` (the title is omitted when absent); the routed
   card sets `aria-current`. The button is disabled when the session is missing, so
   the card is not a dead tab stop that does nothing.
-- The disclosure button carries `aria-expanded` and `aria-controls`; the closed
-  content is `inert` and `aria-hidden`, so hidden details are not read or
-  focusable.
+- The card's disclosure is a 24×24 focusable frame with `role="button"` whose
+  label names the card and its state (`Show details for …` / `Hide details for …`);
+  a frame has no `expanded` state, so the label carries the relation. In 0.2.2 the
+  disclosure carried `aria-expanded`/`aria-controls` and the closed content was
+  `inert` and `aria-hidden`; the native view has none of those props and builds
+  the details content only while opening or open (see Contract 1.22 gaps).
 - The header's "N need you" control is a button that cycles focus through waiting
   cards and has a descriptive `aria-label`.
 - Agent Lanes is a labelled region with a tab stop; blocks are focusable
-  `role="img"` elements labelled `<agent>: <task>, <status>` and reference the
-  open tooltip with `aria-details`. The resize handle is a `separator` with
-  `aria-valuemin`/`max`/`now`.
+  `role="img"` elements labelled `<agent>: <task>, <status>`. In 0.2.2 they also
+  referenced the open tooltip with `aria-details`, and the resize handle was a
+  `separator` with `aria-valuemin`/`max`/`now`; contract 1.22 has neither, so the
+  handle is a labelled group (see Contract 1.22 gaps).
 - Color is never the only signal: status marks use shape (radar, dot, check,
   ring) and always carry an accessible name; waiting and failed share the dot but
   differ by tone and label. The line count has an `aria-label` that includes the
   file count; the context ring states percent and tokens.
 - Decorative layers (wires, axis, ticks, grid) carry no accessible content.
-- Lane tooltips open on keyboard focus as well as hover; the card's details
+- Lane tooltips open on hover, and from the keyboard with the arrow keys; the card's details
   repeat the same task, timing and usage data.
 
 ## Narrow width and overflow
 
-The card is a container (`container: bn-card / inline-size`); row 1 keeps its
-duration and status mark, and row 3 gives way in this order:
+The drops below are behaviour and stay; the mechanism was 0.2.2's container
+queries (`container: bn-card / inline-size`, tag `v0.2.2`), and the native view
+makes them from the width it is handed. Row 1 keeps its duration and status
+mark, and row 3 gives way in this order:
 
 1. At ≤330px: hide the cost (it remains in the details).
 2. At ≤300px: hide the `+added −removed` counts from row 2 (they remain in the
@@ -623,7 +684,7 @@ given way, the model name ellipsizes. The agent badge is capped at 62% (48% belo
 300px) and the title ellipsizes; the task is capped at 50%. The panel's vertical
 rhythm never depends on text length: every row is a fixed height.
 
-The header is its own container (`container: bn-head / inline-size`). At ≤330px
+The header drops by its own width too. At ≤330px
 its running count leaves first, because the cards already carry the status mark
 and the pill repeats the count; the agent count, the family token total and the
 family cost stay on one fixed-height line.
@@ -641,7 +702,19 @@ labels and axis, which is why the panel is usable at 320px.
   OpenCode's recorded cost wins; a zero-cost request is estimated from the host's
   own model rates, else models.dev list prices, applying the request's own
   context tier. The session total is the reported cumulative cost plus estimates
-  for its loaded zero-cost requests. `~` marks a value with estimates. The cost
+  for its loaded zero-cost requests. `~` marks a value with estimates, so a free
+  model's zero has none. A zero-cost request on `opencode`, `opencode-go` or
+  `commandcode` is priced the same way without `~`: they meter usage in dollars,
+  and OpenCode reports a request its plan covers as a charge of 0. models.dev
+  lists coding and token plans (`*-plan`) at zero, like free models, so their
+  models are priced at their maker's own API price instead, with `~`; one with no
+  known maker price has no cost. No panel text
+  explains `~`: Desktop has the tooltip, and the TUI shows the same words while
+  the pointer is on a `~` cost. The 2.6
+  GUI prices from the server's `prices.table` (models.dev list prices) as well,
+  so it marks its estimates the same way. A compaction that names no model (a
+  failed one never does) is estimated by the compaction agent's model, else the
+  nearest earlier assistant's, else the session's. The cost
   tooltip says the value covers loaded messages and may be incomplete: title,
   generate and reverted usage has no message, so token totals are not a
   completeness proof. If a zero-cost request cannot be priced, cost is absent

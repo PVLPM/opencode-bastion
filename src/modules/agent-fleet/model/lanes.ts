@@ -7,6 +7,7 @@ import type {
 
 import { firstLine } from "./activity";
 import { delegationCalls } from "./delegations";
+import { memoPastOverlay } from "./memo";
 import { promptText } from "./prompt";
 import type { AgentStatus, Handoff, Lane, LaneBlock, LanesView } from "./types";
 
@@ -21,7 +22,7 @@ export interface LaneSession {
 export interface LanesInput {
   readonly root: LaneSession;
   readonly children: readonly LaneSession[];
-  agentName(info: SessionInfo): string;
+  agentName(info: SessionInfo, messages: readonly SessionMessageInfo[]): string;
   title(info: SessionInfo): string | undefined;
 }
 
@@ -98,26 +99,43 @@ function promptBefore(
 }
 
 /**
+ * The message scan of one session: it reads types, times and outcomes, never content, so an
+ * overlay cannot change it.
+ */
+interface ScannedBlocks {
+  /** The blocks the scan closed, oldest first. */
+  readonly blocks: DraftBlock[];
+  /** The block still open at the end, if the scan left one. */
+  readonly open: DraftBlock | undefined;
+  /** The last assistant the open block carried, for its end once the run is over. */
+  readonly lastAssistant: SessionMessageAssistant | undefined;
+  /** The prompt that would open a block at the end, for a run with no assistant yet. */
+  readonly tail: PromptDraft | undefined;
+}
+
+/**
  * One block per execution: the first finite assistant after an idle marker opens
  * it, the next idle closes it. Later assistants and tool calls stay in the block.
  */
-function deriveBlocks(
-  session: LaneSession,
+function scanBlocks(
+  messages: readonly SessionMessageInfo[],
   promptAt: ((index: number) => PromptDraft | undefined) | undefined,
-): DraftBlock[] {
+): ScannedBlocks {
   const blocks: DraftBlock[] = [];
   let open: DraftBlock | undefined;
   let lastAssistant: SessionMessageAssistant | undefined;
 
-  for (let index = 0; index < session.messages.length; index += 1) {
-    const message = session.messages[index];
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
     if (message === undefined) continue;
     if (message.type === "assistant") {
       if (!Number.isFinite(message.time.created)) continue;
       if (open === undefined) {
         const prompt = promptAt?.(index);
         open = {
-          id: `${session.info.id}:${prompt?.id ?? message.id}`,
+          // The session's id is prefixed when the lane is finished, so the scan stays a
+          // function of the list alone.
+          id: prompt?.id ?? message.id,
           start: message.time.created,
           end: undefined,
           status: "unknown",
@@ -141,33 +159,57 @@ function deriveBlocks(
     lastAssistant = undefined;
   }
 
+  const tail = open === undefined ? promptAt?.(messages.length) : undefined;
+  return { blocks, open, lastAssistant, tail };
+}
+
+/** One session's scan, remembered per frozen list: the overlay never touches what it reads. */
+const rootScans = memoPastOverlay((messages: readonly SessionMessageInfo[]) =>
+  scanBlocks(messages, (index) => promptBefore(messages, index)),
+);
+const childScans = memoPastOverlay((messages: readonly SessionMessageInfo[]) =>
+  scanBlocks(messages, undefined),
+);
+
+/**
+ * The scan's blocks with the live run applied: a run still going keeps its block open and
+ * waiting or running, and a run that ended closes it at its last turn. The blocks are copies,
+ * because the handoff pass labels child blocks in place and the scan's answer is remembered.
+ */
+function finishBlocks(scanned: ScannedBlocks, session: LaneSession): DraftBlock[] {
+  const named = (block: DraftBlock): DraftBlock => ({
+    ...block,
+    id: `${session.info.id}:${block.id}`,
+  });
+  const blocks = scanned.blocks.map(named);
+  const open = scanned.open;
   if (open === undefined && session.running) {
-    const prompt = promptAt?.(session.messages.length);
+    const prompt = scanned.tail;
     if (prompt !== undefined && Number.isFinite(prompt.at)) {
-      open = {
+      blocks.push({
         id: `${session.info.id}:${prompt.id}`,
         start: prompt.at,
         end: undefined,
         status: session.waiting ? "waiting" : "running",
         label: firstLine(prompt.text),
         text: prompt.text,
-      };
-      blocks.push(open);
+      });
     }
+    return blocks;
   }
-
-  if (open !== undefined) {
-    if (session.running) {
-      open.status = session.waiting ? "waiting" : "running";
-    } else if (lastAssistant !== undefined) {
-      const completed = lastAssistant.time.completed;
-      const end =
-        completed !== undefined && Number.isFinite(completed)
-          ? completed
-          : lastAssistant.time.created;
-      open.end = Math.max(end, open.start);
-      open.status = "unknown";
-    }
+  if (open === undefined) return blocks;
+  const last = blocks.length - 1;
+  if (session.running) {
+    blocks[last] = { ...named(open), status: session.waiting ? "waiting" : "running" };
+    return blocks;
+  }
+  if (scanned.lastAssistant !== undefined) {
+    const completed = scanned.lastAssistant.time.completed;
+    const end =
+      completed !== undefined && Number.isFinite(completed)
+        ? completed
+        : scanned.lastAssistant.time.created;
+    blocks[last] = { ...named(open), end: Math.max(end, open.start), status: "unknown" };
   }
   return blocks;
 }
@@ -248,7 +290,7 @@ function laneView(
 ): Lane {
   return {
     sessionID: session.info.id,
-    agent: input.agentName(session.info),
+    agent: input.agentName(session.info, session.messages),
     title: input.title(session.info),
     root,
     blocks,
@@ -256,10 +298,10 @@ function laneView(
 }
 
 export function deriveLanes(input: LanesInput): LanesView {
-  const rootBlocks = deriveBlocks(input.root, (index) => promptBefore(input.root.messages, index));
+  const rootBlocks = finishBlocks(rootScans(input.root.messages), input.root);
   const childLanes = input.children.map((session) => ({
     session,
-    blocks: deriveBlocks(session, undefined),
+    blocks: finishBlocks(childScans(session.messages), session),
   }));
   const blocksByChild = new Map<string, readonly DraftBlock[]>();
   for (const child of childLanes) blocksByChild.set(child.session.info.id, child.blocks);

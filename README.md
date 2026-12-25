@@ -11,13 +11,27 @@ session, in Desktop and the TUI.
 opencode plugin add opencode-bastion
 ```
 
+The next time OpenCode Desktop starts, it asks once whether to enable Bastion.
+Press **Enable**; the one capability it requests lets the GUI read Bastion's own
+server part. The TUI does not ask.
+
+## OpenCode 2.6.4 and later
+
+Bastion 0.3.x serves OpenCode Desktop 2.6.4 or later, on plugin contract 1.22:
+that is the contract 2.6.4 ships, so an older Desktop cannot load this line. On
+an older Desktop, pin the 0.2 line instead:
+
+```sh
+opencode plugin add opencode-bastion@0.2
+```
+
 ## Features
 
 ### Agent Fleet
 
-- **Agent Status pill.** It appears above the composer once the session has
-  subagents. It shows the agent count and the most actionable state (needs you,
-  failed, running). Clicking it opens the fleet.
+- **Agent Status pill.** It sits above the composer for the routed session,
+  from the main agent alone on. It shows the agent count and the most actionable
+  state (needs you, failed, running). Clicking it opens the fleet.
 - **Fleet panel.** The routed session's orchestrator and direct subagents appear
   as cards with status, live activity, duration, cost, context and changed
   lines. The card body opens the session; the disclosure shows the full task,
@@ -32,8 +46,9 @@ opencode plugin add opencode-bastion
 
 ### Resource Monitor
 
-- **Desktop.** A CPU and RAM line in the session header. Hover or focus to open
-  two 60-second charts and the group breakdown.
+- **Desktop.** A CPU and RAM line in the session header. Hover to preview
+  two 60-second charts and the group breakdown; click to open them and expand the
+  groups.
 - **TUI.** A CPU and RAM line in the prompt footer. `Bastion: Resource Monitor
   details` opens the same charts as text and the breakdown.
 - **Groups.** OpenCode, Agent harnesses, MCP servers, Shared services and
@@ -84,8 +99,8 @@ opencode plugin add opencode-bastion
 
 | Module           | OpenCode Desktop | OpenCode TUI |
 | ---------------- | ---------------- | ------------ |
-| Agent Fleet      | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
-| Resource Monitor | 2.4.x, 2.5.x     | 2.4.x, 2.5.x |
+| Agent Fleet      | 2.6.4+           | 2.6.4+       |
+| Resource Monitor | 2.6.4+           | 2.6.4+       |
 
 | Resource Monitor collector | Status       |
 | -------------------------- | ------------ |
@@ -93,8 +108,7 @@ opencode plugin add opencode-bastion
 | macOS                      | tested in CI |
 | Linux                      | tested in CI |
 
-The supported `@opencode/plugin` range is `>=2.4.0 <2.6.0`; both surfaces were verified live
-on OpenCode 2.4.6 and 2.5.1.
+The supported `@opencode/plugin` range is `>=2.6.4`.
 
 ## Turn modules on or off
 
@@ -126,10 +140,19 @@ nothing else leaves your machine.
 ## FAQ
 
 **What does the `~` on a cost mean?**
-OpenCode's recorded cost is used first. A loaded request that reports zero cost
-is estimated from the host's model rates, or models.dev list prices, using that
-request's model and context tier. `~` marks a value that includes estimates.
-Cost covers the messages Bastion has loaded, so it can be incomplete.
+`~` is an API-price equivalent: what the same tokens would cost at API list
+prices. It is not a bill. OpenCode records $0 for subscriptions such as a Claude
+or ChatGPT plan, so Bastion estimates those requests from the model's rates or
+models.dev, which helps you see how much of a plan an agent used. A cost without
+`~` is counted in dollars by the provider: an API key, OpenRouter, OpenCode Zen,
+OpenCode Go or CommandCode. For a plan such as Go it is the usage counted, not an
+extra charge. Hover a `~` cost to see this in the app. Free models show `$0.00`. Cost covers the messages Bastion has
+loaded, so it can be incomplete.
+
+**Which provider ran a model?**
+The TUI names the provider before the model on an agent's third line, where the
+panel is wide enough for both. On
+Desktop, open a card's details to see the provider and the exact model ID.
 
 **Why does a remote MCP server say "remote"?**
 Resource Monitor measures processes on this machine. A remote MCP server runs
@@ -151,4 +174,4 @@ counted twice.
 
 ## License
 
-MIT. Provider logos: see `src/modules/agent-fleet/gui/logos/NOTICE.md`.
+MIT. Provider logos: see `docs/third-party/provider-marks.md`.

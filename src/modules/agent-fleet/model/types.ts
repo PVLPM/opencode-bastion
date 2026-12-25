@@ -64,6 +64,8 @@ export interface AgentView {
   readonly status: AgentStatus;
   /** Why the status is what it is, e.g. "Waiting for permission", "Interrupted". */
   readonly statusDetail: string | undefined;
+  /** Running with background jobs only: its own turn ended, so its time is closed. */
+  readonly background: boolean;
   /** One-line Activity Ticker text, e.g. "Editing session.ts". */
   readonly activity: string | undefined;
   /**

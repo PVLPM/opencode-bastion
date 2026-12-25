@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  type ClockFormatter,
   formatClock,
   formatDuration,
   formatElapsed,
   formatMoney,
   formatTokenMetric,
   formatTokens,
+  padClockHour,
 } from "../../../../src/modules/agent-fleet/model/format";
 import type { Money } from "../../../../src/modules/agent-fleet/model/types";
 
@@ -133,8 +135,58 @@ describe("formatTokenMetric", () => {
   });
 });
 
+// 0.2.2's own constructor, which is the oracle: the model is a passthrough, so asking it with this
+// formatter must yield byte for byte what 0.2.2's `formatClock` wrote for the same instant.
+const reference = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const referenceClock: ClockFormatter = (timestamp) => reference.format(new Date(timestamp));
+
 describe("formatClock", () => {
-  it("renders a local time", () => {
-    expect(formatClock(0)).toContain(":");
+  const instants = [
+    Date.UTC(2024, 0, 2, 0, 0, 0),
+    Date.UTC(2024, 0, 2, 13, 7, 0),
+    // The spring-forward hour and its fold, both sides of the same local hour.
+    Date.UTC(2024, 2, 31, 1, 30, 0),
+    Date.UTC(2024, 9, 27, 0, 30, 0),
+    Date.UTC(2024, 1, 29, 23, 59, 0),
+  ];
+
+  it.each(instants)("writes %i exactly as the host formatter does", (instant) => {
+    expect(formatClock(instant, referenceClock)).toBe(referenceClock(instant));
+  });
+
+  it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+  ])("writes nothing for %d without asking the formatter", (instant) => {
+    let asked = 0;
+    const counted: ClockFormatter = () => {
+      asked += 1;
+      return "00:00";
+    };
+    expect(formatClock(instant, counted)).toBe("");
+    expect(asked).toBe(0);
+  });
+});
+
+describe("padClockHour", () => {
+  // Each row is one language's own text, the hour readings the host hands over as German, Japanese
+  // and Arabic-Indic digits, that language's zero, and 0.2.2's string for the same instant (U3).
+  const cases: readonly (readonly [string, string, readonly string[], string, string])[] = [
+    ["en-US 15:45", "3:45 PM", ["3", "15"], "0", "03:45 PM"],
+    ["de-DE 15:45", "15:45", ["3", "15"], "0", "15:45"],
+    ["de-DE 03:05", "03:05", ["3", "3"], "0", "03:05"],
+    ["ja-JP 09:05", "9:05", ["9", "9"], "0", "09:05"],
+    ["ar-EG 03:45", "٣:٤٥ م", ["٣", "٣"], "٠", "٠٣:٤٥ م"],
+  ];
+
+  it.each(cases)("spells %s as %s", (_name, text, hours, zeroDigit, expected) => {
+    expect(padClockHour(text, hours, zeroDigit)).toBe(expected);
+  });
+
+  // 0.2.2's own string is already padded, so a second pass must not double the hour.
+  it.each(
+    cases,
+  )("leaves the 0.2.2 string for %s alone", (_name, _text, hours, zeroDigit, padded) => {
+    expect(padClockHour(padded, hours, zeroDigit)).toBe(padded);
   });
 });

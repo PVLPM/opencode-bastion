@@ -86,9 +86,9 @@ export function parseConfig(value: StoredValue | undefined): ParsedConfig {
   const mcp = new Map<string, McpTarget>();
   const endpoints = new Map<number, Endpoint>();
   const plugins = new Set<string>();
-  for (const document of value) {
-    if (!isJsonObject(document)) continue;
-    const info = document.info;
+  for (const source of value) {
+    if (!isJsonObject(source)) continue;
+    const info = source.info;
     if (!isJsonObject(info)) continue;
 
     const mcpInfo = info.mcp;
