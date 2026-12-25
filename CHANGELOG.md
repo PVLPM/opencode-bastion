@@ -5,8 +5,8 @@ User-facing release notes for OpenCode Bastion.
 ## 0.3.0
 
 The Desktop half is now a Psychoscript plugin folder, `gui/`, for OpenCode
-Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI changes only
-in how it shows costs and providers.
+Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI. In the TUI, agent
+rows have a new three-line layout, and costs and providers show differently.
 
 ### Changed
 
@@ -60,7 +60,6 @@ in how it shows costs and providers.
   subagent still running now shows as running, not finished.
 - **CPU and RAM on a busy machine.** The monitor now recovers by itself after a
   stall or a slow answer, instead of staying on dashes.
-
 - **CPU and RAM popup.** Hovering the readout previews the charts and groups;
   clicking it, or pressing Enter on it, opens the popup whose groups expand. In
   0.2.2 hover opened the popup itself.
