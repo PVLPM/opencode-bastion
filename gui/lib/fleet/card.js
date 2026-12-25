@@ -731,8 +731,6 @@ function buildCard(ui, agent, at) {
     key: agent.sessionID,
     role: "button",
     label: openLabel(agent),
-    layout: true,
-    enter: "fade",
     exit: "fade",
     keys: OPEN_KEYS,
     onPress: open,

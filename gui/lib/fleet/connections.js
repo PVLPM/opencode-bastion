@@ -10,6 +10,7 @@ const { COLLAPSED_HEIGHT: CARD_HEIGHT } = require("./card.js");
  * @typedef {Readonly<{ sessionID: string, top: number, centerY: number, inactive: boolean, index: number }>} WireRow
  * @typedef {Readonly<{ nodeY: number, lastActive: number, rows: readonly WireRow[] }>} WireLayout
  * @typedef {Readonly<{ id: string, sessionID: string, direction: "out" | "in" }>} Beam
+ * @typedef {Readonly<{ offset: UiPoint, scale: number, opacity: number }>} RowMotion
  * @typedef {Readonly<{
  *   beams: () => readonly (Beam & { elapsed: number })[],
  *   beamProgress: (id: string) => number | undefined,
@@ -34,6 +35,12 @@ const SEAM = CARD_GAP - DOT_RADIUS;
 const GROUP_HEIGHT = 20;
 const LIST_TOP = 2;
 const CURVE_SAMPLES = 16;
+/** At rest a row carries no visual transform. */
+const STILL = Object.freeze({
+  offset: Object.freeze({ x: 0, y: 0 }),
+  scale: 1,
+  opacity: 1,
+});
 
 /**
  * Collapsed-card offsets for beam travel. The native rail itself does not use these heights.
@@ -275,15 +282,16 @@ function rootRow(ui, card, live, hasChildren) {
     ),
   );
   children.push(card);
-  return ui.box({ key: "card-row-root", w: "full", layout: true }, children);
+  return ui.box({ key: "card-row-root", w: "full" }, children);
 }
 
 /**
  * @param {UiLibrary} ui
  * @param {UiNode} node
+ * @param {RowMotion} [rowMotion]
  * @returns {UiNode}
  */
-function groupRow(ui, node) {
+function groupRow(ui, node, rowMotion = STILL) {
   const gutter = ui.frame(
     {
       key: "wire-group",
@@ -295,7 +303,16 @@ function groupRow(ui, node) {
     },
     [spineLine(ui, "wire-group-line", true, { left: 0, top: -SEAM, bottom: -DOT_RADIUS })],
   );
-  return ui.box({ key: "finished-row", w: "full", layout: true }, [gutter, node]);
+  return ui.box(
+    {
+      key: "finished-row",
+      w: "full",
+      offset: rowMotion.offset,
+      scale: rowMotion.scale,
+      opacity: rowMotion.opacity,
+    },
+    [gutter, node],
+  );
 }
 
 /**
@@ -307,9 +324,10 @@ function groupRow(ui, node) {
  * @param {boolean} reduced
  * @param {boolean} [expanded] whether any card's details are open: beam dots then pause, because
  *   the rail cannot measure expanded rows and would land them on the wrong card
+ * @param {RowMotion} [rowMotion]
  * @returns {UiNode}
  */
-function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
+function childRow(ui, card, layout, row, motion, reduced, expanded = false, rowMotion = STILL) {
   const id = row.sessionID;
   const hasNext = row.index < layout.rows.length - 1;
   const lastActive = row.index === layout.lastActive;
@@ -418,7 +436,16 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false) {
     },
     children,
   );
-  return ui.box({ key: `card-row-${id}`, w: "full", layout: true }, [gutter, card]);
+  return ui.box(
+    {
+      key: `card-row-${id}`,
+      w: "full",
+      offset: rowMotion.offset,
+      scale: rowMotion.scale,
+      opacity: rowMotion.opacity,
+    },
+    [gutter, card],
+  );
 }
 
 module.exports = {

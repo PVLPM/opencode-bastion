@@ -27,6 +27,12 @@ interface Motion {
   readonly beamOpacity: (id: string) => number | undefined;
 }
 
+interface RowMotion {
+  readonly offset: Readonly<{ x: number; y: number }>;
+  readonly scale: number;
+  readonly opacity: number;
+}
+
 interface ConnectionsModule {
   readonly BRANCH_INDENT: number;
   readonly CARD_HEIGHT: number;
@@ -51,8 +57,9 @@ interface ConnectionsModule {
     motion: Motion,
     reduced: boolean,
     expanded?: boolean,
+    rowMotion?: RowMotion,
   ) => Node;
-  readonly groupRow: (ui: UiSurface, node: Node) => Node;
+  readonly groupRow: (ui: UiSurface, node: Node, rowMotion?: RowMotion) => Node;
 }
 
 // SAFETY: the native card-wire module is CommonJS; these tests exercise its real geometry and nodes.
@@ -368,5 +375,51 @@ describe("card-wire alignment", () => {
     expect(keyed(last, "wire-spine-bottom-line-b")).toBeUndefined();
     const lastElbow = required(keyed(last, "wire-elbow-b"), "last elbow");
     expect(drawOps(lastElbow)[0]?.points?.[0]).toEqual([connections.SPINE_X, 0]);
+  });
+});
+
+describe("row motion transforms", () => {
+  it("carries offset, scale and opacity on child, group and root rows without the host animation", () => {
+    const ui = recordingUi();
+    const layout = connections.wireLayout(MEMBERS, 1);
+    const row = required(layout.rows[0], "row a");
+    const noBeams: Motion = {
+      beams: () => [],
+      beamProgress: () => undefined,
+      beamOpacity: () => undefined,
+    };
+    const moved = { offset: { x: 0, y: 18 }, scale: 0.98, opacity: 0.5 };
+    const child = connections.childRow(
+      ui.ui,
+      ui.ui.box({ key: "card" }),
+      layout,
+      row,
+      noBeams,
+      false,
+      false,
+      moved,
+    );
+    expect(child.props).toMatchObject(moved);
+    expect(child.props["layout"]).toBeUndefined();
+
+    const group = connections.groupRow(ui.ui, ui.ui.box({ key: "group" }), moved);
+    expect(group.props).toMatchObject(moved);
+    expect(group.props["layout"]).toBeUndefined();
+
+    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true, true);
+    expect(root.props["layout"]).toBeUndefined();
+    const still = connections.childRow(
+      ui.ui,
+      ui.ui.box({ key: "card" }),
+      layout,
+      row,
+      noBeams,
+      false,
+    );
+    expect(still.props).toMatchObject({
+      offset: { x: 0, y: 0 },
+      scale: 1,
+      opacity: 1,
+    });
   });
 });

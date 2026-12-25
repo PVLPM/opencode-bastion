@@ -7,7 +7,7 @@ import { flush } from "../stub-host";
 
 const require = createRequire(import.meta.url);
 
-type Curve = "linear" | "standard" | "out" | "beam";
+type Curve = "linear" | "standard" | "out" | "move" | "beam";
 interface ActiveBeam extends Beam {
   readonly elapsed: number;
 }
@@ -18,7 +18,14 @@ interface FrameLoop {
   readonly beamProgress: (id: string) => number | undefined;
   readonly beamOpacity: (id: string) => number | undefined;
   readonly start: (key: string, curve: Curve, duration: number, delay?: number) => boolean;
-  readonly move: (key: string, curve: Curve, duration: number, from: number, to: number) => boolean;
+  readonly move: (
+    key: string,
+    curve: Curve,
+    duration: number,
+    from: number,
+    to: number,
+    delay?: number,
+  ) => boolean;
   readonly progress: (key: string) => number;
   readonly value: (key: string, target: number) => number;
   readonly cancel: (key: string) => void;
@@ -31,6 +38,10 @@ interface BeamsModule {
   readonly BEAM_MS: number;
   readonly BEAM_EXPIRY_MS: number;
   readonly BLOCK_MS: number;
+  readonly CARD_ENTER_MS: number;
+  readonly CARD_MOVE_MS: number;
+  readonly CARD_STAGGER_MAX_MS: number;
+  readonly CARD_STAGGER_MS: number;
   readonly CONNECTOR_MS: number;
   readonly DETAILS_CLOSE_MS: number;
   readonly DETAILS_OPEN_MS: number;
@@ -282,31 +293,43 @@ describe("the one shared frame loop", () => {
     expect(host.waits).toHaveLength(0);
   });
 
-  it("runs a card's details transitions while the lanes are collapsed", async () => {
+  it("runs a card's details and row transitions while the lanes are collapsed", async () => {
     const host = harness();
     host.loop.setLanesVisible(false);
     expect(host.loop.move("details:ses_child", "out", motion.DETAILS_OPEN_MS, 0, 1)).toBe(true);
     expect(
       host.loop.move("details-rotate:ses_child", "standard", motion.DETAILS_ROTATE_MS, 0, 1),
     ).toBe(true);
+    expect(host.loop.move("card:move:ses_child", "move", motion.CARD_MOVE_MS, 79, 0, 40)).toBe(
+      true,
+    );
     host.runDeferred();
     await host.runNext();
 
     await host.resolveNext(0.13);
     expect(host.loop.value("details:ses_child", 1)).toBeCloseTo(motion.transitionEase(0.5, "out"));
+    // The delayed move is partway from 79 to 0, never starting from the new place.
+    const cardAt130 = host.loop.value("card:move:ses_child", 0);
+    expect(cardAt130).toBeGreaterThan(0);
+    expect(cardAt130).toBeLessThan(79);
     expect(host.loop.active()).toBe(true);
 
-    // The chevron's 160 ms runs out first; the height's 260 ms keeps the loop armed.
+    // The chevron's 160 ms runs out first; the move and height keep the loop armed.
     await host.resolveNext(0.02);
     expect(host.loop.value("details-rotate:ses_child", 1)).toBeCloseTo(
       motion.transitionEase(150 / 160, "standard"),
     );
+    expect(host.loop.value("card:move:ses_child", 0)).toBeLessThan(cardAt130);
     await host.resolveNext(0.02);
     expect(host.loop.value("details-rotate:ses_child", 1)).toBe(1);
-    expect(host.loop.active()).toBe(true);
-
+    // At 270 ms the height has settled but the delayed move is still just short of 0.
     await host.resolveNext(0.1);
     expect(host.loop.value("details:ses_child", 1)).toBe(1);
+    expect(host.loop.value("card:move:ses_child", 0)).toBeGreaterThan(0);
+    expect(host.loop.active()).toBe(true);
+
+    await host.resolveNext(0.02);
+    expect(host.loop.value("card:move:ses_child", 0)).toBe(0);
     expect(host.loop.active()).toBe(false);
     expect(motion.DETAILS_CLOSE_MS).toBe(240);
   });

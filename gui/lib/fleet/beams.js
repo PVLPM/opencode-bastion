@@ -4,7 +4,7 @@
 const { easeBezier } = require("../model.bundle.js");
 
 /** @typedef {Readonly<{ id: string, sessionID: string, direction: "out" | "in" }>} Beam */
-/** @typedef {"linear" | "standard" | "out" | "beam"} Curve */
+/** @typedef {"linear" | "standard" | "out" | "move" | "beam"} Curve */
 /**
  * @typedef {Readonly<{
  *   wait: () => Promise<number>,
@@ -24,6 +24,10 @@ const { easeBezier } = require("../model.bundle.js");
 const BEAM_MS = 680;
 const BEAM_EXPIRY_MS = 900;
 const BLOCK_MS = 320;
+const CARD_ENTER_MS = 280;
+const CARD_MOVE_MS = 240;
+const CARD_STAGGER_MAX_MS = 160;
+const CARD_STAGGER_MS = 40;
 const CONNECTOR_MS = 220;
 const DETAILS_CLOSE_MS = 240;
 const DETAILS_OPEN_MS = 260;
@@ -37,14 +41,14 @@ const LIVE_MS = 1000;
 const MARK_STEP_SECONDS = 1 / 30;
 
 /**
- * A key that runs whether or not the lanes region is collapsed: the lanes' own height, and a
- * card's details transitions (the card list is not Agent Lanes).
+ * A key that runs whether or not the lanes region is collapsed: the lanes' own height, a card's
+ * details transitions and its row's move or arrival (the card list is not Agent Lanes).
  *
  * @param {string} key
  * @returns {boolean}
  */
 function runsCollapsed(key) {
-  return key === "height" || key.startsWith("details");
+  return key === "height" || key.startsWith("details") || key.startsWith("card:");
 }
 
 /**
@@ -101,6 +105,7 @@ function transitionEase(progress, curve) {
   if (curve === "beam") return easeBezier(progress);
   if (curve === "linear") return clampProgress(progress);
   if (curve === "standard") return cubic(progress, 0.2, 0, 0, 1);
+  if (curve === "move") return cubic(progress, 0.77, 0, 0.175, 1);
   return cubic(progress, 0.23, 1, 0.32, 1);
 }
 
@@ -142,7 +147,14 @@ function beamEnvelope(elapsed) {
  *   beamProgress: (id: string) => number | undefined,
  *   beamOpacity: (id: string) => number | undefined,
  *   start: (key: string, curve: Curve, duration: number, delay?: number) => boolean,
- *   move: (key: string, curve: Curve, duration: number, from: number, to: number) => boolean,
+ *   move: (
+ *     key: string,
+ *     curve: Curve,
+ *     duration: number,
+ *     from: number,
+ *     to: number,
+ *     delay?: number,
+ *   ) => boolean,
  *   progress: (key: string) => number,
  *   value: (key: string, target: number) => number,
  *   cancel: (key: string) => void,
@@ -313,13 +325,14 @@ function createFrameLoop(deps) {
      * @param {number} duration
      * @param {number} from
      * @param {number} to
+     * @param {number} [delay]
      * @returns {boolean}
      */
-    move(key, curve, duration, from, to) {
+    move(key, curve, duration, from, to, delay = 0) {
       if (disposed || !deps.visible() || deps.reduced() || (!laneVisible && !runsCollapsed(key))) {
         return false;
       }
-      transitions.set(key, { curve, duration, delay: 0, elapsed: 0, from, to });
+      transitions.set(key, { curve, duration, delay, elapsed: 0, from, to });
       moved();
       arm();
       return true;
@@ -452,6 +465,10 @@ module.exports = {
   BEAM_MS,
   BEAM_EXPIRY_MS,
   BLOCK_MS,
+  CARD_ENTER_MS,
+  CARD_MOVE_MS,
+  CARD_STAGGER_MAX_MS,
+  CARD_STAGGER_MS,
   CONNECTOR_MS,
   DETAILS_CLOSE_MS,
   DETAILS_OPEN_MS,

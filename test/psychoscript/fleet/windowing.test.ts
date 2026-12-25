@@ -50,6 +50,7 @@ function rowsOf(
     detailsOpen: () => false,
     detailsProgress: () => 0,
     detailsRotate: () => 0,
+    rowVersion: () => "0.00:1.000:1.000",
     markPhase: 0,
     openable: () => true,
     reducedMotion: false,

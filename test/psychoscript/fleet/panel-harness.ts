@@ -406,6 +406,7 @@ interface FleetModule {
       detailsOpen: (sessionID: string) => boolean;
       detailsProgress: (sessionID: string) => number;
       detailsRotate: (sessionID: string) => number;
+      rowVersion: (id: string) => string;
       markPhase: number;
       openable: (sessionID: string) => boolean;
       reducedMotion: boolean;

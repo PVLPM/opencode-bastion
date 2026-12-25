@@ -57,9 +57,15 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
 
 ### Known gaps
 
-- **Card motion.** Cards move with the host's layout animation and fade in and
-  out, but the 0.2.2 move timings, the staggered arrival and the wires gliding
-  with them are deferred to 0.3.1; see `DESIGN.md`, "Contract 1.22 gaps".
+- **Card motion.** Cards glide 240ms from their old row top to their new one and new cards
+  arrive with the 0.2.2 280ms rise/fade and 40ms stagger capped at 160ms, their wires moving
+  with them. A pure reorder with an unchanged row count — a card moving within the finished
+  group — is left to the host: the rows keep their keys and start no move of ours, so the
+  host's `ui.virtualList` slides its keyed rows itself (it can step and overshoot slightly
+  when a second reorder re-sorts the group mid-slide). Two further limits remain: contract 1.22 exposes no row height
+  measurement, so a reorder while a details block is open jumps, and rows outside the visible
+  range plus one screen jump; nothing animates on first open, a family change or reduced
+  motion. A move that drops focus does not restore it; see `DESIGN.md`, "Contract 1.22 gaps".
 
 ## 0.2.2
 
