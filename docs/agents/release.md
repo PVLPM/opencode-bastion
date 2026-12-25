@@ -108,4 +108,4 @@ default export and id. The RPC and TUI parts load under Node; the server part
 loads under Bun, because it statically imports `bun:ffi`
 through the collectors and Bun is the runtime the host runs it in. It proves the
 artifact loads; it is not the real Desktop or TUI runtime, does not render the
-panel, and does not replace testing in OpenCode Desktop 2.4.x or 2.5.x.
+panel, and does not replace testing in OpenCode Desktop 2.6.4 or later.
