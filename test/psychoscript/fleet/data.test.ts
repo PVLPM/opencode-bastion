@@ -23,6 +23,7 @@ interface FleetData extends FleetReadData {
   readonly start: () => void;
   readonly changed: Readonly<{ Version: () => number }>;
   readonly panel: (active: boolean) => void;
+  readonly refresh: (sessionID: string) => void;
   readonly family: () =>
     | Readonly<{
         root: SessionInfo;
@@ -1011,6 +1012,30 @@ describe("the paged walk", () => {
     expect(moved).toBe(true);
     expect(entryOf(host, ROOT)?.oldest).toEqual({ id: "msg0", time: 5 });
     expect(entryOf(host, ROOT)?.count).toBe(3);
+  });
+
+  // A session routed or spawned before its first message is walked while its transcript is empty.
+  // The entry that walk leaves is complete and holds nothing to anchor a later head on.
+  it("reads what lands after a walk that found the session empty", async () => {
+    const { host, data, settle } = setup({
+      seed: (stub) => {
+        stub.answer(ROOT_GET, one({ id: ROOT }));
+        stub.answer(FAMILY, page([], undefined));
+        stub.answer(HEAD, page([], undefined));
+      },
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+    expect(entryOf(host, ROOT)).toMatchObject({ count: 0, complete: true });
+
+    host.answer(HEAD, page([assistant("msg2", 20), user("msg1", 10)], "c1"));
+    host.answer(`/api/session/${ROOT}/message?limit=50&cursor=c1`, page([], undefined));
+    data.refresh(ROOT);
+    await settle();
+
+    expect(entryOf(host, ROOT)).toMatchObject({ count: 2, complete: true });
+    expect(entryOf(host, ROOT)?.newest).toEqual({ id: "msg2", time: 20 });
   });
 
   it("walks a session again when the entry it adopted was emptied under its head read", async () => {

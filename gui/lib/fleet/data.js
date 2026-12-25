@@ -1246,7 +1246,9 @@ function createFleetData(ctx, spawn, wait) {
       // value's own at this instant: another window may have emptied it while this page was on the
       // wire, and an emptied entry is no finished history — the walk restarts from the head instead
       // of writing nothing as that session's transcript.
-      const complete = held.complete;
+      // A walk that found the session empty left nothing to anchor on, so no later head could count
+      // as newer than it: such an entry is read as unwalked, or it would stay empty for good.
+      const complete = held.complete && newest !== undefined;
       /** The messages newer than the entry's newest, in chronological order: the head page's own. */
       const newer =
         anchor < 0
