@@ -1038,6 +1038,44 @@ describe("the paged walk", () => {
     expect(entryOf(host, ROOT)?.newest).toEqual({ id: "msg2", time: 20 });
   });
 
+  it("reads the other sessions after one session's walk threw, and retries it next trigger", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([user("msg1", 10)], undefined));
+    host.answer(
+      `/api/session/${CHILD}/message?limit=50&order=desc`,
+      page([user("msg2", 20)], undefined),
+    );
+    let broken = true;
+    host.tap((path) => {
+      if (broken && path === HEAD) throw new Error("synthetic read failure");
+    });
+    data.start();
+    data.panel(true);
+    await expect(settle()).rejects.toThrow("synthetic read failure");
+    await settle();
+    expect(entryOf(host, CHILD)).toMatchObject({ count: 1, complete: true });
+
+    broken = false;
+    data.refresh(ROOT);
+    await settle();
+    expect(entryOf(host, ROOT)).toMatchObject({ count: 1, complete: true });
+  });
+
+  // A read that never answers would hold the one walk slot for the life of the window.
+  it("asks the host to time out every read it waits for", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(HEAD, page([], undefined));
+    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
+    const timeouts = new Set<number | undefined>();
+    host.tap((_path, options) => {
+      timeouts.add(options?.timeout);
+    });
+    data.start();
+    data.panel(true);
+    await settle();
+    expect([...timeouts]).toEqual([60]);
+  });
+
   it("walks a session again when the entry it adopted was emptied under its head read", async () => {
     const { host, data, settle } = setup(familyOf());
     // This window adopts a complete entry, which is what a catch-up asks the head for.

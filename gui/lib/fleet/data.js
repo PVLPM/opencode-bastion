@@ -68,6 +68,12 @@ const SESSION_PREFIX = "/api/session";
 const JOB_PATH = "/api/experimental/job?sessionID=";
 
 /**
+ * Every read here holds a slot until it answers, so each carries the host's own timeout: one that
+ * never answers ends as a failed read and the next trigger asks again.
+ */
+const READ = Object.freeze({ timeout: 60 });
+
+/**
  * The server's own word that a location's catalog changed. A server that is still starting answers
  * every catalog empty and announces each once filled, and `Models.Changed` speaks for the models only.
  */
@@ -722,7 +728,7 @@ function createFleetData(ctx, spawn, wait) {
       cursor === null ? base + "&order=desc" : base + "&cursor=" + encodeURIComponent(cursor);
     const at = Date.now();
     const revert = markOf(meta.get(sessionID));
-    const answer = await Server.RequestAsync("GET", path);
+    const answer = await Server.RequestAsync("GET", path, undefined, READ);
     if (!answer.ok) return undefined;
     // SAFETY: the transcript route answers `{ data, cursor: { next, previous } }`
     // (protocol message.ts:105-115) and every item is one of the session's messages.
@@ -748,7 +754,7 @@ function createFleetData(ctx, spawn, wait) {
   async function readFamily(root, cursor) {
     const base = SESSION_PREFIX + "?parentID=" + encodeURIComponent(root) + "&limit=" + FAMILY_PAGE;
     const path = cursor === null ? base : base + "&cursor=" + encodeURIComponent(cursor);
-    const answer = await Server.RequestAsync("GET", path);
+    const answer = await Server.RequestAsync("GET", path, undefined, READ);
     if (!answer.ok) return undefined;
     // SAFETY: the list route answers `{ data, cursor: { next, previous } }` (protocol
     // session.ts:147-165), each item a `Session.Info`. Its `location` is public when it is there
@@ -956,6 +962,8 @@ function createFleetData(ctx, spawn, wait) {
         const answer = await Server.RequestAsync(
           "GET",
           SESSION_PREFIX + "/" + encodeURIComponent(root),
+          undefined,
+          READ,
         );
         if (!current()) return;
         if (!answer.ok) return;
@@ -1066,6 +1074,8 @@ function createFleetData(ctx, spawn, wait) {
         const answer = await Server.RequestAsync(
           "GET",
           JOB_PATH + encodeURIComponent(root) + "&descendants=true&status=running",
+          undefined,
+          READ,
         );
         if (answer.ok) answered = runningJobs(answer.json);
       } finally {
@@ -1323,14 +1333,19 @@ function createFleetData(ctx, spawn, wait) {
     walking = generation;
     try {
       spawn(async () => {
+        let settled = false;
         try {
           await walk(sessionID, root);
+          settled = true;
         } finally {
+          // A walk that threw is that session's failure alone: it is given up until the next
+          // trigger, and the pass goes on to the others instead of meeting it first every time.
+          if (!settled) denied.add(sessionID);
           // Only the walk still owning the slot may free it: a superseded one would otherwise
           // clear the marker of the walk that replaced it.
           if (walking === generation) walking = 0;
+          if (walking === 0) step();
         }
-        if (walking === 0) step();
       });
     } catch (error) {
       // A spawn that throws synchronously never starts the walk, so its own finally cannot free
@@ -1426,6 +1441,8 @@ function createFleetData(ctx, spawn, wait) {
         const answer = await Server.RequestAsync(
           "GET",
           SESSION_PREFIX + "/" + encodeURIComponent(id),
+          undefined,
+          READ,
         );
         if (generation !== routeGeneration) return;
         if (!answer.ok) break;

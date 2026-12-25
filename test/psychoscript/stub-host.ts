@@ -307,7 +307,12 @@ interface ServerService {
   readonly Connected: StubSignal<boolean>;
   readonly OnEvent: (prefix: string) => StubSignal<ServerEvent>;
   readonly RpcAsync: (rpcId: string, method: string, input?: Json) => Promise<RpcAnswer>;
-  readonly RequestAsync: (method: string, path: string) => Promise<StubResponse>;
+  readonly RequestAsync: (
+    method: string,
+    path: string,
+    body?: Json,
+    options?: Readonly<{ timeout?: number }>,
+  ) => Promise<StubResponse>;
   readonly Resource: (
     path: string,
     version: string | number | boolean | null | undefined,
@@ -596,7 +601,7 @@ export interface StubHost {
   /** Every `Store.Memory` name this test has touched: one per session, never an aggregate. */
   readonly values: () => ReadonlyArray<string>;
   /** Watches each `RequestAsync` path before it answers, so a test can act while one is on the wire. */
-  readonly tap: (hook: (path: string) => void) => void;
+  readonly tap: (hook: (path: string, options?: Readonly<{ timeout?: number }>) => void) => void;
   /** Routes another session, firing `RoutedChanged` as the host does. */
   readonly routeTo: (sessionId: string | undefined) => void;
   /** Fires `Sessions.Changed` with a session's current record. */
@@ -694,7 +699,7 @@ export function createStubHost(options: StubOptions): StubHost {
   const announcements: Array<Readonly<{ message: string; politeness: string }>> = [];
   let serial = 0;
   /** What a test wants to do while a request is in flight. */
-  let hook: ((path: string) => void) | undefined;
+  let hook: ((path: string, options?: Readonly<{ timeout?: number }>) => void) | undefined;
   const routedChanged = stubSignal<StubSession | null>();
   const sessionChanged = stubSignal<StubSession | null>();
   const modelsChanged = stubSignal<undefined>();
@@ -836,10 +841,10 @@ export function createStubHost(options: StubOptions): StubHost {
       }
       return { ok: false, status: 404 };
     },
-    RequestAsync: async (method, path) => {
+    RequestAsync: async (method, path, _body, options) => {
       asked.push(path);
       askedMethods.push(method);
-      hook?.(path);
+      hook?.(path, options);
       const waiting = parks.get(path) ?? 0;
       if (waiting > 0) {
         parks.set(path, waiting - 1);
