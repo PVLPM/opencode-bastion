@@ -159,6 +159,7 @@ function beamEnvelope(elapsed) {
  *   value: (key: string, target: number) => number,
  *   cancel: (key: string) => void,
  *   clear: () => void,
+ *   clearLanes: () => void,
  *   setLanesVisible: (visible: boolean, deferSync?: boolean) => void,
  *   sync: () => void,
  *   serial: () => number,
@@ -202,6 +203,22 @@ function createFrameLoop(deps) {
     beams = [];
     transitions.clear();
     moved();
+  }
+
+  /**
+   * Drops what belongs to Agent Lanes alone. The region hides on every frame of a family with no
+   * lane to draw, so this never touches a beam, a card's details or a card's move.
+   *
+   * @returns {void}
+   */
+  function clearLanes() {
+    let dropped = false;
+    for (const key of [...transitions.keys()]) {
+      if (key !== "height" && runsCollapsed(key)) continue;
+      transitions.delete(key);
+      dropped = true;
+    }
+    if (dropped) moved();
   }
 
   /**
@@ -375,6 +392,7 @@ function createFrameLoop(deps) {
       moved();
     },
     clear,
+    clearLanes,
     /** How many changes the animations have made: a memo version that follows every one. */
     serial() {
       return serial;

@@ -58,6 +58,7 @@ const versions = createVersionGate();
  *   move: (key: string, curve: "linear" | "standard" | "out" | "beam", duration: number, from: number, to: number) => boolean,
  *   start: (key: string, curve: "linear" | "standard" | "out" | "beam", duration: number, delay?: number) => boolean,
  *   clear: () => void,
+ *   clearLanes: () => void,
  *   progress: (key: string) => number,
  *   serial: () => number,
  * }>} FrameLoop
@@ -928,7 +929,7 @@ function createLanesRegion(deps) {
     familyID = undefined;
     activeI18n = undefined;
     deps.tip.close();
-    deps.motion.clear();
+    deps.motion.clearLanes();
     deps.motion.setLanesVisible(false);
   }
 

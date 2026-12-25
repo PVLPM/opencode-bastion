@@ -132,8 +132,8 @@ function answeredTurns(cost: number, tokens: Json): ReadonlyArray<Json> {
   ];
 }
 
-/** One finished root and child with catalog, cost and token details to reveal. */
-function seedDetailsFamily(host: StubHost): void {
+/** One finished root and child with token details to reveal, and no message in either transcript. */
+function seedUnreadDetailsFamily(host: StubHost): void {
   seedFamily(host, finishedRoot(), [
     wireInfo({
       id: CHILD_A,
@@ -149,6 +149,13 @@ function seedDetailsFamily(host: StubHost): void {
       idle: T0 + 5_000,
     }),
   ]);
+  seedSession(host, ROOT, []);
+  seedSession(host, CHILD_A, []);
+}
+
+/** One finished root and child with catalog, cost and token details to reveal. */
+function seedDetailsFamily(host: StubHost): void {
+  seedUnreadDetailsFamily(host);
   seedSession(host, ROOT, answeredTurns(0, ZERO_TOKENS));
   seedSession(host, CHILD_A, answeredTurns(0.42, USAGE));
 }
@@ -229,7 +236,13 @@ describe("the Agent Fleet panel", () => {
     }
   });
 
-  it("eases details height, fade and chevron on the frame loop, reversible midway", async () => {
+  it.each([
+    { family: "with lanes", seed: seedDetailsFamily },
+    // Agent Lanes hides on every frame of such a family; the cards' own motion must outlive that.
+    { family: "with no transcript yet", seed: seedUnreadDetailsFamily },
+  ])("eases details height, fade and chevron on the frame loop, reversible midway ($family)", async ({
+    seed,
+  }) => {
     const mounted = start(
       {
         sessions: [
@@ -237,7 +250,7 @@ describe("the Agent Fleet panel", () => {
           storeSession({ id: CHILD_A, parentId: ROOT, agent: "fixer" }),
         ],
       },
-      seedDetailsFamily,
+      seed,
     );
     await draw(mounted);
     const detailsOf = (node: ReturnType<MountedPanel["render"]>) =>

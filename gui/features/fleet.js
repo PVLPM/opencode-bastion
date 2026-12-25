@@ -939,6 +939,12 @@ function register(ctx, deps) {
   let seenVersion = live.fleet.changed.Version();
   /** The last frame version offered while visible; hidden renders offer this same version back. */
   let seenFrame = "";
+  /** Nothing of the panel is drawn: the lanes let go of their frame and every animation ends. */
+  function restMotion() {
+    lanesRegion.hide();
+    motion.clear();
+  }
+
   // A live change can draw a frame before the clock's next beat (an agent starting after a quiet
   // spell): take the wall clock here, outside the render, so that frame is not drawn from an old
   // one. The clock's own beat and every redraw refresh it too (`redrawNow`).
@@ -951,7 +957,7 @@ function register(ctx, deps) {
     motion.sync();
     marks.sync();
     if (!shown) {
-      lanesRegion.hide();
+      restMotion();
       tip.close();
       clock.sync(false);
       return;
@@ -1221,7 +1227,7 @@ function register(ctx, deps) {
     onClose: () => {
       drawing = false;
       cardMotion.reset();
-      lanesRegion.hide();
+      restMotion();
       clock.sync(false);
       motion.sync();
       marks.sync();
@@ -1240,19 +1246,19 @@ function register(ctx, deps) {
       // Without the host's nodes and the shared view the panel has nothing to draw and nothing
       // true to draw it from: no frame, no clock, and no memo to keep.
       if (ui === undefined || shared === undefined) {
-        lanesRegion.hide();
+        restMotion();
         clock.sync(false);
         return null;
       }
       if (!enabled()) {
-        lanesRegion.hide();
+        restMotion();
         clock.sync(false);
         return null;
       }
       if (!visible) {
         // Offer the last visible version back unchanged. Even the build callback is inert, so a
         // cache miss cannot start model, price or lane work while the window is hidden.
-        lanesRegion.hide();
+        restMotion();
         clock.sync(false);
         return seenFrame === "" ? null : view.Memo(MEMO, seenFrame, () => null);
       }
@@ -1281,7 +1287,7 @@ function register(ctx, deps) {
             shownFleet = fleet;
             followClock(fleet);
             if (fleet === undefined || parts === undefined) {
-              lanesRegion.hide();
+              restMotion();
               return emptyPanel(ui);
             }
             const rows = members(fleet);
