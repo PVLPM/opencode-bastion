@@ -75,6 +75,14 @@ export function canonicalPriceProvider(providerID: string): string | undefined {
   }
 }
 
+/**
+ * Providers that meter usage in dollars even when a plan covers it. OpenCode answers a covered
+ * Go or Zen request with a charge of 0, and the host records that zero, yet the route's own rates
+ * are what the usage counts at, so such a price is exact. Every other zero stays an estimate: a
+ * Claude or ChatGPT login has no published dollar meter.
+ */
+const DOLLAR_METERED: ReadonlySet<string> = new Set(["opencode", "opencode-go", "commandcode"]);
+
 function isJsonObject(
   value: PriceJson | undefined,
 ): value is { readonly [key: string]: PriceJson } {
@@ -559,7 +567,7 @@ export const usageRecords = memoPastOverlay(
 export interface SessionPrice {
   readonly money: Money | undefined;
   /**
-   * Estimated dollars for loaded zero-cost records, not already present in the
+   * Dollars priced here for loaded zero-cost records, not already present in the
    * store's cumulative cost. The loaded window may be incomplete.
    */
   readonly extra: number | undefined;
@@ -583,7 +591,7 @@ export interface SessionPriceInput {
 
 /**
  * The reported cumulative cost is authoritative for priced requests. Only
- * zero-cost records are estimated, so a subscription route adds on top instead
+ * zero-cost records are priced here, so a subscription route adds on top instead
  * of replacing what the host already charged. Every loaded record is priced;
  * token coverage is not proof that the window is complete, because the ledger
  * also includes title, generate and reverted usage that has no message. The
@@ -600,6 +608,7 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
   }
 
   let recorded = 0;
+  let metered = 0;
   let estimated = 0;
   let covered = 0;
   let unknown = false;
@@ -628,7 +637,8 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
       unknown = true;
       continue;
     }
-    estimated += quote;
+    if (model !== undefined && DOLLAR_METERED.has(model.providerID)) metered += quote;
+    else estimated += quote;
   }
 
   if (unknown) return { money: undefined, extra: undefined };
@@ -644,7 +654,8 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
     }
   }
 
-  const usd = reported + estimated;
+  const extra = metered + estimated;
+  const usd = reported + extra;
   if (!Number.isFinite(usd) || usd < 0) return { money: undefined, extra: undefined };
   return {
     money: {
@@ -652,6 +663,6 @@ export function priceSession(input: SessionPriceInput): SessionPrice {
       // A free model adds nothing, so the total stays exact, a zero included.
       estimated: estimated > 0,
     },
-    extra: estimated,
+    extra,
   };
 }

@@ -658,8 +658,9 @@ function detailsSections(ui, agent, at) {
     group2.push(detailRow(ui, "Model ID", detailText(ui, count(route), DETAIL_VALUE)));
   }
   if (agent.cost !== undefined) {
-    const words = `${formatMoney(agent.cost)}${agent.cost.estimated ? " · API-price equivalent" : ""}`;
-    group2.push(detailRow(ui, "Cost", detailText(ui, count(words), DETAIL_VALUE)));
+    group2.push(
+      detailRow(ui, "Cost", detailText(ui, count(formatMoney(agent.cost)), DETAIL_VALUE)),
+    );
   }
   if (agent.startedAt !== undefined) {
     const elapsed = elapsedOf(agent, at.now);

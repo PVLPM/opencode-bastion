@@ -108,12 +108,13 @@ describe("tuiFleetView", () => {
   });
 
   it.each([
-    ["an agent's cost is estimated", { usd: 8.48, estimated: true }, true],
-    ["every cost is recorded", { usd: 8.48, estimated: false }, false],
-    ["no cost is known", undefined, false],
-  ])("explains `~` only when it is on screen: %s", (_name, cost, shown) => {
+    ["an estimated cost", { usd: 8.48, estimated: true }, ["~$8.48"]],
+    ["a recorded cost", { usd: 8.48, estimated: false }, []],
+    ["no cost", undefined, []],
+  ])("marks only a `~` cost for its hover tip: %s", (_name, cost, marked) => {
     const view = tuiFleetView(testFleet(testRoot({ cost }), []), undefined, at(0), 200);
-    expect(view.costNote?.text).toBe(shown ? "~ API-price equivalent, not a bill" : undefined);
+    const hinted = view.root?.head.segments.filter((segment) => segment.estimated);
+    expect(hinted?.map((segment) => segment.text)).toStrictEqual(marked);
   });
 
   it("does not repeat a title the task already opens with", () => {

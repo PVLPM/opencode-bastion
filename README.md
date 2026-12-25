@@ -144,8 +144,9 @@ nothing else leaves your machine.
 prices. It is not a bill. OpenCode records $0 for subscriptions such as a Claude
 or ChatGPT plan, so Bastion estimates those requests from the model's rates or
 models.dev, which helps you see how much of a plan an agent used. A cost without
-`~` is the one OpenCode recorded, for example for an API key, OpenCode Zen or
-OpenCode Go. Free models show `$0.00`. Cost covers the messages Bastion has
+`~` is counted in dollars by the provider: an API key, OpenRouter, OpenCode Zen,
+OpenCode Go or CommandCode. For a plan such as Go it is the usage counted, not an
+extra charge. Hover a `~` cost to see this in the app. Free models show `$0.00`. Cost covers the messages Bastion has
 loaded, so it can be incomplete.
 
 **Which provider ran a model?**

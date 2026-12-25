@@ -703,8 +703,11 @@ labels and axis, which is why the panel is usable at 320px.
   own model rates, else models.dev list prices, applying the request's own
   context tier. The session total is the reported cumulative cost plus estimates
   for its loaded zero-cost requests. `~` marks a value with estimates, so a free
-  model's zero has none, and the TUI explains `~` in one faint line under its
-  header while one is on screen; the 2.6
+  model's zero has none. A zero-cost request on `opencode`, `opencode-go` or
+  `commandcode` is priced the same way without `~`: they meter usage in dollars,
+  and OpenCode reports a request its plan covers as a charge of 0. No panel text
+  explains `~`: Desktop has the tooltip, and the TUI shows the same words while
+  the pointer is on a `~` cost. The 2.6
   GUI prices from the server's `prices.table` (models.dev list prices) as well,
   so it marks its estimates the same way. A compaction that names no model (a
   failed one never does) is estimated by the compaction agent's model, else the

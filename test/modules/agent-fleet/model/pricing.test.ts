@@ -715,6 +715,49 @@ describe("priceSession", () => {
     if (expected !== undefined) expect(result.extra).toBe(expectedExtra);
   });
 
+  it.each([
+    ["opencode-go", false],
+    ["opencode", false],
+    ["commandcode", false],
+    ["claude-agent", true],
+    ["openai", true],
+    // SuperGrok logins also report a covered request as zero, and publish no dollar meter.
+    ["xai", true],
+  ])("prices a zero-cost %s request, estimated: %s", (providerID, estimated) => {
+    const result = priceSession({
+      base: 0,
+      tokens: makeTokens({ input: 500 }),
+      records: usageRecords([
+        makeAssistant({
+          model: { providerID, id: "model" },
+          tokens: makeTokens({ input: 500 }),
+          cost: 0,
+          completed: 10,
+        }),
+      ]),
+      price: () => 0.5,
+    });
+    expect(result).toStrictEqual({ money: { usd: 0.5, estimated }, extra: 0.5 });
+  });
+
+  it("keeps the `~` when one session mixes a metered and a subscription provider", () => {
+    const row = (id: string, providerID: string) =>
+      makeAssistant({
+        id,
+        model: { providerID, id: "model" },
+        tokens: makeTokens({ input: 500 }),
+        cost: 0,
+        completed: 10,
+      });
+    const result = priceSession({
+      base: 0,
+      tokens: makeTokens({ input: 1_000 }),
+      records: usageRecords([row("msg-a", "opencode-go"), row("msg-b", "claude-agent")]),
+      price: () => 0.5,
+    });
+    expect(result).toStrictEqual({ money: { usd: 1, estimated: true }, extra: 1 });
+  });
+
   it("passes compaction usage as aggregated", () => {
     const calls: boolean[] = [];
     priceSession({

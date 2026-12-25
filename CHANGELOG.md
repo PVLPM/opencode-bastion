@@ -28,9 +28,10 @@ in how it shows costs and providers.
 - **Cost after a failed compaction.** A compaction that names no model is now
   estimated (`~`) by the model OpenCode would run it on, so one failed
   compaction no longer hides the card's cost and the family total.
-- **Clearer costs.** A free model shows `$0.00` instead of `~$0.00`. `~` is now
-  explained in the TUI panel and in the Desktop tooltip as an API-price
-  equivalent, not a bill (#6).
+- **Clearer costs.** A free model shows `$0.00` instead of `~$0.00`. Usage
+  that OpenCode Zen, OpenCode Go or CommandCode counts in dollars has no `~`,
+  even when a plan covers it. `~` stays for subscriptions such as Claude or
+  ChatGPT, and hovering it explains it on Desktop and in the TUI (#6).
 - **Provider and model ID.** The TUI names each agent's provider, and a Desktop
   card's details show the exact model ID (#6).
 - **Activity ticker.** A new activity slides in from below while the old line

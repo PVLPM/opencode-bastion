@@ -1,6 +1,6 @@
 import { formatElapsed, formatMoney, formatTokenMetric } from "../model/format";
 import { isTicking } from "../model/status";
-import type { AgentStatus, AgentView, FleetView, LanesView } from "../model/types";
+import type { AgentStatus, AgentView, FleetView, LanesView, Money } from "../model/types";
 
 /**
  * The host theme tones the panel uses. Status tones mirror the Desktop status
@@ -21,6 +21,8 @@ interface TuiSegment {
   readonly text: string;
   readonly tone: TuiTone;
   readonly bold: boolean;
+  /** Set on a cost shown with `~`, which the panel explains on hover. */
+  readonly estimated?: true;
 }
 
 /** One styled row: the segments a terminal line is painted from, and their text. */
@@ -41,8 +43,6 @@ export interface TuiAgentRow {
 
 export interface TuiFleetView {
   readonly header: TuiLine;
-  /** What `~` means, only while a `~` is on screen. */
-  readonly costNote: TuiLine | undefined;
   readonly root: TuiAgentRow | undefined;
   readonly active: readonly TuiAgentRow[];
   readonly finishedHeader: TuiLine | undefined;
@@ -70,6 +70,11 @@ const STATUS_LABEL: Readonly<Record<AgentStatus, string>> = {
 
 function segment(text: string, tone: TuiTone, bold = false): TuiSegment[] {
   return text === "" ? [] : [{ text, tone, bold }];
+}
+
+function costSegment(cost: Money): TuiSegment[] {
+  const parts = segment(formatMoney(cost), "muted");
+  return cost.estimated ? parts.map((part) => ({ ...part, estimated: true })) : parts;
 }
 
 function separator(): TuiSegment[] {
@@ -127,17 +132,19 @@ function headRow(agent: AgentView, now: number, width: number): TuiLine {
   const elapsed = formatElapsed(agent.startedAt, agent.endedAt, now, isTicking(agent));
   const name = clip(agent.agent, AGENT_COLUMN).padEnd(AGENT_COLUMN, " ");
   const status = STATUS_LABEL[agent.status].padEnd(STATUS_COLUMN, " ");
-  const metrics: string[] = [];
-  if (elapsed !== undefined) metrics.push(elapsed);
-  if (agent.tokens !== undefined) metrics.push(formatTokenMetric(agent.tokens.total));
-  if (agent.cost !== undefined) metrics.push(formatMoney(agent.cost));
+  const metrics: TuiSegment[][] = [];
+  if (elapsed !== undefined) metrics.push(segment(elapsed, "muted"));
+  if (agent.tokens !== undefined) {
+    metrics.push(segment(formatTokenMetric(agent.tokens.total), "muted"));
+  }
+  if (agent.cost !== undefined) metrics.push(costSegment(agent.cost));
   if (agent.lines !== undefined) {
     const partial = agent.lines.truncated ? " partial" : "";
-    metrics.push(`+${agent.lines.added} −${agent.lines.removed}${partial}`);
+    metrics.push(segment(`+${agent.lines.added} −${agent.lines.removed}${partial}`, "muted"));
   }
   const parts: TuiSegment[] = [...segment(name, "text", true), ...segment(status, agent.status)];
   for (const metric of metrics) {
-    parts.push(...segment("  ", "faint"), ...segment(metric, "muted"));
+    parts.push(...segment("  ", "faint"), ...metric);
   }
   return line([parts], width);
 }
@@ -251,7 +258,6 @@ export function tuiFleetView(
   if (fleet === undefined) {
     return {
       header: line([segment("No session.", "muted")], width),
-      costNote: undefined,
       root: undefined,
       active: [],
       finishedHeader: undefined,
@@ -275,16 +281,10 @@ export function tuiFleetView(
   if (fleet.totalTokens !== undefined) {
     head.push(separator(), segment(formatTokenMetric(fleet.totalTokens), "muted"));
   }
-  if (fleet.totalCost !== undefined)
-    head.push(separator(), segment(formatMoney(fleet.totalCost), "muted"));
-  const estimated =
-    fleet.totalCost?.estimated === true || members.some((agent) => agent.cost?.estimated === true);
+  if (fleet.totalCost !== undefined) head.push(separator(), costSegment(fleet.totalCost));
   const lanesRows = lanes === undefined ? [] : laneRows(lanes, now, width);
   return {
     header: line(head, width),
-    costNote: estimated
-      ? line([segment("~ API-price equivalent, not a bill", "faint")], width)
-      : undefined,
     root: agentRow(fleet.root, now, width),
     active: fleet.active.map((agent) => agentRow(agent, now, width)),
     finishedHeader:

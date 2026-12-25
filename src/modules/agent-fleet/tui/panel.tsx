@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/solid */
-import { For, Show, createMemo, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 
+import { COST_EXPLANATION } from "../model/cost-copy";
 import type { TuiFleetCaches } from "./caches";
 import { createTuiFleetSource, type TuiFleetData } from "./source";
 import { tuiFleetView, type TuiAgentRow, type TuiLine, type TuiTone } from "./view";
@@ -42,9 +43,12 @@ type TuiColor = Plugin.Context["theme"]["text"]["base"];
 // type leaves that object empty, so the shape is built here instead of inline.
 const spanStyle = (fg: TuiColor, bold: boolean) => ({ fg, bold });
 
-function Segments(props: { readonly line: TuiLine; readonly theme: Plugin.Context["theme"] }) {
+function Segments(props: {
+  readonly segments: TuiLine["segments"];
+  readonly theme: Plugin.Context["theme"];
+}) {
   return (
-    <For each={props.line.segments}>
+    <For each={props.segments}>
       {(segment) => (
         <span style={spanStyle(toneColor(props.theme, segment.tone), segment.bold)}>
           {segment.text}
@@ -57,8 +61,52 @@ function Segments(props: { readonly line: TuiLine; readonly theme: Plugin.Contex
 function Line(props: { readonly line: TuiLine; readonly theme: Plugin.Context["theme"] }) {
   return (
     <text>
-      <Segments line={props.line} theme={props.theme} />
+      <Segments segments={props.line.segments} theme={props.theme} />
     </text>
+  );
+}
+
+/**
+ * A row whose `~` cost explains itself while the pointer is on it. The tip floats under the head
+ * line, so it moves nothing; the whole row rises above the later ones while the tip is open.
+ */
+function CostRow(props: {
+  readonly line: TuiLine;
+  readonly theme: Plugin.Context["theme"];
+  readonly children?: JSX.Element;
+}) {
+  const [hovered, setHovered] = createSignal(false);
+  const at = createMemo(() => props.line.segments.findIndex((segment) => segment.estimated));
+  return (
+    <box flexDirection="column" zIndex={hovered() ? 1 : 0}>
+      <Show when={at() >= 0} fallback={<Line line={props.line} theme={props.theme} />}>
+        <box flexDirection="row">
+          <text>
+            <Segments segments={props.line.segments.slice(0, at())} theme={props.theme} />
+          </text>
+          <text onMouseOver={() => setHovered(true)} onMouseOut={() => setHovered(false)}>
+            <Segments segments={props.line.segments.slice(at(), at() + 1)} theme={props.theme} />
+          </text>
+          <text>
+            <Segments segments={props.line.segments.slice(at() + 1)} theme={props.theme} />
+          </text>
+        </box>
+      </Show>
+      {props.children}
+      <Show when={hovered() && at() >= 0}>
+        <box
+          position="absolute"
+          top={1}
+          left={0}
+          right={0}
+          paddingLeft={1}
+          paddingRight={1}
+          backgroundColor={props.theme.background.surface.overlay}
+        >
+          <text fg={props.theme.text.base}>{COST_EXPLANATION}</text>
+        </box>
+      </Show>
+    </box>
   );
 }
 
@@ -83,12 +131,11 @@ function Section(props: {
 
 function AgentBlock(props: { readonly row: TuiAgentRow; readonly theme: Plugin.Context["theme"] }) {
   return (
-    <box flexDirection="column">
-      <Line line={props.row.head} theme={props.theme} />
+    <CostRow line={props.row.head} theme={props.theme}>
       <Show when={props.row.detail}>
         {(detail) => <Line line={detail()} theme={props.theme} />}
       </Show>
-    </box>
+    </CostRow>
   );
 }
 
@@ -107,8 +154,7 @@ export function FleetPanel(props: FleetPanelProps) {
   );
   return (
     <box flexDirection="column" padding={1}>
-      <Line line={view().header} theme={props.theme} />
-      <Show when={view().costNote}>{(note) => <Line line={note()} theme={props.theme} />}</Show>
+      <CostRow line={view().header} theme={props.theme} />
       <Show when={view().root}>
         {(row) => (
           <>
