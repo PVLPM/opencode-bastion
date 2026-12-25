@@ -31,14 +31,21 @@ export interface TuiLine {
   readonly segments: readonly TuiSegment[];
 }
 
+/** A row with a trailing edge: `left` gives way first, so `right` keeps its numbers. */
+export interface TuiRow {
+  readonly left: TuiLine;
+  readonly right: TuiLine;
+}
+
 /**
- * What the TUI panel draws for one agent: the head row carries identity, status
- * and the numbers a Desktop card shows; the detail row carries the human
- * context and clips gracefully on a narrow panel.
+ * One agent, in the Desktop card's three rows: who it is and how long it ran,
+ * what it does, and which model does it at what usage. A row with nothing to
+ * say is absent.
  */
 export interface TuiAgentRow {
-  readonly head: TuiLine;
-  readonly detail: TuiLine | undefined;
+  readonly head: TuiRow;
+  readonly work: TuiRow | undefined;
+  readonly meta: TuiRow | undefined;
 }
 
 export interface TuiFleetView {
@@ -53,19 +60,18 @@ export interface TuiFleetView {
 
 /** The 12-character `Orchestrator` plus two columns before its bar. */
 const NAME_WIDTH = 14;
-/** Agent column of a head row, wide enough for the longest built-in agent name. */
-const AGENT_COLUMN = 12;
-/** Status column of a head row: `Running` is the widest status word. */
-const STATUS_COLUMN = 7;
+/** Columns kept free between a row's two sides. */
+export const SIDE_GAP = 2;
 /** Shortest bar that still shows a short execution and its gap. */
 const TRACK_MIN = 8;
 
-const STATUS_LABEL: Readonly<Record<AgentStatus, string>> = {
-  running: "Running",
-  waiting: "Waiting",
-  failed: "Failed",
-  done: "Done",
-  unknown: "Unknown",
+/** One mark per status, told apart by its form as well as its tone. */
+const STATUS_MARK: Readonly<Record<AgentStatus, string>> = {
+  running: "●",
+  waiting: "◆",
+  failed: "✗",
+  done: "✓",
+  unknown: "○",
 };
 
 function segment(text: string, tone: TuiTone, bold = false): TuiSegment[] {
@@ -90,8 +96,7 @@ export function clip(text: string, width: number): string {
 /** Keeps the leading width of a run of segments and marks a cut with an ellipsis. */
 function clipSegments(parts: readonly TuiSegment[], width: number): TuiSegment[] {
   if (width <= 0) return [];
-  const total = parts.reduce((length, part) => length + part.text.length, 0);
-  if (total <= width) return [...parts];
+  if (lengthOf(parts) <= width) return [...parts];
   const limit = width - 1;
   const kept: TuiSegment[] = [];
   let used = 0;
@@ -128,27 +133,43 @@ function contextPart(agent: AgentView): string | undefined {
   return `${Math.round((context.used / context.limit) * 100)}% ctx`;
 }
 
-function headRow(agent: AgentView, now: number, width: number): TuiLine {
+type Parts = readonly TuiSegment[];
+
+/** Joins the parts that have something to show with `gap` between them. */
+function joined(parts: readonly Parts[], gap: Parts): TuiSegment[] {
+  return parts
+    .filter((part) => part.length > 0)
+    .flatMap((part, index) => (index === 0 ? part : [...gap, ...part]));
+}
+
+const lengthOf = (parts: Parts): number =>
+  parts.reduce((length, part) => length + part.text.length, 0);
+
+/** The columns left of a trailing side. */
+function leftRoom(right: Parts, width: number): number {
+  return right.length === 0 ? width : width - lengthOf(right) - SIDE_GAP;
+}
+
+function sidedRow(left: Parts, right: Parts, width: number): TuiRow {
+  return { left: line(left, leftRoom(right, width)), right: line(right, width) };
+}
+
+/** A row that is absent when neither side has something to show. */
+function optionalRow(left: Parts, right: Parts, width: number): TuiRow | undefined {
+  return left.length === 0 && right.length === 0 ? undefined : sidedRow(left, right, width);
+}
+
+function headRow(agent: AgentView, now: number, width: number): TuiRow {
   const elapsed = formatElapsed(agent.startedAt, agent.endedAt, now, isTicking(agent));
-  const name = clip(agent.agent, AGENT_COLUMN).padEnd(NAME_WIDTH, " ");
-  const status = STATUS_LABEL[agent.status].padEnd(STATUS_COLUMN, " ");
-  const metrics: TuiSegment[][] = [];
-  if (elapsed !== undefined) metrics.push(segment(elapsed, "muted"));
-  const context = contextPart(agent);
-  if (context !== undefined) metrics.push(segment(context, "muted"));
-  if (agent.tokens !== undefined) {
-    metrics.push(segment(formatTokenMetric(agent.tokens.total), "muted"));
-  }
-  if (agent.cost !== undefined) metrics.push(costSegment(agent.cost));
-  if (agent.lines !== undefined) {
-    const partial = agent.lines.truncated ? " partial" : "";
-    metrics.push(segment(`+${agent.lines.added} −${agent.lines.removed}${partial}`, "muted"));
-  }
-  const parts: TuiSegment[] = [...segment(name, "text", true), ...segment(status, agent.status)];
-  for (const metric of metrics) {
-    parts.push(...segment("  ", "faint"), ...metric);
-  }
-  return line([parts], width);
+  const left = joined(
+    [segment(agent.agent, "text", true), segment(agent.title ?? "", "muted")],
+    segment("  ", "faint"),
+  );
+  const right = joined(
+    [segment(elapsed ?? "", "muted"), segment(STATUS_MARK[agent.status], agent.status)],
+    segment(" ", "faint"),
+  );
+  return sidedRow(left, right, width);
 }
 
 function modelPart(agent: AgentView): string | undefined {
@@ -158,40 +179,54 @@ function modelPart(agent: AgentView): string | undefined {
   return `${agent.model.name} ${effort.charAt(0).toUpperCase()}${effort.slice(1)}`;
 }
 
-function detailRow(agent: AgentView, width: number): TuiLine | undefined {
-  const values: string[] = [];
-  if (agent.current) values.push("current");
-  // The orchestrator's title is usually the opening of its prompt; the prompt
-  // says more, so the title only fills the gap when there is no task.
-  const title =
-    agent.title !== undefined && agent.task?.startsWith(agent.title) === true
-      ? undefined
-      : agent.title;
-  for (const value of [
-    title,
-    agent.task,
-    statePart(agent),
-    agent.activity,
-    agent.model?.providerName,
-    modelPart(agent),
-  ]) {
-    if (value === undefined || value === "" || values.includes(value)) continue;
-    values.push(value);
-  }
-  if (values.length === 0) return undefined;
-  const parts = values.flatMap((value, index) => [
-    ...(index === 0 ? [] : separator()),
-    ...segment(
-      value,
-      index === 0 && agent.current ? "text" : "muted",
-      index === 0 && agent.current,
-    ),
-  ]);
-  return line(parts, width);
+/** The changed-line counts; a session that changed nothing shows none, as on Desktop. */
+function changedLines(agent: AgentView): TuiSegment[] {
+  const lines = agent.lines;
+  if (lines === undefined || (lines.added === 0 && lines.removed === 0)) return [];
+  return segment(`+${lines.added} −${lines.removed}${lines.truncated ? " partial" : ""}`, "muted");
+}
+
+/** The routed-session mark, the prompt and the current action, then the changed lines. */
+function workRow(agent: AgentView, width: number): TuiRow | undefined {
+  const right = changedLines(agent);
+  const state = statePart(agent);
+  const activity = agent.activity === state ? undefined : agent.activity;
+  const mark = agent.current ? segment("current", "text", true) : [];
+  const action = joined(
+    [segment(state ?? "", agent.status), segment(activity ?? "", "muted")],
+    separator(),
+  );
+  // A long prompt gives way to the action, but never below half the row.
+  const room = leftRoom(right, width);
+  const taken = lengthOf(joined([mark, action], separator())) + lengthOf(separator());
+  const task = clip(agent.task ?? "", Math.max(Math.floor(room / 2), room - taken));
+  return optionalRow(joined([mark, segment(task, "muted"), action], separator()), right, width);
+}
+
+/** The provider and model, then the tokens, cost and context use. */
+function metaRow(agent: AgentView, width: number): TuiRow | undefined {
+  const tokens = agent.tokens === undefined ? "" : formatTokenMetric(agent.tokens.total);
+  const right = joined(
+    [
+      segment(tokens, "muted"),
+      agent.cost === undefined ? [] : costSegment(agent.cost),
+      segment(contextPart(agent) ?? "", "muted"),
+    ],
+    segment("  ", "faint"),
+  );
+  const model = segment(modelPart(agent) ?? "", "muted");
+  const named = joined([segment(agent.model?.providerName ?? "", "muted"), model], separator());
+  // On a narrow panel the model name matters more than its provider.
+  const left = lengthOf(named) <= leftRoom(right, width) ? named : model;
+  return optionalRow(left, right, width);
 }
 
 function agentRow(agent: AgentView, now: number, width: number): TuiAgentRow {
-  return { head: headRow(agent, now, width), detail: detailRow(agent, width) };
+  return {
+    head: headRow(agent, now, width),
+    work: workRow(agent, width),
+    meta: metaRow(agent, width),
+  };
 }
 
 /**

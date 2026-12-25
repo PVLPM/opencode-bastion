@@ -1,11 +1,18 @@
 /** @jsxImportSource @opentui/solid */
-import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
+import { For, Index, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 
 import { COST_EXPLANATION } from "../model/cost-copy";
 import type { TuiFleetCaches } from "./caches";
 import { createTuiFleetSource, type TuiFleetData } from "./source";
-import { tuiFleetView, type TuiAgentRow, type TuiLine, type TuiTone } from "./view";
+import {
+  SIDE_GAP,
+  tuiFleetView,
+  type TuiAgentRow,
+  type TuiLine,
+  type TuiRow,
+  type TuiTone,
+} from "./view";
 
 export interface FleetPanelProps {
   readonly data: TuiFleetData;
@@ -66,37 +73,63 @@ function Line(props: { readonly line: TuiLine; readonly theme: Plugin.Context["t
   );
 }
 
-/**
- * A row whose `~` cost explains itself while the pointer is on it. The tip floats under the head
- * line, so it moves nothing; the whole row rises above the later ones while the tip is open.
- */
-function CostRow(props: {
+/** The `~` cost itself. One that goes away under the pointer also reports it leaving. */
+function EstimatedCost(props: {
+  readonly segments: TuiLine["segments"];
+  readonly theme: Plugin.Context["theme"];
+  readonly onHover: (hovered: boolean) => void;
+}) {
+  onCleanup(() => props.onHover(false));
+  return (
+    <text onMouseOver={() => props.onHover(true)} onMouseOut={() => props.onHover(false)}>
+      <Segments segments={props.segments} theme={props.theme} />
+    </text>
+  );
+}
+
+/** One line whose `~` cost, if it has one, reports the pointer entering and leaving it. */
+function CostLine(props: {
   readonly line: TuiLine;
   readonly theme: Plugin.Context["theme"];
-  readonly children?: JSX.Element;
+  readonly onHover: (hovered: boolean) => void;
 }) {
-  const [hovered, setHovered] = createSignal(false);
   const at = createMemo(() => props.line.segments.findIndex((segment) => segment.estimated));
   return (
-    <box flexDirection="column" zIndex={hovered() ? 1 : 0}>
-      <Show when={at() >= 0} fallback={<Line line={props.line} theme={props.theme} />}>
-        <box flexDirection="row">
-          <text>
-            <Segments segments={props.line.segments.slice(0, at())} theme={props.theme} />
-          </text>
-          <text onMouseOver={() => setHovered(true)} onMouseOut={() => setHovered(false)}>
-            <Segments segments={props.line.segments.slice(at(), at() + 1)} theme={props.theme} />
-          </text>
-          <text>
-            <Segments segments={props.line.segments.slice(at() + 1)} theme={props.theme} />
-          </text>
-        </box>
-      </Show>
-      {props.children}
-      <Show when={hovered() && at() >= 0}>
+    <Show when={at() >= 0} fallback={<Line line={props.line} theme={props.theme} />}>
+      <box flexDirection="row">
+        <text>
+          <Segments segments={props.line.segments.slice(0, at())} theme={props.theme} />
+        </text>
+        <EstimatedCost
+          segments={props.line.segments.slice(at(), at() + 1)}
+          theme={props.theme}
+          onHover={props.onHover}
+        />
+        <text>
+          <Segments segments={props.line.segments.slice(at() + 1)} theme={props.theme} />
+        </text>
+      </box>
+    </Show>
+  );
+}
+
+/**
+ * Lines whose `~` cost explains itself while the pointer is on it. The tip floats under the last
+ * line, so it moves nothing; the block rises above the later ones while the tip is open.
+ */
+function CostBlock(props: {
+  readonly height: number;
+  readonly theme: Plugin.Context["theme"];
+  readonly children: (onHover: (hovered: boolean) => void) => JSX.Element;
+}) {
+  const [hovered, setHovered] = createSignal(false);
+  return (
+    <box flexDirection="column" flexShrink={0} zIndex={hovered() ? 1 : 0}>
+      {props.children(setHovered)}
+      <Show when={hovered()}>
         <box
           position="absolute"
-          top={1}
+          top={props.height}
           left={0}
           right={0}
           paddingLeft={1}
@@ -130,12 +163,49 @@ function Section(props: {
 }
 
 function AgentBlock(props: { readonly row: TuiAgentRow; readonly theme: Plugin.Context["theme"] }) {
+  const rows = () =>
+    [props.row.head, props.row.work, props.row.meta].filter(
+      (row): row is TuiRow => row !== undefined,
+    );
   return (
-    <CostRow line={props.row.head} theme={props.theme}>
-      <Show when={props.row.detail}>
-        {(detail) => <Line line={detail()} theme={props.theme} />}
-      </Show>
-    </CostRow>
+    <CostBlock height={rows().length} theme={props.theme}>
+      {(onHover) => (
+        <Index each={rows()}>
+          {(row) => (
+            <box flexDirection="row" height={1} gap={row().right.text === "" ? 0 : SIDE_GAP}>
+              <box flexGrow={1} flexBasis={0} minWidth={0} height={1} overflow="hidden">
+                <Line line={row().left} theme={props.theme} />
+              </box>
+              <box flexShrink={0}>
+                <CostLine line={row().right} theme={props.theme} onHover={onHover} />
+              </box>
+            </box>
+          )}
+        </Index>
+      )}
+    </CostBlock>
+  );
+}
+
+/**
+ * Agents with a blank row between them. Keyed by position, so the one-second clock updates the
+ * lines in place and an open tip stays open.
+ */
+function AgentList(props: {
+  readonly rows: readonly TuiAgentRow[];
+  readonly theme: Plugin.Context["theme"];
+}) {
+  return (
+    <Index each={props.rows}>
+      {(row, index) => (
+        <>
+          <Show when={index > 0}>
+            <box height={1} />
+          </Show>
+          <AgentBlock row={row()} theme={props.theme} />
+        </>
+      )}
+    </Index>
   );
 }
 
@@ -155,7 +225,9 @@ export function FleetPanel(props: FleetPanelProps) {
   );
   return (
     <box flexDirection="column" padding={1}>
-      <CostRow line={view().header} theme={props.theme} />
+      <CostBlock height={1} theme={props.theme}>
+        {(onHover) => <CostLine line={view().header} theme={props.theme} onHover={onHover} />}
+      </CostBlock>
       <Show when={view().root}>
         {(row) => (
           <>
@@ -166,10 +238,10 @@ export function FleetPanel(props: FleetPanelProps) {
       </Show>
       <Show when={view().active.length > 0}>
         <box height={1} />
-        <For each={view().active}>{(row) => <AgentBlock row={row} theme={props.theme} />}</For>
+        <AgentList rows={view().active} theme={props.theme} />
       </Show>
       <Section header={view().finishedHeader} theme={props.theme}>
-        <For each={view().finished}>{(row) => <AgentBlock row={row} theme={props.theme} />}</For>
+        <AgentList rows={view().finished} theme={props.theme} />
       </Section>
       <Section header={view().lanesHeader} theme={props.theme}>
         <For each={view().lanes}>{(line) => <Line line={line} theme={props.theme} />}</For>

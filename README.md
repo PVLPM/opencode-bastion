@@ -150,7 +150,8 @@ extra charge. Hover a `~` cost to see this in the app. Free models show `$0.00`.
 loaded, so it can be incomplete.
 
 **Which provider ran a model?**
-The TUI names the provider before the model on an agent's second line. On
+The TUI names the provider before the model on an agent's third line, where the
+panel is wide enough for both. On
 Desktop, open a card's details to see the provider and the exact model ID.
 
 **Why does a remote MCP server say "remote"?**

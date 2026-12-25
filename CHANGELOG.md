@@ -38,8 +38,10 @@ in how it shows costs and providers.
 - **Full TUI costs.** The TUI now prices a session's whole history, as Desktop
   does. It used to count only the newest messages the terminal had loaded, so a
   long session showed too little.
-- **TUI agent rows.** Context use moved to the first line, between the time and
-  the tokens, and a long agent name no longer touches its status.
+- **TUI agent rows.** An agent now has the Desktop card's three lines: its name,
+  session and time with a status mark; the prompt, current action and changed
+  lines; the provider, model, tokens, cost and context use. Times and usage line
+  up on the right.
 - **Provider and model ID.** The TUI names each agent's provider, and a Desktop
   card's details show the exact model ID (#6).
 - **Activity ticker.** A new activity slides in from below while the old line

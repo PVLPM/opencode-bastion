@@ -9,6 +9,17 @@ function toneOf(line: { segments: readonly { text: string; tone: string }[] }, n
   return line.segments.find((segment) => segment.text.includes(needle))?.tone;
 }
 
+function sides(row: { left: { text: string }; right: { text: string } } | undefined) {
+  return [row?.left.text, row?.right.text];
+}
+
+const USAGE = {
+  tokens: { input: 900, output: 100, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 1_000 },
+  cost: { usd: 0.42, estimated: false },
+  context: { used: 1_000, limit: 2_000 },
+  lines: { added: 12, removed: 3, files: 2, truncated: false },
+};
+
 describe("clip", () => {
   it("leaves text that fits and ellipsizes the rest to the width", () => {
     expect(clip("Fixer", 8)).toBe("Fixer");
@@ -30,63 +41,67 @@ describe("tuiFleetView", () => {
     expect(view.header.text).toContain("12.0k tok");
     expect(view.header.text).toContain("$1.20");
     expect(view.header.segments[0]?.bold).toBe(true);
-    expect(view.root?.head.text).toContain("Orchestrator");
-    expect(view.root?.head.text).toContain("Running");
-    expect(view.root?.head.text).toContain("20s");
-    expect(view.active[0]?.head.text).toContain("Fixer");
-    expect(view.active[0]?.head.text).toContain("10s");
-    expect(view.active[0]?.detail?.text).toContain("Fix the test");
-    expect(view.active[0]?.detail?.text).toContain("Opus 5.5");
+    expect(sides(view.root?.head)).toStrictEqual(["Orchestrator  Ship the pricing page", "20s ●"]);
+    expect(sides(view.active[0]?.head)).toStrictEqual(["Fixer  Fix the failing test", "10s ●"]);
+    expect(sides(view.active[0]?.work)).toStrictEqual(["Fix the test · Editing cart.test.ts", ""]);
+    expect(sides(view.active[0]?.meta)).toStrictEqual(["Anthropic · Opus 5.5", ""]);
     expect(view.finishedHeader).toBeUndefined();
     expect(view.finished).toStrictEqual([]);
     expect(view.lanesHeader).toBeUndefined();
     expect(view.lanes).toStrictEqual([]);
   });
 
-  it("aligns the agent and status columns and colors the status by its state", () => {
-    const fleet = testFleet(testRoot({ status: "done", endedAt: at(-2) }), [
-      runningChild({ agent: "Fixer" }),
-      waitingChild({ agent: "Fixer" }),
-      runningChild({ sessionID: "ses_done", agent: "Oracle", status: "done", endedAt: at(-1) }),
-    ]);
-    const view = tuiFleetView(fleet, undefined, at(0), 120);
-    const running = view.active[0]?.head;
-    const waiting = view.active[1]?.head;
-    expect(running?.text.startsWith("Fixer".padEnd(12))).toBe(true);
-    expect(waiting?.text.startsWith("Fixer".padEnd(12))).toBe(true);
-    expect(toneOf(running ?? { segments: [] }, "Running")).toBe("running");
-    expect(toneOf(waiting ?? { segments: [] }, "Waiting")).toBe("waiting");
-    expect(toneOf(view.root?.head ?? { segments: [] }, "Done")).toBe("done");
-    expect(view.finishedHeader?.text).toBe("Finished (1)");
+  it.each([
+    ["running", "●"],
+    ["waiting", "◆"],
+    ["failed", "✗"],
+    ["done", "✓"],
+    ["unknown", "○"],
+  ] as const)("ends the first row with a %s mark in that status's tone", (status, mark) => {
+    const head = tuiFleetView(testFleet(testRoot({ status }), []), undefined, at(0), 120).root
+      ?.head;
+    expect(head?.right.segments.at(-1)).toMatchObject({ text: mark, tone: status });
   });
 
-  it("carries the model, tokens, cost, context and changed lines when known", () => {
-    const fleet = testFleet(
-      testRoot({
-        tokens: {
-          input: 900,
-          output: 100,
-          reasoning: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          total: 1_000,
-        },
-        cost: { usd: 0.42, estimated: false },
-        context: { used: 1_000, limit: 2_000 },
-        lines: { added: 12, removed: 3, files: 2, truncated: false },
-      }),
-      [],
-    );
-    const view = tuiFleetView(fleet, undefined, at(0), 200);
-    expect(view.root?.head.text).toContain("50% ctx  1.0k tok");
-    expect(view.root?.head.text).toContain("$0.42");
-    expect(view.root?.head.text).toContain("+12 −3");
-    expect(view.root?.detail?.text).not.toContain("ctx");
+  it("carries the changed lines, then the tokens, cost and context at the trailing edge", () => {
+    const view = tuiFleetView(testFleet(testRoot(USAGE), []), undefined, at(0), 200);
+    expect(view.root?.work?.right.text).toBe("+12 −3");
+    expect(view.root?.meta?.right.text).toBe("1.0k tok  $0.42  50% ctx");
   });
 
-  it("keeps a gap between the longest agent name and its status", () => {
-    const view = tuiFleetView(testFleet(testRoot({ status: "done" }), []), undefined, at(0), 200);
-    expect(view.root?.head.text).toMatch(/^Orchestrator {2}Done/u);
+  it("gives way on the left before the usage on a narrow panel, provider first", () => {
+    const meta = (width: number) =>
+      tuiFleetView(testFleet(testRoot(USAGE), []), undefined, at(0), width).root?.meta;
+    const usage = "1.0k tok  $0.42  50% ctx";
+    expect(sides(meta(46))).toStrictEqual(["Anthropic · Opus 5.5", usage]);
+    expect(sides(meta(40))).toStrictEqual(["Opus 5.5", usage]);
+    expect(sides(meta(31))).toStrictEqual(["Opus…", usage]);
+  });
+
+  it("shortens a long prompt so the current action stays visible", () => {
+    const root = testRoot({ current: true, task: "Ship the pricing page. ".repeat(10) });
+    const work = tuiFleetView(testFleet(root, []), undefined, at(0), 80).root?.work;
+    expect(work?.left.text).toMatch(/^current · Ship the .*… · Delegating to Fixer$/u);
+    expect(work?.left.text).toHaveLength(80);
+  });
+
+  it("says why an agent waits once, in the waiting tone", () => {
+    const child = waitingChild({ activity: "Waiting for permission" });
+    const view = tuiFleetView(testFleet(testRoot(), [child]), undefined, at(0), 120);
+    expect(view.active[0]?.work?.left.text).toBe("Waiting for permission");
+    expect(toneOf(view.active[0]?.work?.left ?? { segments: [] }, "Waiting")).toBe("waiting");
+  });
+
+  it("leaves out a row with nothing to show", () => {
+    const root = testRoot({
+      status: "done",
+      activity: undefined,
+      model: undefined,
+      lines: { added: 0, removed: 0, files: 0, truncated: false },
+    });
+    const view = tuiFleetView(testFleet(root, []), undefined, at(0), 120);
+    expect(view.root?.work).toBeUndefined();
+    expect(view.root?.meta).toBeUndefined();
   });
 
   it("shows the model's effort and marks the routed session", () => {
@@ -94,20 +109,11 @@ describe("tuiFleetView", () => {
       runningChild({ effort: "low" }),
     ]);
     const view = tuiFleetView(fleet, undefined, at(0), 200);
-    expect(view.root?.detail?.text).toContain("Opus 5.5 Medium");
-    expect(view.root?.detail?.text).toContain("current");
-    expect(toneOf(view.root?.detail ?? { segments: [] }, "current")).toBe("text");
-    expect(view.active[0]?.detail?.text).toContain("Opus 5.5 Low");
-    expect(view.active[0]?.detail?.text).not.toContain("current");
-  });
-
-  it("names the provider right before the model", () => {
-    const fleet = testFleet(testRoot({ effort: "medium" }), []);
-    const provider = fleet.root.model?.providerName ?? "";
-    expect(provider).not.toBe("");
-    expect(tuiFleetView(fleet, undefined, at(0), 200).root?.detail?.text).toContain(
-      `${provider} · Opus 5.5 Medium`,
-    );
+    expect(view.root?.meta?.left.text).toBe("Anthropic · Opus 5.5 Medium");
+    expect(view.root?.work?.left.text).toBe("current · Delegating to Fixer");
+    expect(toneOf(view.root?.work?.left ?? { segments: [] }, "current")).toBe("text");
+    expect(view.active[0]?.meta?.left.text).toBe("Anthropic · Opus 5.5 Low");
+    expect(view.active[0]?.work?.left.text).not.toContain("current");
   });
 
   it.each([
@@ -115,23 +121,10 @@ describe("tuiFleetView", () => {
     ["a recorded cost", { usd: 8.48, estimated: false }, []],
     ["no cost", undefined, []],
   ])("marks only a `~` cost for its hover tip: %s", (_name, cost, marked) => {
-    const view = tuiFleetView(testFleet(testRoot({ cost }), []), undefined, at(0), 200);
-    const hinted = view.root?.head.segments.filter((segment) => segment.estimated);
+    const root = testRoot({ ...USAGE, cost });
+    const view = tuiFleetView(testFleet(root, []), undefined, at(0), 200);
+    const hinted = view.root?.meta?.right.segments.filter((segment) => segment.estimated);
     expect(hinted?.map((segment) => segment.text)).toStrictEqual(marked);
-  });
-
-  it("does not repeat a title the task already opens with", () => {
-    const fleet = testFleet(
-      testRoot({
-        title: "Ship the pricing page",
-        task: "Ship the pricing page.",
-        taskText: "Ship the pricing page.",
-      }),
-      [],
-    );
-    const detail = tuiFleetView(fleet, undefined, at(0), 200).root?.detail?.text;
-    expect(detail).toContain("Ship the pricing page.");
-    expect(detail?.match(/Ship the pricing page/gu)).toHaveLength(1);
   });
 
   it("labels a truncated diff as partial", () => {
@@ -139,7 +132,7 @@ describe("tuiFleetView", () => {
       testRoot({ lines: { added: 4, removed: 1, files: 1, truncated: true } }),
       [],
     );
-    expect(tuiFleetView(fleet, undefined, at(0), 200).root?.head.text).toContain("+4 −1 partial");
+    expect(tuiFleetView(fleet, undefined, at(0), 200).root?.work?.right.text).toBe("+4 −1 partial");
   });
 
   it("reports no session without a fleet", () => {
