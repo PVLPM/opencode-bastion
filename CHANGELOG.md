@@ -14,6 +14,7 @@ User-facing release notes for OpenCode Bastion.
   could blank it for about half a second and draw the family again.
 - **Desktop: a finished agent gets its check mark right away.** Its card could
   keep the unknown mark and no time until something else changed.
+- **TUI: a waiting agent says why only once.** Its row repeated the reason.
 - **TUI: the CPU and RAM footer stays on one line.** In a narrow footer it
   wrapped over several rows. A reading that does not fit is now left out whole.
 

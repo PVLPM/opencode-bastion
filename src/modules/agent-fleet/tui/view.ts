@@ -190,7 +190,8 @@ function changedLines(agent: AgentView): TuiSegment[] {
 function workRow(agent: AgentView, width: number): TuiRow | undefined {
   const right = changedLines(agent);
   const state = statePart(agent);
-  const activity = agent.activity === state ? undefined : agent.activity;
+  // A waiting agent's activity is its reason again with an ellipsis; say it once.
+  const activity = agent.status === "waiting" ? undefined : agent.activity;
   const mark = agent.current ? segment("current", "text", true) : [];
   const action = joined(
     [segment(state ?? "", agent.status), segment(activity ?? "", "muted")],
