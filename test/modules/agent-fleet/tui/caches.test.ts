@@ -55,6 +55,7 @@ describe("createTuiFleetCaches", () => {
         ...createTuiFleetSource(fake.data, () => "ses-root", {
           lineRefresh: shared.caches.lineRefresh,
           firstUser: shared.caches.firstUser,
+          usageHistory: shared.caches.usageHistory,
           fetchPrices: shared.caches.fetchPrices,
           log: () => undefined,
         }),

@@ -144,6 +144,7 @@ export function FleetPanel(props: FleetPanelProps) {
   const source = createTuiFleetSource(props.data, () => props.sessionID, {
     lineRefresh: props.caches.lineRefresh,
     firstUser: props.caches.firstUser,
+    usageHistory: props.caches.usageHistory,
     fetchPrices: props.caches.fetchPrices,
     log: props.log,
   });

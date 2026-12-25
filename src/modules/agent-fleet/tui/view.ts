@@ -130,10 +130,12 @@ function contextPart(agent: AgentView): string | undefined {
 
 function headRow(agent: AgentView, now: number, width: number): TuiLine {
   const elapsed = formatElapsed(agent.startedAt, agent.endedAt, now, isTicking(agent));
-  const name = clip(agent.agent, AGENT_COLUMN).padEnd(AGENT_COLUMN, " ");
+  const name = clip(agent.agent, AGENT_COLUMN).padEnd(NAME_WIDTH, " ");
   const status = STATUS_LABEL[agent.status].padEnd(STATUS_COLUMN, " ");
   const metrics: TuiSegment[][] = [];
   if (elapsed !== undefined) metrics.push(segment(elapsed, "muted"));
+  const context = contextPart(agent);
+  if (context !== undefined) metrics.push(segment(context, "muted"));
   if (agent.tokens !== undefined) {
     metrics.push(segment(formatTokenMetric(agent.tokens.total), "muted"));
   }
@@ -170,10 +172,8 @@ function detailRow(agent: AgentView, width: number): TuiLine | undefined {
     agent.task,
     statePart(agent),
     agent.activity,
-    modelPart(agent),
-    contextPart(agent),
-    // The same model name can come from several providers; last, so a narrow panel cuts it first.
     agent.model?.providerName,
+    modelPart(agent),
   ]) {
     if (value === undefined || value === "" || values.includes(value)) continue;
     values.push(value);

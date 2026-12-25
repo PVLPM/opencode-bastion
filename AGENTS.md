@@ -97,6 +97,12 @@ code navigation. Each worktree keeps its own local index:
   merging the pages below in one pass. It has no TTL, timer, polling loop or size
   cap: a walk ends at the gate, the route or the session's start, and the entry
   ends when the last window showing the family leaves.
+- The TUI has one scoped exception of its own: its store keeps only each
+  session's newest message page and offers a plugin no way to load older ones,
+  so `src/modules/agent-fleet/tui/usage-history.ts` pages the family's
+  transcripts once with `client.message.list` and keeps the model, cost and
+  tokens of settled turns, with no content. Only prices read it; a later walk
+  stops at what an earlier one holds. It has no timer and no polling.
 - Source layout: entries `src/{server.ts,tui.ts,rpc.ts}`, `src/shared/`
   (module contract and settings only), and
   `src/modules/<module>/{model,data,tui,collect,server}`. `model/` is pure.

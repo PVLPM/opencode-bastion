@@ -60,6 +60,9 @@ export interface FleetReadData {
   };
 }
 
+/** The messages a session is priced by, for a store that holds only the newest of them. */
+export type UsageMessages = (sessionID: string) => readonly SessionMessageInfo[];
+
 /** A session's changed lines by the map key the part chose. */
 export type LineMap = ReadonlyMap<string, LineStats | undefined>;
 
@@ -218,10 +221,12 @@ const estimates = new WeakMap<
  * Whether any loaded member carries usage the host did not price. A mixed
  * session reports a base cost but still contains unpriced records.
  */
-export function needsEstimate(data: FleetReadData, infos: readonly SessionInfo[]): boolean {
-  return infos.some((info) =>
-    needsEstimateOf(info, usageRecords(data.session.message.list(info.id))),
-  );
+export function needsEstimate(
+  data: FleetReadData,
+  infos: readonly SessionInfo[],
+  usage: UsageMessages = (sessionID) => data.session.message.list(sessionID),
+): boolean {
+  return infos.some((info) => needsEstimateOf(info, usageRecords(usage(info.id))));
 }
 
 export interface FleetReadInput {
@@ -236,6 +241,8 @@ export interface FleetReadInput {
   readonly complete: boolean;
   readonly lines: (sessionID: string) => LineStats | undefined;
   readonly prices: PriceTable | undefined;
+  /** Absent when the store holds the whole transcript. */
+  readonly usage?: UsageMessages | undefined;
   /** The host's running jobs for this family; undefined when unknown. */
   readonly jobs?: readonly JobRef[] | undefined;
 }
@@ -251,6 +258,7 @@ export function buildFleetRead(input: FleetReadInput): FleetView {
     info,
     running: data.session.status(info.id) === "running",
     messages: data.session.message.list(info.id),
+    usage: input.usage?.(info.id),
     permissions: data.session.permission.list(info.id)?.length ?? 0,
     forms: data.session.form.list(info.id, info.location)?.length ?? 0,
     lines: input.lines(info.id),
@@ -261,6 +269,7 @@ export function buildFleetRead(input: FleetReadInput): FleetView {
     info,
     running: false,
     messages: data.session.message.list(info.id),
+    usage: input.usage?.(info.id),
     permissions: 0,
     forms: 0,
     lines: undefined,

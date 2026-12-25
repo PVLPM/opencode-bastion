@@ -18,6 +18,8 @@ export interface SessionSnapshot {
   info: SessionInfo;
   running: boolean;
   messages: readonly SessionMessageInfo[];
+  /** The whole transcript's usage, when `messages` is only its newest page. */
+  usage?: readonly SessionMessageInfo[] | undefined;
   permissions: number;
   forms: number;
   lines: LineStats | undefined;
@@ -76,7 +78,7 @@ const memberPrices = new WeakMap<
 
 /** A decided cost and the estimated share the store's cumulative cost omits. */
 function memberCost(input: FleetInput, snapshot: SessionSnapshot): SessionPrice {
-  const records = usageRecords(snapshot.messages);
+  const records = usageRecords(snapshot.usage ?? snapshot.messages);
   const base = snapshot.info.cost;
   const tokens = snapshot.info.tokens;
   const key = input.priceKey;

@@ -7,6 +7,7 @@ import type { JobRef } from "../model/background";
 import type { PriceTable } from "../model/pricing";
 import type { FleetView, LanesView } from "../model/types";
 import type { FirstUserMessages } from "./first-user";
+import type { UsageHistory } from "./usage-history";
 
 /** The TUI data slice: the shared read and sync shapes; the SDK types erase. */
 export type TuiFleetData = FleetReadData &
@@ -20,6 +21,8 @@ export interface TuiFleetHost {
   readonly lineRefresh: LineRefresh;
   /** The session's first prompt, when the store's page may not hold it. */
   readonly firstUser: FirstUserMessages;
+  /** The usage older than the store's page, which the prices need. */
+  readonly usageHistory: UsageHistory;
   readonly fetchPrices: () => Promise<PriceTable>;
   readonly log: (message: string, cause: unknown) => void;
 }
@@ -61,6 +64,22 @@ export function createTuiFleetSource(
     }
   }
 
+  /**
+   * One session at a time: a page carries whole messages, and a large family has many sessions.
+   * A session whose first prompt is already loaded has nothing older to read.
+   */
+  async function loadUsage(rootID: string, ids: readonly string[]): Promise<void> {
+    for (const id of ids) {
+      const first = await host.firstUser.resolve(id);
+      if (disposed || syncedRoot !== rootID) return;
+      const loaded = data.session.message.list(id);
+      if (first !== undefined && loaded.some((message) => message.id === first)) continue;
+      await host.usageHistory.load(id);
+      if (disposed || syncedRoot !== rootID) return;
+      setRevision((value) => value + 1);
+    }
+  }
+
   async function syncFamily(rootID: string): Promise<void> {
     await data.session.sync(rootID);
     if (disposed || syncedRoot !== rootID) return;
@@ -88,6 +107,7 @@ export function createTuiFleetSource(
     void Promise.all(ids.map((id) => host.firstUser.resolve(id))).then(() => {
       if (!disposed && syncedRoot === rootID) setRevision((value) => value + 1);
     });
+    void loadUsage(rootID, ids);
   }
 
   createEffect(() => {
@@ -128,6 +148,8 @@ export function createTuiFleetSource(
       children,
       descendants,
       jobs: data.job?.list(rootID),
+      usage: (sessionID: string) =>
+        host.usageHistory.merge(sessionID, data.session.message.list(sessionID)),
       scope: rootID,
       currentID: routedID,
       connected: true,

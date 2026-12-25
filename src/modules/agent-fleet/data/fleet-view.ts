@@ -8,6 +8,7 @@ import type { FleetView, LanesView } from "../model/types";
 import {
   type FleetReadData,
   type FleetReadInput,
+  type UsageMessages,
   buildFleetRead,
   buildLanesRead,
   needsEstimate,
@@ -63,6 +64,7 @@ export function createPriceTable(
         readonly children: readonly SessionInfo[];
         readonly descendants: readonly SessionInfo[];
         readonly data: FleetReadData;
+        readonly usage?: UsageMessages | undefined;
       }
     | undefined
   >,
@@ -79,7 +81,7 @@ export function createPriceTable(
     const current = family();
     if (current === undefined) return;
     const members = [current.root, ...current.children, ...current.descendants];
-    if (!needsEstimate(current.data, members)) return;
+    if (!needsEstimate(current.data, members, current.usage)) return;
     started = true;
     void fetchPrices().then(
       (table) => {

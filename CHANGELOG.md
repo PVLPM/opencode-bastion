@@ -32,6 +32,11 @@ in how it shows costs and providers.
   that OpenCode Zen, OpenCode Go or CommandCode counts in dollars has no `~`,
   even when a plan covers it. `~` stays for subscriptions such as Claude or
   ChatGPT, and hovering it explains it on Desktop and in the TUI (#6).
+- **Full TUI costs.** The TUI now prices a session's whole history, as Desktop
+  does. It used to count only the newest messages the terminal had loaded, so a
+  long session showed too little.
+- **TUI agent rows.** Context use moved to the first line, between the time and
+  the tokens, and a long agent name no longer touches its status.
 - **Provider and model ID.** The TUI names each agent's provider, and a Desktop
   card's details show the exact model ID (#6).
 - **Activity ticker.** A new activity slides in from below while the old line

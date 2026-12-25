@@ -78,10 +78,15 @@ describe("tuiFleetView", () => {
       [],
     );
     const view = tuiFleetView(fleet, undefined, at(0), 200);
-    expect(view.root?.head.text).toContain("1.0k tok");
+    expect(view.root?.head.text).toContain("50% ctx  1.0k tok");
     expect(view.root?.head.text).toContain("$0.42");
     expect(view.root?.head.text).toContain("+12 −3");
-    expect(view.root?.detail?.text).toContain("50% ctx");
+    expect(view.root?.detail?.text).not.toContain("ctx");
+  });
+
+  it("keeps a gap between the longest agent name and its status", () => {
+    const view = tuiFleetView(testFleet(testRoot({ status: "done" }), []), undefined, at(0), 200);
+    expect(view.root?.head.text).toMatch(/^Orchestrator {2}Done/u);
   });
 
   it("shows the model's effort and marks the routed session", () => {
@@ -96,15 +101,13 @@ describe("tuiFleetView", () => {
     expect(view.active[0]?.detail?.text).not.toContain("current");
   });
 
-  it("names the provider last, so a narrow panel cuts it first", () => {
-    const fleet = testFleet(testRoot({ context: { used: 1_000, limit: 2_000 } }), []);
-    const wide = tuiFleetView(fleet, undefined, at(0), 200).root?.detail?.text ?? "";
+  it("names the provider right before the model", () => {
+    const fleet = testFleet(testRoot({ effort: "medium" }), []);
     const provider = fleet.root.model?.providerName ?? "";
     expect(provider).not.toBe("");
-    expect(wide.endsWith(`50% ctx · ${provider}`)).toBe(true);
-    const narrow = tuiFleetView(fleet, undefined, at(0), wide.length - 1).root?.detail?.text;
-    expect(narrow).toContain("50% ctx");
-    expect(narrow).not.toContain(provider);
+    expect(tuiFleetView(fleet, undefined, at(0), 200).root?.detail?.text).toContain(
+      `${provider} · Opus 5.5 Medium`,
+    );
   });
 
   it.each([

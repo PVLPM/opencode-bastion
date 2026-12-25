@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLineRefresh } from "../../../../src/modules/agent-fleet/data/line-refresh";
 import type { FirstUserMessages } from "../../../../src/modules/agent-fleet/tui/first-user";
 import {
+  createUsageHistory,
+  type UsageHistory,
+} from "../../../../src/modules/agent-fleet/tui/usage-history";
+import {
   createTuiFleetSource,
   type TuiFleetData,
 } from "../../../../src/modules/agent-fleet/tui/source";
@@ -40,11 +44,16 @@ function mount(
   fake: ReturnType<typeof createFakeHost>,
   routed = "ses-root",
   firstUser = loadedFirstUsers(fake),
+  usageHistory: UsageHistory = createUsageHistory(
+    async () => ({ data: [], cursor: {} }),
+    () => undefined,
+  ),
 ) {
   return createRoot((dispose) => ({
     ...createTuiFleetSource(fake.data, () => routed, {
       lineRefresh: createLineRefresh((input) => fake.client.session.diff(input)),
       firstUser,
+      usageHistory,
       fetchPrices: () => fake.host.fetchPrices(),
       log: () => undefined,
     }),
@@ -222,6 +231,53 @@ describe("createTuiFleetSource", () => {
       );
       expect(source.fleet()?.root.cost).toStrictEqual({ usd: 10, estimated: true });
       expect(fake.calls.priceFetches()).toBe(1);
+    } finally {
+      source.dispose();
+    }
+  });
+
+  it("prices the usage older than the store's message page", async () => {
+    const tokens = makeTokens({ input: 1_000_000 });
+    const turn = (id: string, at: number) =>
+      makeAssistant({ id, created: at, completed: at + 5, tokens, cost: 0 });
+    const newest = turn("msg-new", 50);
+    const fake = createFakeHost({
+      routed: "ses-root",
+      sessions: [
+        {
+          info: makeSession({
+            id: "ses-root",
+            agent: "orchestrator",
+            cost: 0,
+            tokens: makeTokens({ input: 3_000_000 }),
+          }),
+          messages: [newest],
+        },
+      ],
+      models: [makeModel({ cost: [{ input: 10, output: 0, cache: { read: 0, write: 0 } }] })],
+      providers: [makeProvider()],
+    });
+    const source = mount(
+      fake,
+      "ses-root",
+      {
+        get: () => "msg-user-10",
+        waiting: () => false,
+        resolve: () => Promise.resolve("msg-user-10"),
+      },
+      createUsageHistory(
+        async () => ({
+          data: [newest, turn("msg-b", 30), turn("msg-a", 20), makeUser(10)],
+          cursor: {},
+        }),
+        () => undefined,
+      ),
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(source.fleet()?.root.cost).toStrictEqual({ usd: 30, estimated: true }),
+      );
+      expect(source.fleet()?.totalCost).toStrictEqual({ usd: 30, estimated: true });
     } finally {
       source.dispose();
     }
