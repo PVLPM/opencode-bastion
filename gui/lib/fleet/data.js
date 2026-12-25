@@ -402,8 +402,14 @@ function createFleetData(ctx, spawn, wait) {
   /** Versions folded into every resource key: a reconnect and a catalog change move them (§3.3). */
   let epoch = 0;
   let catalogVersion = 0;
-  /** Moves when the server announces a request or its reply: no `messagesVersion` does (2.6.7). */
-  let inboxEvents = 0;
+  /**
+   * How many requests and replies the server has announced, per session, and for those that named
+   * none: no `messagesVersion` moves for a wait (2.6.7), so these version a session's two lists.
+   *
+   * @type {Map<string, number>}
+   */
+  const asked = new Map();
+  let askedUnnamed = 0;
 
   /**
    * The cached reads whose answer was still on its way when a build asked, path to version, and how
@@ -779,7 +785,7 @@ function createFleetData(ctx, spawn, wait) {
    */
   function inbox(sessionID) {
     const base = SESSION_PREFIX + "/" + encodeURIComponent(sessionID);
-    const version = epoch + ":" + inboxEvents;
+    const version = epoch + ":" + askedUnnamed + ":" + (asked.get(sessionID) ?? 0);
     return {
       permissions: listAt(base + "/permission", version),
       forms: listAt(base + "/form", version),
@@ -1449,6 +1455,34 @@ function createFleetData(ctx, spawn, wait) {
   }
 
   /**
+   * A request or a question was asked or answered. Only the named session's lists move, and only a
+   * family member redraws; an event naming none moves every list. `form.created` carries its
+   * session inside the form.
+   *
+   * @param {ServerEvent} event
+   * @returns {void}
+   */
+  function inboxEvent(event) {
+    // SAFETY: the `permission.*` and `form.*` payloads name their session at the top, or in the
+    // `form` they carry; nothing else is read.
+    const payload =
+      /** @type {Readonly<{ sessionID?: string, form?: Readonly<{ sessionID?: string }> }>
+       *   | undefined} */ (event.data);
+    const sessionID = payload?.sessionID ?? payload?.form?.sessionID;
+    if (sessionID === undefined) {
+      askedUnnamed += 1;
+      changed.Fire();
+      return;
+    }
+    asked.set(sessionID, (asked.get(sessionID) ?? 0) + 1);
+    const member =
+      sessionID === rootID ||
+      members.includes(sessionID) ||
+      (rootID !== null && Sessions.Get(sessionID)?.parentId === rootID);
+    if (member) changed.Fire();
+  }
+
+  /**
    * Whether the window's active tab holds the session the held family was routed from, or its root.
    *
    * @returns {boolean}
@@ -1514,11 +1548,7 @@ function createFleetData(ctx, spawn, wait) {
     };
     Models.Changed.Connect(recatalog);
     for (const type of CATALOG_EVENTS) Server.OnEvent(type).Connect(recatalog);
-    const rereadInboxes = () => {
-      inboxEvents += 1;
-      changed.Fire();
-    };
-    for (const type of INBOX_EVENTS) Server.OnEvent(type).Connect(rereadInboxes);
+    for (const type of INBOX_EVENTS) Server.OnEvent(type).Connect((event) => inboxEvent(event));
     Server.OnEvent("experimental.job").Connect((event) => jobEvent(jobRef(event.data?.info)));
     Server.Connected.Connect((up) => reconnect(up));
     App.VisibilityChanged.Connect((shown) => {

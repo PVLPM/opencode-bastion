@@ -350,6 +350,24 @@ describe("the pill contribution", () => {
     expect(show(ROOT)?.label).toBe(label);
   });
 
+  it("reads no request list of a family nobody waits in", () => {
+    const asked: string[] = [];
+    const { show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "busy", busy: true }),
+        session({ id: CHILD_A, parentId: ROOT, status: "idle" }),
+      ],
+      routed: ROOT,
+      requests: (id) => {
+        asked.push(id);
+        return 0;
+      },
+    });
+
+    show(ROOT);
+    expect(asked).toEqual([]);
+  });
+
   it("reads a finished family as done from the family list's outcome, the root counted", () => {
     const { show } = setup({
       sessions: [

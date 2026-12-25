@@ -223,19 +223,22 @@ function attachPill(ctx, options) {
     const work = options.background();
     // The host marks a parent as waiting for its child's request (2.6.7), so while a member holds
     // one, only its holder waits. With none in sight the host's own word stands: the request may be
-    // deeper than the family.
-    const asked = [root, ...children].some((session) => options.requests(session.id) > 0);
+    // deeper than the family. Only a member the host calls waiting is asked for its lists.
+    const waiting = [root, ...children].filter(
+      (session) => session.status?.startsWith("waiting") === true,
+    );
+    const holders = new Set(
+      waiting.flatMap((session) => (options.requests(session.id) > 0 ? [session.id] : [])),
+    );
 
     /**
      * @param {SessionRecord} session
      * @returns {SessionRecord}
      */
     function ownWait(session) {
-      if (!asked) return session;
-      const owns = options.requests(session.id) > 0;
-      if (!owns && session.status?.startsWith("waiting") !== true) return session;
+      if (holders.size === 0 || !waiting.includes(session)) return session;
       return {
-        status: owns ? "waiting-permission" : "busy",
+        status: holders.has(session.id) ? "waiting-permission" : "busy",
         busy: session.busy,
         id: session.id,
         agent: session.agent,

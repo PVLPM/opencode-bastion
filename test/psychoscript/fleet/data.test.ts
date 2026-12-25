@@ -1738,6 +1738,65 @@ describe("the background jobs", () => {
   });
 });
 
+describe("the requests one event costs", () => {
+  const children = Array.from({ length: 20 }, (_, index) => `ses_child_${index}`);
+  const family: Setup = {
+    sessions: [session(ROOT, undefined), ...children.map((id) => session(id, ROOT))],
+    seed: (host) => {
+      host.answer(ROOT_GET, one({ id: ROOT }));
+      host.answer(
+        FAMILY,
+        page(
+          children.map((id) => answer({ id, parentID: ROOT })),
+          undefined,
+        ),
+      );
+      for (const id of [ROOT, ...children]) {
+        host.answer(nestedOf(id), page([], undefined));
+        host.answer(`/api/session/${id}/permission`, { data: [] });
+        host.answer(`/api/session/${id}/form`, { data: [] });
+      }
+    },
+  };
+  const one_child = "ses_child_7";
+  const its = [`/api/session/${one_child}/permission`, `/api/session/${one_child}/form`];
+  const everyone = [ROOT, ...children].flatMap((id) => [
+    `/api/session/${id}/permission`,
+    `/api/session/${id}/form`,
+  ]);
+
+  it.each([
+    ["permission.asked", { sessionID: one_child }, its],
+    ["permission.replied", { sessionID: one_child }, its],
+    ["form.created", { form: { sessionID: one_child } }, its],
+    ["form.replied", { sessionID: one_child }, its],
+    ["form.cancelled", { sessionID: one_child }, its],
+    ["permission.asked", { sessionID: "ses_elsewhere" }, []],
+    ["permission.asked", {}, everyone],
+  ] as const)("%s with %o re-reads only what it names", async (type, payload, expected) => {
+    const { host, data, settle } = setup(family);
+    data.start();
+    await settle();
+    const readAll = () => {
+      for (const id of [ROOT, ...children]) {
+        data.session.permission.list(id);
+        data.session.form.list(id);
+      }
+    };
+    readAll();
+    const before = host.resourceReads().length;
+
+    host.emit(type, payload);
+    readAll();
+    expect(
+      host
+        .resourceReads()
+        .slice(before)
+        .map((read) => read.path),
+    ).toEqual(expected);
+  });
+});
+
 describe("a route the host loses for a moment", () => {
   it("keeps the family while the active tab still holds its session", async () => {
     const { host, data, settle } = setup(familyOf());
