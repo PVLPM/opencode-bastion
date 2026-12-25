@@ -1738,6 +1738,31 @@ describe("the background jobs", () => {
   });
 });
 
+describe("a route the host loses for a moment", () => {
+  it("keeps the family while the active tab still holds its session", async () => {
+    const { host, data, settle } = setup(familyOf());
+    data.start();
+    await settle();
+    const family = data.family();
+    expect(family === undefined).toBe(false);
+
+    host.loseRoute();
+    expect(data.family()?.root.id).toBe(ROOT);
+    host.routeTo(ROOT);
+    await settle();
+    expect(data.family()?.root.id).toBe(ROOT);
+  });
+
+  it("releases it once no active tab holds that session", async () => {
+    const { host, data, settle } = setup(familyOf());
+    data.start();
+    await settle();
+
+    host.routeTo(undefined);
+    expect(data.family()).toBeUndefined();
+  });
+});
+
 describe("the versioned reads", () => {
   it.each([
     ["permission", "permission.asked", "permission.replied"],

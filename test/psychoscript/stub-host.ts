@@ -292,8 +292,9 @@ interface SystemService {
   readonly Now: () => number;
 }
 
-/** `Tabs.Open` as the panel calls it: the session to show, and nothing else this stub records. */
+/** The tab strip and `Tabs.Open`: the session to show, and nothing else this stub records. */
 interface TabsService {
+  readonly List: () => ReadonlyArray<Readonly<{ sessionId: string; active: boolean }>>;
   readonly Open: (spec: Readonly<{ sessionId: string }>) => void;
 }
 
@@ -604,6 +605,8 @@ export interface StubHost {
   readonly tap: (hook: (path: string, options?: Readonly<{ timeout?: number }>) => void) => void;
   /** Routes another session, firing `RoutedChanged` as the host does. */
   readonly routeTo: (sessionId: string | undefined) => void;
+  /** Answers no routed session while the tab strip still holds it, as 2.6.7 does briefly. */
+  readonly loseRoute: () => void;
   /** Fires `Sessions.Changed` with a session's current record. */
   readonly change: (sessionId: string) => void;
   /** Replaces one session's record, e.g. to move its `messagesVersion` on. */
@@ -678,6 +681,7 @@ export function createStubHost(options: StubOptions): StubHost {
   const sessions = new Map<string, StubSession>();
   for (const session of options.sessions ?? []) sessions.set(session.id, session);
   let routed = options.routed;
+  let activeTab = options.routed;
   /** The server's seeded answers and refusals, by exact path. */
   const answers = new Map<string, Json>();
   const refusals = new Set<string>();
@@ -912,6 +916,7 @@ export function createStubHost(options: StubOptions): StubHost {
   };
 
   const TabsService: TabsService = {
+    List: () => (activeTab === undefined ? [] : [{ sessionId: activeTab, active: true }]),
     Open: (spec) => {
       openedTabs.push(spec.sessionId);
     },
@@ -1112,7 +1117,12 @@ export function createStubHost(options: StubOptions): StubHost {
     },
     routeTo: (sessionId) => {
       routed = sessionId;
+      activeTab = sessionId;
       routedChanged.fire(sessionRecord(sessionId));
+    },
+    loseRoute: () => {
+      routed = undefined;
+      routedChanged.fire(sessionRecord(undefined));
     },
     change: (sessionId) => {
       const session = sessionRecord(sessionId);

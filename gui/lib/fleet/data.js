@@ -379,6 +379,7 @@ function memberOf(info) {
  */
 function createFleetData(ctx, spawn, wait) {
   const Sessions = ctx.GetService("Sessions");
+  const Tabs = ctx.GetService("Tabs");
   const Models = ctx.GetService("Models");
   const Server = ctx.GetService("Server");
   const Store = ctx.GetService("Store");
@@ -1412,6 +1413,10 @@ function createFleetData(ctx, spawn, wait) {
    */
   function route(session) {
     const routed = session ?? Sessions.Routed();
+    // For about 100 ms, often after a click, the host answers no routed session and no open one
+    // while it keeps showing the same session (2.6.7): the tab strip still says which. Releasing the
+    // family here would blank the panel and read all of it again.
+    if ((routed === null || routed === undefined) && tabShows()) return;
     routeGeneration += 1;
     const generation = routeGeneration;
     if (routed === null || routed === undefined) {
@@ -1438,6 +1443,18 @@ function createFleetData(ctx, spawn, wait) {
     // child alone is not the family, and adopting it would release the real one.
     showFamily(null, routed.id, routed.serverId ?? "");
     resolveAncestors(routed.id, walk.root.id, generation);
+  }
+
+  /**
+   * Whether the window's active tab holds the session the held family was routed from, or its root.
+   *
+   * @returns {boolean}
+   */
+  function tabShows() {
+    if (routedID === "") return false;
+    return Tabs.List().some(
+      (tab) => tab.active && (tab.sessionId === routedID || tab.sessionId === rootID),
+    );
   }
 
   /**

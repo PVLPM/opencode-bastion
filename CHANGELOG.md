@@ -10,6 +10,8 @@ User-facing release notes for OpenCode Bastion.
   permission request or a question kept reading as running in the Agent Fleet
   panel. The card, the header count and Lanes now say it needs you, and clear
   once you answer. The composer pill no longer counts one subagent request twice.
+- **Desktop: the panel no longer flashes "No session."** Clicking in the panel
+  could blank it for about half a second and draw the family again.
 
 ## 0.3.0
 
