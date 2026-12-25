@@ -601,7 +601,7 @@ function harness(options: HarnessOptions = {}): Harness {
       }
       if (method === "resources.unsubscribe") unsubscribes += 1;
       if (failing && method === "resources.subscribe") return { ok: false, status: 500 };
-      return { ok: true, status: 200, json: answers.get(method) ?? {} };
+      return { ok: true, status: 200, json: { output: answers.get(method) ?? {} } };
     },
     RequestAsync: async (method: string, path: string) => {
       if (method === "GET" && path === "/api/config") {

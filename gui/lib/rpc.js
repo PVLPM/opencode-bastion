@@ -27,7 +27,12 @@ const EVENTS = Object.freeze({
  *     rpcId: string,
  *     method: string,
  *     input?: BastionJson,
- *   ) => Promise<Readonly<{ ok: boolean, status: number, json?: BastionJson, text?: string }>>,
+ *   ) => Promise<Readonly<{
+ *     ok: boolean,
+ *     status: number,
+ *     json?: Readonly<{ output?: BastionJson }>,
+ *     text?: string,
+ *   }>>,
  *   OnEvent: (prefix: string) => Readonly<{
  *     Connect: (
  *       callback: (event: Readonly<{ type: string, data?: BastionJson }>) => void,
@@ -37,7 +42,8 @@ const EVENTS = Object.freeze({
  */
 
 /**
- * An answer, as the server sent it. `settings.get` and `settings.set` answer with the settings
+ * An answer, out of the `{ output }` envelope the server wraps every RPC answer in and Desktop
+ * passes on as it is. `settings.get` and `settings.set` answer with the settings
  * object; `resources.*` answer with the Resource Monitor's payloads; the event payloads carry the
  * same shapes. The main package's schemas are what validate them.
  *
@@ -52,7 +58,7 @@ function createRpc(server) {
   const call = async (method, input) => {
     const answer = await server.RpcAsync(RPC_ID, method, input);
     if (!answer.ok) throw new Error(`${RPC_ID} ${method} answered ${answer.status}`);
-    return answer.json;
+    return answer.json?.output;
   };
 
   return Object.freeze({

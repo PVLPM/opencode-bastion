@@ -74,7 +74,7 @@ interface FakeServer {
 // shape repeats its module.exports and is checked against behavior by these tests.
 const rpc = require("../../gui/lib/rpc.js") as RpcModule;
 
-function fakeServer(answer: Answer = { ok: true, status: 200, json: {} }): FakeServer {
+function fakeServer(answer: Answer = { ok: true, status: 200, json: { output: {} } }): FakeServer {
   const calls: Call[] = [];
   const prefixes: string[] = [];
   const listeners: Array<(event: ServerEvent) => void> = [];
@@ -104,7 +104,7 @@ function fakeServer(answer: Answer = { ok: true, status: 200, json: {} }): FakeS
 
 describe("createRpc", () => {
   it("calls the main package's methods with their inputs", async () => {
-    const server = fakeServer({ ok: true, status: 200, json: { agentFleet: false } });
+    const server = fakeServer({ ok: true, status: 200, json: { output: { agentFleet: false } } });
     const call = rpc.createRpc(server);
     const settings = await call.getSettings();
     const patch: Patch = { agentFleet: false };
@@ -172,10 +172,10 @@ describe("the prices.table method", () => {
     const table: BastionJson = {
       openai: { models: { "gpt-5": { cost: { input: 1.25, output: 10, cache_read: 0.125 } } } },
     };
-    const server = fakeServer({ ok: true, status: 200, json: { table } });
+    const server = fakeServer({ ok: true, status: 200, json: { output: { table } } });
     const answer = await rpc.createRpc(server).getPrices(["openai"]);
 
-    // The decode hands the answer through untouched, `table` and all.
+    // Desktop hands over the server's own envelope, `{ output }`; the caller gets what is inside.
     expect(answer).toEqual({ table });
     // And what it carries is what a card is priced from: the very same body, decoded.
     expect(parsePriceTable(table)).toEqual({

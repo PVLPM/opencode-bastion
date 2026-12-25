@@ -776,11 +776,11 @@ export function createStubHost(options: StubOptions): StubHost {
   function read(): Promise<RpcAnswer> {
     reads += 1;
     if (failing) return Promise.resolve({ ok: false, status: 404 });
-    if (!holding) return Promise.resolve({ ok: true, status: 200, json: stored });
+    if (!holding) return Promise.resolve({ ok: true, status: 200, json: { output: stored } });
     return new Promise<RpcAnswer>((resolve, reject) => {
       held.push({
         answer: () => {
-          resolve({ ok: true, status: 200, json: stored });
+          resolve({ ok: true, status: 200, json: { output: stored } });
         },
         fail: () => {
           reject(new Error("the server did not answer"));
@@ -837,7 +837,7 @@ export function createStubHost(options: StubOptions): StubHost {
             if (entry !== undefined) table[provider] = entry;
           }
         }
-        return { ok: true, status: 200, json: { table } };
+        return { ok: true, status: 200, json: { output: { table } } };
       }
       return { ok: false, status: 404 };
     },
