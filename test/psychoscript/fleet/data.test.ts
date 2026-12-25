@@ -1739,34 +1739,51 @@ describe("the background jobs", () => {
 });
 
 describe("the versioned reads", () => {
-  it("keys the inbox by messagesVersion, or by the newest page for a session it lacks", async () => {
-    const ghost = "ses_ghost";
+  it.each([
+    ["permission", "permission.asked", "permission.replied"],
+    ["form", "form.created", "form.replied"],
+  ] as const)("re-reads a member's %s list when the server announces one and its reply", async (kind, asked, replied) => {
     const { host, data, settle } = setup(familyOf());
-    host.answer(HEAD, page([], undefined));
-    host.answer(`/api/session/${CHILD}/message?limit=50&order=desc`, page([], undefined));
-    host.answer(
-      `/api/session/${ghost}/message?limit=1&order=desc`,
-      page([user("msg1", 10)], undefined),
-    );
-    host.answer(`/api/session/${ghost}/permission`, { data: [{ id: "per_2" }] });
-    host.answer(`/api/session/${ROOT}/permission`, { data: [{ id: "per_1" }] });
+    const path = `/api/session/${CHILD}/${kind}`;
+    host.answer(path, { data: [] });
+    data.start();
+    await settle();
+    expect(data.session[kind].list(CHILD)).toEqual([]);
+    const before = data.changed.Version();
+
+    // A wait moves no `messagesVersion`: the event is the only sign of it (2.6.7).
+    host.answer(path, { data: [{ id: "one" }] });
+    host.emit(asked, { sessionID: CHILD });
+    expect(data.changed.Version()).not.toBe(before);
+    expect(data.session[kind].list(CHILD)).toEqual([{ id: "one" }]);
+
+    host.answer(path, { data: [] });
+    host.emit(replied, { sessionID: CHILD });
+    expect(data.session[kind].list(CHILD)).toEqual([]);
+  });
+
+  it("reads an inbox that was still loading once it lands", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(`/api/session/${CHILD}/permission`, { data: [{ id: "per_1" }] });
     data.start();
     await settle();
 
-    // The window's own store does not hold it, so its newest page is the version source (§3.2).
-    expect(data.session.permission.list(ghost)?.length).toBe(1);
-    expect(data.session.permission.list(ROOT)?.length).toBe(1);
-    expect(data.session.permission.list("ses_unknown")).toBeUndefined();
-    expect(host.resourceReads()).toEqual([
-      { path: `/api/session/${ghost}/message?limit=1&order=desc`, version: "0:" },
-      // One inbox per session: the permission and the form lists are read together, at the
-      // version both are keyed by.
-      { path: `/api/session/${ghost}/permission`, version: "0:msg1" },
-      { path: `/api/session/${ghost}/form`, version: "0:msg1" },
-      { path: `/api/session/${ROOT}/permission`, version: "0:1" },
-      { path: `/api/session/${ROOT}/form`, version: "0:1" },
-      { path: `/api/session/ses_unknown/message?limit=1&order=desc`, version: "0:" },
-    ]);
+    host.holdResources(true);
+    expect(data.session.permission.list(CHILD)).toBeUndefined();
+    host.holdResources(false);
+    expect(data.session.permission.list(CHILD)).toEqual([{ id: "per_1" }]);
+  });
+
+  it("keeps the last answer while the next one is on its way", async () => {
+    const { host, data, settle } = setup(familyOf());
+    host.answer(`/api/session/${CHILD}/permission`, { data: [{ id: "per_1" }] });
+    data.start();
+    await settle();
+    expect(data.session.permission.list(CHILD)).toEqual([{ id: "per_1" }]);
+
+    host.holdResources(true);
+    host.emit("permission.asked", { sessionID: ROOT });
+    expect(data.session.permission.list(CHILD)).toEqual([{ id: "per_1" }]);
   });
 
   it("reads a diff once per range, and reads a rejected range as unknown", async () => {

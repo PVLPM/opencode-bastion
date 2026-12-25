@@ -79,6 +79,9 @@ const READ = Object.freeze({ timeout: 60 });
  */
 const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
 
+/** A permission request or a question form, asked or answered: every event under these prefixes. */
+const INBOX_EVENTS = ["permission.", "form."];
+
 /**
  * @typedef {Readonly<{ directory: string }>} PublicLocation
  * @typedef {Readonly<{ id: string, providerID: string, variant: string | undefined }>} ModelRef
@@ -398,6 +401,8 @@ function createFleetData(ctx, spawn, wait) {
   /** Versions folded into every resource key: a reconnect and a catalog change move them (§3.3). */
   let epoch = 0;
   let catalogVersion = 0;
+  /** Moves when the server announces a request or its reply: no `messagesVersion` does (2.6.7). */
+  let inboxEvents = 0;
 
   /**
    * The cached reads whose answer was still on its way when a build asked, path to version, and how
@@ -548,7 +553,6 @@ function createFleetData(ctx, spawn, wait) {
     entries.delete(sessionID);
     meta.delete(sessionID);
     wrote.delete(sessionID);
-    inboxes.delete(sessionID);
     const connection = followed.get(sessionID);
     if (connection !== undefined) {
       connection.Disconnect();
@@ -765,58 +769,20 @@ function createFleetData(ctx, spawn, wait) {
   }
 
   /**
-   * The inbox lists one session last read, and the version they were read at: the model asks
-   * for the permissions and the forms separately, but both are one inbox, and the host version
-   * is what says it moved. The version carries the connection epoch, so a reconnect re-reads.
-   *
-   * @type {Map<string, { version: string | undefined,
-   *   permissions: readonly PendingInput[] | undefined,
-   *   forms: readonly PendingInput[] | undefined }>}
-   */
-  const inboxes = new Map();
-
-  /**
-   * The last session record the store answered, so one member's status and inbox read it once:
-   * a build is synchronous, so nothing can move between the two reads. It holds one record, not
-   * a copy of the store.
-   *
-   * @type {{ id: string, record: Session | null | undefined }}
-   */
-  let lastRecord = { id: "", record: undefined };
-
-  /**
-   * @param {string} sessionID
-   * @returns {Session | null | undefined}
-   */
-  function sessionRecord(sessionID) {
-    if (lastRecord.id === sessionID) return lastRecord.record;
-    const record = Sessions.Get(sessionID);
-    lastRecord = { id: sessionID, record };
-    return record;
-  }
-
-  /**
-   * One session's inbox, read once per version.
+   * One session's waiting requests. `Server.Resource` is their only cache: a copy held here would
+   * keep the empty answer of a read that had not landed yet.
    *
    * @param {string} sessionID
-   * @returns {{ version: string | undefined, permissions: readonly PendingInput[] | undefined,
+   * @returns {{ permissions: readonly PendingInput[] | undefined,
    *   forms: readonly PendingInput[] | undefined }}
    */
   function inbox(sessionID) {
-    const version = inboxVersion(sessionID);
-    if (version === undefined) return { version, permissions: undefined, forms: undefined };
-    const held = inboxes.get(sessionID);
-    if (held !== undefined && held.version === version) return held;
-    const read = {
-      version,
-      permissions: listAt(
-        SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/permission",
-        version,
-      ),
-      forms: listAt(SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/form", version),
+    const base = SESSION_PREFIX + "/" + encodeURIComponent(sessionID);
+    const version = epoch + ":" + inboxEvents;
+    return {
+      permissions: listAt(base + "/permission", version),
+      forms: listAt(base + "/form", version),
     };
-    inboxes.set(sessionID, read);
-    return read;
   }
 
   /**
@@ -834,8 +800,9 @@ function createFleetData(ctx, spawn, wait) {
   }
 
   /**
-   * One `{data: [...]}` read keyed by a version, or undefined while it loads or when the server
-   * refused it. No version, no call: a read without one would be cached for the window's life.
+   * One `{data: [...]}` read keyed by a version: undefined until a first answer lands or when the
+   * server refused it, and the previous answer while a newer one is on its way. No version, no
+   * call: a read without one would be cached for the window's life.
    *
    * @template T
    * @param {string} path
@@ -845,41 +812,12 @@ function createFleetData(ctx, spawn, wait) {
   function listAt(path, version) {
     if (version === undefined || version === null) return undefined;
     const answer = readAt(path, version);
-    if (answer.status !== "ready") return undefined;
+    if (answer.status === "error") return undefined;
     // SAFETY: every list route read through here answers `{ data: [...] }`: permissions
     // (permission.ts:118-121), forms (session.ts:901-904) and diffs (session.ts:683-697).
     /** @type {Readonly<{ data: readonly T[] }> | undefined} */
     const body = answer.json;
     return body === undefined ? undefined : body.data;
-  }
-
-  /**
-   * The version a member's inbox reads with. The window's own `messagesVersion` is the cheap one: it
-   * moves when its newest messages or its waiting input do (api.md:3012), which is exactly what a
-   * count of either describes. A member the window's store does not hold has no such version, and
-   * `Sessions.Get` promises only the sessions the app knows (api.md:148-149), so its own newest page
-   * is the version source instead — the same record the family list answers, so the version still
-   * moves when a message lands (§3.2). Contract 1.22 (Desktop 2.6.4+) carries both: the store's
-   * version when it has the session, the page's newest id when it does not.
-   *
-   * @param {string} sessionID
-   * @returns {string | undefined}
-   */
-  function inboxVersion(sessionID) {
-    const session = sessionRecord(sessionID);
-    const version = session?.messagesVersion;
-    if (version !== undefined) return epoch + ":" + version;
-    const path =
-      SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/message?limit=1&order=desc";
-    const held = entries.get(sessionID);
-    const answer = readAt(path, epoch + ":" + (held?.newest?.id ?? ""));
-    if (answer.status !== "ready") return undefined;
-    // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`, newest first
-    // (protocol message.ts:29-31, 105-115).
-    /** @type {PageAnswer<Message>} */
-    const body = answer.json;
-    const newest = body.data[0]?.id;
-    return newest === undefined ? undefined : epoch + ":" + newest;
   }
 
   /**
@@ -1389,7 +1327,6 @@ function createFleetData(ctx, spawn, wait) {
     leave(rootID);
     meta.clear();
     entries.clear();
-    inboxes.clear();
     members = [];
     paged = [];
     nested = new Map();
@@ -1553,6 +1490,11 @@ function createFleetData(ctx, spawn, wait) {
     };
     Models.Changed.Connect(recatalog);
     for (const type of CATALOG_EVENTS) Server.OnEvent(type).Connect(recatalog);
+    const rereadInboxes = () => {
+      inboxEvents += 1;
+      changed.Fire();
+    };
+    for (const type of INBOX_EVENTS) Server.OnEvent(type).Connect(rereadInboxes);
     Server.OnEvent("experimental.job").Connect((event) => jobEvent(jobRef(event.data?.info)));
     Server.Connected.Connect((up) => reconnect(up));
     App.VisibilityChanged.Connect((shown) => {
@@ -1722,7 +1664,7 @@ function createFleetData(ctx, spawn, wait) {
        * @param {string} sessionID
        * @returns {"idle" | "running"}
        */
-      status: (sessionID) => (sessionRecord(sessionID)?.busy === true ? "running" : "idle"),
+      status: (sessionID) => (Sessions.Get(sessionID)?.busy === true ? "running" : "idle"),
       message: {
         /**
          * @param {string} sessionID

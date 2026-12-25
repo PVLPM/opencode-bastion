@@ -65,14 +65,15 @@ describe("the panel while its window is hidden", () => {
     host.show(false);
     expect(mounted.task.pendingDelays()).toBe(0);
 
-    // Live deliveries keep arriving, one change at a time, as a streaming turn sends them. The new
-    // message versions make any out-of-memo model build observable as fresh inbox resource reads.
+    // Live deliveries keep arriving, one change at a time, as a streaming turn sends them. Each
+    // announced request makes any out-of-memo model build observable as fresh inbox reads.
     for (let index = 0; index < 3; index += 1) {
       host.setSession({
         ...storeSession({ id: CHILD, parentId: ROOT, agent: "fixer", busy: true, status: "busy" }),
         messagesVersion: index + 2,
       });
       host.change(CHILD);
+      host.emit("permission.asked", { sessionID: CHILD });
       await mounted.task.settle();
       mounted.render();
     }

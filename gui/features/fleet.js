@@ -1279,6 +1279,10 @@ function register(ctx, deps) {
     root: () => data.root(),
     background: () => data.background(),
     jobsChanged: data.jobsChanged,
+    requests: (sessionID) =>
+      (data.session.permission.list(sessionID)?.length ?? 0) +
+      (data.session.form.list(sessionID)?.length ?? 0),
+    requestsChanged: data.changed,
   });
 
   return ctx.AddPanel({

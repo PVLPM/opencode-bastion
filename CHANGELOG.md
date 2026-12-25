@@ -2,6 +2,15 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## 0.3.1
+
+### Fixed
+
+- **Desktop: a waiting agent now shows as waiting.** An agent stopped on a
+  permission request or a question kept reading as running in the Agent Fleet
+  panel. The card, the header count and Lanes now say it needs you, and clear
+  once you answer. The composer pill no longer counts one subagent request twice.
+
 ## 0.3.0
 
 The Desktop half is now a Psychoscript plugin folder, `gui/`, for OpenCode

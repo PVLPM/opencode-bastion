@@ -40,7 +40,9 @@ const { createRecovery } = require("../recover.js");
  *
  * @typedef {Readonly<{ enabled: () => boolean, panelId: string,
  *   root: () => string | null, background: () => ReadonlyMap<string, string>,
- *   jobsChanged: Readonly<{ Version: () => number }> }>} PillOptions
+ *   jobsChanged: Readonly<{ Version: () => number }>,
+ *   requests: (sessionID: string) => number,
+ *   requestsChanged: Readonly<{ Version: () => number }> }>} PillOptions
  */
 
 /**
@@ -219,6 +221,28 @@ function attachPill(ctx, options) {
     );
     for (const item of page?.data ?? []) outcomes.set(item.id, item);
     const work = options.background();
+    // The host marks a parent as waiting for its child's request (2.6.7), so while a member holds
+    // one, only its holder waits. With none in sight the host's own word stands: the request may be
+    // deeper than the family.
+    const asked = [root, ...children].some((session) => options.requests(session.id) > 0);
+
+    /**
+     * @param {SessionRecord} session
+     * @returns {SessionRecord}
+     */
+    function ownWait(session) {
+      if (!asked) return session;
+      const owns = options.requests(session.id) > 0;
+      if (!owns && session.status?.startsWith("waiting") !== true) return session;
+      return {
+        status: owns ? "waiting-permission" : "busy",
+        busy: session.busy,
+        id: session.id,
+        agent: session.agent,
+        title: session.title,
+        created: session.created,
+      };
+    }
 
     /**
      * @param {SessionRecord} session
@@ -228,7 +252,7 @@ function attachPill(ctx, options) {
       const record = outcomes.get(session.id);
       const idle = record?.time?.idle;
       const busy = work.has(session.id);
-      return memberView(session, record?.outcome, idle, routed.id, connected, busy);
+      return memberView(ownWait(session), record?.outcome, idle, routed.id, connected, busy);
     }
     /** @type {AgentView[]} */
     const active = [];
@@ -247,6 +271,7 @@ function attachPill(ctx, options) {
     show: (props) => {
       // The host runs `show` again when this moves: a job changes no session record.
       options.jobsChanged.Version();
+      options.requestsChanged.Version();
       if (recovery.blocked()) return undefined;
       return recovery.guard(
         () => {

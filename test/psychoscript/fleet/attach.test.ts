@@ -24,6 +24,8 @@ interface AttachOptions {
   readonly root: () => string | null;
   readonly background: () => ReadonlyMap<string, string>;
   readonly jobsChanged: Readonly<{ Version: () => number }>;
+  readonly requests: (sessionID: string) => number;
+  readonly requestsChanged: { readonly Version: () => number };
 }
 
 interface AttachModule {
@@ -106,6 +108,8 @@ function setup(options: {
   /** The members the adapter's job list names. */
   readonly background?: () => ReadonlyMap<string, string>;
   readonly jobsChanged?: ReturnType<StubHost["ctx"]["CreateSignal"]>;
+  /** Each member's own waiting requests, as the adapter's lists count them. */
+  readonly requests?: (sessionID: string) => number;
 }): Harness {
   const host = createStubHost({
     settings: { agentFleet: true, resourceMonitor: true },
@@ -124,6 +128,8 @@ function setup(options: {
     root: options.root ?? (() => ROOT),
     background: options.background ?? (() => new Map()),
     jobsChanged: options.jobsChanged ?? host.ctx.CreateSignal(),
+    requests: options.requests ?? (() => 0),
+    requestsChanged: host.ctx.CreateSignal(),
   });
   const pill = host.pill();
   if (pill?.show === undefined || pill.run === undefined)
@@ -324,6 +330,24 @@ describe("the pill contribution", () => {
       children: [outcomeInfo(CHILD_A)],
     });
     expect(failed.show(ROOT)?.label).toBe("2 agents · 1 failed");
+  });
+
+  it.each([
+    ["a child's request, not the root the host marks with it", [CHILD_A], "2 agents · 1 needs you"],
+    ["the root's own request as well", [CHILD_A, ROOT], "2 agents · 2 need you"],
+    ["the host's own word when no member holds the request", [], "2 agents · 2 need you"],
+  ] as const)("counts %s", (_name, owners, label) => {
+    const { show } = setup({
+      sessions: [
+        session({ id: ROOT, status: "waiting-permission", busy: true }),
+        session({ id: CHILD_A, parentId: ROOT, status: "waiting-permission", busy: true }),
+      ],
+      routed: ROOT,
+      children: [outcomeInfo(CHILD_A)],
+      requests: (id) => (owners.some((owner) => owner === id) ? 1 : 0),
+    });
+
+    expect(show(ROOT)?.label).toBe(label);
   });
 
   it("reads a finished family as done from the family list's outcome, the root counted", () => {
