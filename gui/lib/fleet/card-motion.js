@@ -3,7 +3,16 @@
 // row nodes only read their current visual transform. A move is vertical; a new card slides in
 // from the panel's right edge.
 
-const { CARD_ENTER_MS, CARD_MOVE_MS, CARD_STAGGER_MAX_MS, CARD_STAGGER_MS } = require("./beams.js");
+const {
+  CARD_ENTER_MS,
+  CARD_MOVE_MS,
+  CARD_STAGGER_MAX_MS,
+  CARD_STAGGER_MS,
+  RAIL_HOLD_MS,
+} = require("./beams.js");
+
+/** Runs while rows may be travelling to new places. */
+const RAIL = "card:rail";
 
 /** @typedef {import("./connections.js").RowMotion} RowMotion */
 /** @typedef {Readonly<{ id: string, top: number, index: number }>} CardRowPosition */
@@ -43,6 +52,7 @@ function enterKey(id) {
  *   enter: (id: string) => number,
  *   transform: (id: string) => RowMotion,
  *   version: (id: string) => string,
+ *   travelling: () => boolean,
  *   reset: () => void,
  * }>}
  */
@@ -110,6 +120,11 @@ function createCardMotion(deps) {
     return `${offset.x.toFixed(2)}:${offset.y.toFixed(2)}:${opacity.toFixed(3)}`;
   }
 
+  /** @returns {boolean} whether rows may still be on their way to new places */
+  function travelling() {
+    return motion.value(RAIL, 0) > 0;
+  }
+
   /**
    * @param {CardMotionInput} input
    * @returns {boolean} whether a transition started or was cancelled, so the caller rebuilds versions
@@ -134,6 +149,13 @@ function createCardMotion(deps) {
     const previous = tops;
     tops = next;
     if (previous === undefined) return changed;
+    const shifted = input.rows.some(
+      (row) => Math.abs((previous.get(row.id) ?? row.top) - row.top) > 0.5,
+    );
+    if (shifted && motion.move(RAIL, "move", RAIL_HOLD_MS, 1, 0)) {
+      keys.add(RAIL);
+      changed = true;
+    }
     const previousOrder = [...previous.keys()];
     const pureReorder =
       nextOrder.length === previousOrder.length &&
@@ -199,7 +221,7 @@ function createCardMotion(deps) {
     return changed;
   }
 
-  return Object.freeze({ sync, move, enter, transform, version, reset });
+  return Object.freeze({ sync, move, enter, transform, version, travelling, reset });
 }
 
 module.exports = { createCardMotion };

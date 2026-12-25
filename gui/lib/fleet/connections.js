@@ -11,6 +11,7 @@ const { COLLAPSED_HEIGHT: CARD_HEIGHT } = require("./card.js");
  * @typedef {Readonly<{ nodeY: number, lastActive: number, rows: readonly WireRow[] }>} WireLayout
  * @typedef {Readonly<{ id: string, sessionID: string, direction: "out" | "in" }>} Beam
  * @typedef {Readonly<{ offset: Required<UiPoint>, opacity: number }>} RowMotion
+ * @typedef {Readonly<{ from: number, turn: number, to: number }>} HeldRail
  * @typedef {Readonly<{
  *   beams: () => readonly (Beam & { elapsed: number })[],
  *   beamProgress: (id: string) => number | undefined,
@@ -213,6 +214,51 @@ function spineLine(ui, key, quiet, pin, height) {
 }
 
 /**
+ * The rail while rows travel to new places. The host moves whole rows, by offsets nothing here can
+ * read, so no piece that travels with a row would meet its neighbour. The root's row never moves:
+ * it draws one line, from its dot to the lowest elbow's resting place, and the other rows draw
+ * only their elbows, which meet that line wherever their rows are.
+ *
+ * @param {WireLayout} layout
+ * @param {(sessionID: string) => number} offsetOf this window's own move of a row, still to run
+ * @returns {HeldRail}
+ */
+function heldRail(layout, offsetOf) {
+  const from = layout.nodeY + DOT_RADIUS;
+  let turn = from;
+  let to = from;
+  for (const row of layout.rows) {
+    const rest = row.centerY - CORNER;
+    const end = Math.max(rest, rest + offsetOf(row.sessionID));
+    to = Math.max(to, end);
+    if (!row.inactive) turn = Math.max(turn, end);
+  }
+  return { from, turn, to };
+}
+
+/**
+ * The held line, in accent down to the lowest running agent's elbow.
+ *
+ * @param {UiLibrary} ui
+ * @param {HeldRail} rail
+ * @returns {UiNode[]}
+ */
+function heldLines(ui, rail) {
+  const { from, turn, to } = rail;
+  /** @type {UiNode[]} */
+  const lines = [];
+  if (turn > from) {
+    const pin = { left: 0, top: from - LIST_TOP };
+    lines.push(spineLine(ui, "wire-held-live", false, pin, turn - from));
+  }
+  if (to > turn) {
+    const pin = { left: 0, top: turn - LIST_TOP };
+    lines.push(spineLine(ui, "wire-held-quiet", true, pin, to - turn));
+  }
+  return lines;
+}
+
+/**
  * The main agent's row. The dot hangs half below the card's bottom edge, and the paint order is
  * gutter, backing, card: the card covers the dot's upper half, so only the part joined to the wire
  * below shows, and the card's own border stays clean. The backing is the opaque base a finished
@@ -222,9 +268,10 @@ function spineLine(ui, key, quiet, pin, height) {
  * @param {UiNode} card
  * @param {boolean} live
  * @param {boolean} hasChildren whether the main agent has any subagent, finished ones included
+ * @param {HeldRail} [rail] set while rows travel
  * @returns {UiNode}
  */
-function rootRow(ui, card, live, hasChildren) {
+function rootRow(ui, card, live, hasChildren, rail = undefined) {
   const tone = wireTone(!live);
   // The dot is 7.5 across; an 8-point box keeps its antialiased edge unclipped, and spans the
   // gutter at left 0 like every spine canvas, so all their boxes snap alike.
@@ -281,6 +328,8 @@ function rootRow(ui, card, live, hasChildren) {
     ),
   );
   children.push(card);
+  // Behind nothing that matters: every card below starts right of the gutter.
+  if (rail !== undefined) children.push(...heldLines(ui, rail));
   return ui.box({ key: "card-row-root", w: "full" }, children);
 }
 
@@ -288,9 +337,10 @@ function rootRow(ui, card, live, hasChildren) {
  * @param {UiLibrary} ui
  * @param {UiNode} node
  * @param {RowMotion} [rowMotion]
+ * @param {boolean} [travelling] the root's row is drawing the rail
  * @returns {UiNode}
  */
-function groupRow(ui, node, rowMotion = STILL) {
+function groupRow(ui, node, rowMotion = STILL, travelling = false) {
   const gutter = ui.frame(
     {
       key: "wire-group",
@@ -300,7 +350,9 @@ function groupRow(ui, node, rowMotion = STILL) {
       // the spine then lines up with the root's at SPINE_X instead of running under the cards.
       pin: { left: -BRANCH_INDENT, top: 0, bottom: 0 },
     },
-    [spineLine(ui, "wire-group-line", true, { left: 0, top: -SEAM, bottom: -DOT_RADIUS })],
+    travelling
+      ? []
+      : [spineLine(ui, "wire-group-line", true, { left: 0, top: -SEAM, bottom: -DOT_RADIUS })],
   );
   return ui.box(
     {
@@ -323,9 +375,20 @@ function groupRow(ui, node, rowMotion = STILL) {
  * @param {boolean} [expanded] whether any card's details are open: beam dots then pause, because
  *   the rail cannot measure expanded rows and would land them on the wrong card
  * @param {RowMotion} [rowMotion]
+ * @param {boolean} [travelling] the root's row is drawing the rail: this row keeps its elbow alone
  * @returns {UiNode}
  */
-function childRow(ui, card, layout, row, motion, reduced, expanded = false, rowMotion = STILL) {
+function childRow(
+  ui,
+  card,
+  layout,
+  row,
+  motion,
+  reduced,
+  expanded = false,
+  rowMotion = STILL,
+  travelling = false,
+) {
   const id = row.sessionID;
   const hasNext = row.index < layout.rows.length - 1;
   const lastActive = row.index === layout.lastActive;
@@ -363,13 +426,14 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false, rowM
       kind: "polyline",
       // The last active card's elbow leaves the vertical to the quiet tail above it, as 0.2.2's
       // separate spine tail did, so the accent stroke never runs on into finished agents.
-      points: elbowPoints(hasNext && !lastActive),
+      points: elbowPoints(!travelling && hasNext && !lastActive),
       color: elbowTone.color,
       width: WIRE,
       cap: "butt",
       join: "bevel",
     },
   ];
+  if (travelling) elbowProps.pin = { left: 0, top: row.centerY - CORNER - row.top };
   const elbow = ui.canvas(elbowProps);
   const bottom = ui.frame(
     { key: `wire-spine-bottom-${id}`, role: "none", w: BRANCH_INDENT, grow: 1 },
@@ -384,7 +448,7 @@ function childRow(ui, card, layout, row, motion, reduced, expanded = false, rowM
       : [],
   );
   /** @type {UiNode[]} */
-  const children = [top, elbow, bottom];
+  const children = travelling ? [elbow] : [top, elbow, bottom];
   if (!reduced && !expanded) {
     for (const beam of motion.beams()) {
       if (beam.sessionID !== id) continue;
@@ -465,5 +529,6 @@ module.exports = {
   wirePoints,
   rootRow,
   groupRow,
+  heldRail,
   childRow,
 };

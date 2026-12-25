@@ -31,6 +31,7 @@ interface CardMotion {
   readonly enter: (id: string) => number;
   readonly transform: (id: string) => MotionRow;
   readonly version: (id: string) => string;
+  readonly travelling: () => boolean;
   readonly reset: () => void;
 }
 
@@ -121,11 +122,12 @@ describe("card row motion", () => {
     expect(host.card.move("a")).toBe(0);
     expect(host.card.move("b")).toBe(0);
     expect(host.card.transform("a")).toEqual(AT_REST);
+    await host.run(beams.RAIL_HOLD_MS);
     expect(host.loop.active()).toBe(false);
     expect(host.pendingFrames()).toBe(0);
   });
 
-  it("starts no move for a pure reorder with an unchanged row set", () => {
+  it("starts no move for a pure reorder with an unchanged row set", async () => {
     // The host's ui.virtualList keeps its old row tops for a moment after a reorder whose rows
     // are unchanged and slides the keyed rows itself, so a move transition on the new tops lands
     // the cards the wrong way first. Leave such a reorder to the host.
@@ -133,10 +135,15 @@ describe("card row motion", () => {
     const original = [row("a", 1, 81), row("b", 2, 160)];
     expect(sync(host.card, original)).toBe(false);
     const swapped = [row("b", 1, 81), row("a", 2, 160)];
-    expect(sync(host.card, swapped)).toBe(false);
+    // Only the rail's hold starts: the host is sliding the rows.
+    expect(sync(host.card, swapped)).toBe(true);
     expect(host.card.move("a")).toBe(0);
     expect(host.card.move("b")).toBe(0);
     expect(host.card.transform("a").offset.y).toBe(0);
+    await host.run(beams.CARD_MOVE_MS * 2);
+    expect(host.card.travelling()).toBe(true);
+    await host.run(beams.RAIL_HOLD_MS);
+    expect(host.card.travelling()).toBe(false);
     expect(host.loop.active()).toBe(false);
     expect(host.pendingFrames()).toBe(0);
   });
@@ -266,7 +273,7 @@ describe("card row motion", () => {
     expect(host.card.enter("offscreen-new")).toBe(1);
     expect(host.card.enter("onscreen-new")).toBe(0);
 
-    await host.run(400);
+    await host.run(beams.RAIL_HOLD_MS);
     expect(host.card.move("near")).toBe(0);
     expect(host.card.enter("onscreen-new")).toBe(1);
     expect(host.loop.active()).toBe(false);

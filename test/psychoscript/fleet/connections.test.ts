@@ -27,6 +27,12 @@ interface Motion {
   readonly beamOpacity: (id: string) => number | undefined;
 }
 
+interface HeldRail {
+  readonly from: number;
+  readonly turn: number;
+  readonly to: number;
+}
+
 interface RowMotion {
   readonly offset: Readonly<{ x: number; y: number }>;
   readonly opacity: number;
@@ -47,7 +53,14 @@ interface ConnectionsModule {
     sessionID: string,
     direction: Beam["direction"],
   ) => number[][];
-  readonly rootRow: (ui: UiSurface, card: Node, live: boolean, hasChildren: boolean) => Node;
+  readonly rootRow: (
+    ui: UiSurface,
+    card: Node,
+    live: boolean,
+    hasChildren: boolean,
+    rail?: HeldRail,
+  ) => Node;
+  readonly heldRail: (layout: WireLayout, offsetOf: (sessionID: string) => number) => HeldRail;
   readonly childRow: (
     ui: UiSurface,
     card: Node,
@@ -57,8 +70,14 @@ interface ConnectionsModule {
     reduced: boolean,
     expanded?: boolean,
     rowMotion?: RowMotion,
+    travelling?: boolean,
   ) => Node;
-  readonly groupRow: (ui: UiSurface, node: Node, rowMotion?: RowMotion) => Node;
+  readonly groupRow: (
+    ui: UiSurface,
+    node: Node,
+    rowMotion?: RowMotion,
+    travelling?: boolean,
+  ) => Node;
 }
 
 // SAFETY: the native card-wire module is CommonJS; these tests exercise its real geometry and nodes.
@@ -428,5 +447,76 @@ describe("row motion transforms", () => {
     expect(group.props["opacity"]).toBe(0.5);
     const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true, true);
     expect(root.props["offset"]).toBeUndefined();
+  });
+});
+
+describe("the rail while rows travel", () => {
+  const noBeams: Motion = {
+    beams: () => [],
+    beamProgress: () => undefined,
+    beamOpacity: () => undefined,
+  };
+  // Two running agents, then the Finished header and two finished ones.
+  const members = ["root", "a", "b", "c", "d"].map((sessionID) => ({ sessionID }));
+  const layout = connections.wireLayout(members, 2);
+  /** A root row's own top in list coordinates. */
+  const LIST_TOP = 2;
+
+  function span(root: Node, key: string): readonly [number, number] | undefined {
+    const line = keyed(root, key);
+    if (line === undefined) return undefined;
+    const top = offset(line, "top") + LIST_TOP;
+    return [top, top + Number(line.props["h"])];
+  }
+
+  // Each row is drawn at another row's slot: the place it is still coming from.
+  it.each([
+    ["at their places", [0, 1, 2, 3]],
+    ["with the first and the last swapped", [3, 1, 2, 0]],
+    ["after a finish", [0, 2, 1, 3]],
+    ["after a resume from the last place", [0, 3, 1, 2]],
+  ] as const)("is one unbroken line that every elbow meets, rows %s", (_name, slots) => {
+    const ui = recordingUi();
+    const offsetOf = (id: string): number => {
+      const index = layout.rows.findIndex((row) => row.sessionID === id);
+      const from = required(layout.rows[required(slots[index], "slot")], "row");
+      return from.top - required(layout.rows[index], id).top;
+    };
+    const rail = connections.heldRail(layout, offsetOf);
+    const root = connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true, true, rail);
+    const live = required(span(root, "wire-held-live"), "live line");
+    // The finished part continues the running one, when anything is left below it.
+    const quiet = span(root, "wire-held-quiet") ?? [live[1], live[1]];
+
+    expect(live[0]).toBe(layout.nodeY + 3.75);
+    expect(quiet[0]).toBe(live[1]);
+    for (const row of layout.rows) {
+      const node = connections.childRow(
+        ui.ui,
+        ui.ui.box({ key: "card" }),
+        layout,
+        row,
+        noBeams,
+        false,
+        false,
+        { offset: { x: 0, y: offsetOf(row.sessionID) }, opacity: 1 },
+        true,
+      );
+      // No piece of its own rail, which would travel with the row and part from its neighbours.
+      const gutter = required(keyed(node, `wire-${row.sessionID}`), "gutter");
+      expect(gutter.children.map((entry) => entry.props["key"])).toEqual([
+        `wire-elbow-${row.sessionID}`,
+      ]);
+      const elbow = required(keyed(node, `wire-elbow-${row.sessionID}`), "elbow");
+      expect(drawOps(elbow)[0]?.points?.[0]).toEqual([connections.SPINE_X, 0]);
+      // Where the elbow leaves the rail, both where its row is now and where it will rest.
+      for (const moved of [offsetOf(row.sessionID), 0]) {
+        const meets = row.top + offset(elbow, "top") + moved;
+        expect(meets).toBeGreaterThanOrEqual(live[0]);
+        expect(meets).toBeLessThanOrEqual(row.inactive ? quiet[1] : live[1]);
+      }
+    }
+    const group = connections.groupRow(ui.ui, ui.ui.box({ key: "group" }), undefined, true);
+    expect(keyed(group, "wire-group-line")).toBeUndefined();
   });
 });

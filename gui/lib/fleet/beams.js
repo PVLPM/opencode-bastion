@@ -26,6 +26,9 @@ const BEAM_EXPIRY_MS = 900;
 const BLOCK_MS = 320;
 const CARD_ENTER_MS = 280;
 const CARD_MOVE_MS = 240;
+/** How long rows may still be travelling after they change places: the host slides them itself,
+ * for longer than a card move, and tells nothing about when it is done. */
+const RAIL_HOLD_MS = 1000;
 const CARD_STAGGER_MAX_MS = 160;
 const CARD_STAGGER_MS = 40;
 const CONNECTOR_MS = 220;
@@ -489,6 +492,7 @@ module.exports = {
   BLOCK_MS,
   CARD_ENTER_MS,
   CARD_MOVE_MS,
+  RAIL_HOLD_MS,
   CARD_STAGGER_MAX_MS,
   CARD_STAGGER_MS,
   CONNECTOR_MS,
