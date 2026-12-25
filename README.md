@@ -140,10 +140,18 @@ nothing else leaves your machine.
 ## FAQ
 
 **What does the `~` on a cost mean?**
-OpenCode's recorded cost is used first. A loaded request that reports zero cost
-is estimated from the host's model rates, or models.dev list prices, using that
-request's model and context tier. `~` marks a value that includes estimates.
-Cost covers the messages Bastion has loaded, so it can be incomplete.
+`~` is an API-price equivalent: what the same tokens would cost at API list
+prices. It is not a bill. OpenCode records $0 for subscriptions such as a Claude
+or ChatGPT plan, so Bastion estimates those requests from the model's rates or
+models.dev, which helps you see how much of a plan an agent used. A cost without
+`~` is the one OpenCode recorded, for example for an API key, OpenCode Zen or
+OpenCode Go. Free models show `$0.00`. Cost covers the messages Bastion has
+loaded, so it can be incomplete.
+
+**Which provider ran a model?**
+The TUI names the provider at the end of an agent's second line, when the panel
+is wide enough. On Desktop, open a card's details to see the provider and the
+exact model ID.
 
 **Why does a remote MCP server say "remote"?**
 Resource Monitor measures processes on this machine. A remote MCP server runs

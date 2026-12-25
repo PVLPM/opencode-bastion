@@ -161,8 +161,8 @@ status mark and the disclosure sit above it so their tooltips and clicks work.
    metrics and the disclosure.
 
 The disclosure reveals a definition list (72px label column) in three groups:
-Agent, Session, Task and Now; then Provider, Model, Cost, Time and Changes; then
-Context, Total tokens, Input, Output, Reasoning, Cache read and Cache write. A
+Agent, Session, Task and Now; then Provider, Model, Model ID, Cost, Time and
+Changes; then Context, Total tokens, Input, Output, Reasoning, Cache read and Cache write. A
 row appears only when its value exists. A 1px `--bn-border` rule separates two
 neighboring groups only when both have rows; an empty group is skipped, so a
 sparse card never starts or ends with a divider. The rule keeps 8px above and
@@ -702,7 +702,9 @@ labels and axis, which is why the panel is usable at 320px.
   OpenCode's recorded cost wins; a zero-cost request is estimated from the host's
   own model rates, else models.dev list prices, applying the request's own
   context tier. The session total is the reported cumulative cost plus estimates
-  for its loaded zero-cost requests. `~` marks a value with estimates; the 2.6
+  for its loaded zero-cost requests. `~` marks a value with estimates, so a free
+  model's zero has none, and the TUI explains `~` in one faint line under its
+  header while one is on screen; the 2.6
   GUI prices from the server's `prices.table` (models.dev list prices) as well,
   so it marks its estimates the same way. A compaction that names no model (a
   failed one never does) is estimated by the compaction agent's model, else the

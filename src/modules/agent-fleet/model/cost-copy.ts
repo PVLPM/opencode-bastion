@@ -6,4 +6,4 @@
  * in effect when a historical request ran.
  */
 export const COST_EXPLANATION =
-  "Recorded cost plus API list-price estimates for loaded messages. Loaded history may be incomplete, and unversioned aliases use their current listed tariff.";
+  "~ includes usage priced at API rates, which a subscription does not charge. Without ~, it is the cost OpenCode recorded. Covers loaded messages, so it can be incomplete.";

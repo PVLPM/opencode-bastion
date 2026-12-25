@@ -96,6 +96,26 @@ describe("tuiFleetView", () => {
     expect(view.active[0]?.detail?.text).not.toContain("current");
   });
 
+  it("names the provider last, so a narrow panel cuts it first", () => {
+    const fleet = testFleet(testRoot({ context: { used: 1_000, limit: 2_000 } }), []);
+    const wide = tuiFleetView(fleet, undefined, at(0), 200).root?.detail?.text ?? "";
+    const provider = fleet.root.model?.providerName ?? "";
+    expect(provider).not.toBe("");
+    expect(wide.endsWith(`50% ctx · ${provider}`)).toBe(true);
+    const narrow = tuiFleetView(fleet, undefined, at(0), wide.length - 1).root?.detail?.text;
+    expect(narrow).toContain("50% ctx");
+    expect(narrow).not.toContain(provider);
+  });
+
+  it.each([
+    ["an agent's cost is estimated", { usd: 8.48, estimated: true }, true],
+    ["every cost is recorded", { usd: 8.48, estimated: false }, false],
+    ["no cost is known", undefined, false],
+  ])("explains `~` only when it is on screen: %s", (_name, cost, shown) => {
+    const view = tuiFleetView(testFleet(testRoot({ cost }), []), undefined, at(0), 200);
+    expect(view.costNote?.text).toBe(shown ? "~ API-price equivalent, not a bill" : undefined);
+  });
+
   it("does not repeat a title the task already opens with", () => {
     const fleet = testFleet(
       testRoot({

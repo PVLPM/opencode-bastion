@@ -41,6 +41,8 @@ export interface TuiAgentRow {
 
 export interface TuiFleetView {
   readonly header: TuiLine;
+  /** What `~` means, only while a `~` is on screen. */
+  readonly costNote: TuiLine | undefined;
   readonly root: TuiAgentRow | undefined;
   readonly active: readonly TuiAgentRow[];
   readonly finishedHeader: TuiLine | undefined;
@@ -163,6 +165,8 @@ function detailRow(agent: AgentView, width: number): TuiLine | undefined {
     agent.activity,
     modelPart(agent),
     contextPart(agent),
+    // The same model name can come from several providers; last, so a narrow panel cuts it first.
+    agent.model?.providerName,
   ]) {
     if (value === undefined || value === "" || values.includes(value)) continue;
     values.push(value);
@@ -247,6 +251,7 @@ export function tuiFleetView(
   if (fleet === undefined) {
     return {
       header: line([segment("No session.", "muted")], width),
+      costNote: undefined,
       root: undefined,
       active: [],
       finishedHeader: undefined,
@@ -272,9 +277,14 @@ export function tuiFleetView(
   }
   if (fleet.totalCost !== undefined)
     head.push(separator(), segment(formatMoney(fleet.totalCost), "muted"));
+  const estimated =
+    fleet.totalCost?.estimated === true || members.some((agent) => agent.cost?.estimated === true);
   const lanesRows = lanes === undefined ? [] : laneRows(lanes, now, width);
   return {
     header: line(head, width),
+    costNote: estimated
+      ? line([segment("~ API-price equivalent, not a bill", "faint")], width)
+      : undefined,
     root: agentRow(fleet.root, now, width),
     active: fleet.active.map((agent) => agentRow(agent, now, width)),
     finishedHeader:

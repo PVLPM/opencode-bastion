@@ -654,9 +654,11 @@ function detailsSections(ui, agent, at) {
         ? agent.model.name
         : `${agent.model.name} ${capitalize(agent.effort)}`;
     group2.push(detailRow(ui, "Model", detailText(ui, count(modelWords), DETAIL_VALUE)));
+    const route = `${agent.model.providerID}/${agent.model.modelID}`;
+    group2.push(detailRow(ui, "Model ID", detailText(ui, count(route), DETAIL_VALUE)));
   }
   if (agent.cost !== undefined) {
-    const words = `${formatMoney(agent.cost)}${agent.cost.estimated ? " · estimated at list price" : ""}`;
+    const words = `${formatMoney(agent.cost)}${agent.cost.estimated ? " · API-price equivalent" : ""}`;
     group2.push(detailRow(ui, "Cost", detailText(ui, count(words), DETAIL_VALUE)));
   }
   if (agent.startedAt !== undefined) {

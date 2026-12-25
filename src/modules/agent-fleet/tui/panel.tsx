@@ -108,6 +108,7 @@ export function FleetPanel(props: FleetPanelProps) {
   return (
     <box flexDirection="column" padding={1}>
       <Line line={view().header} theme={props.theme} />
+      <Show when={view().costNote}>{(note) => <Line line={note()} theme={props.theme} />}</Show>
       <Show when={view().root}>
         {(row) => (
           <>

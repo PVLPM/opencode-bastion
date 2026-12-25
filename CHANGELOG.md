@@ -5,7 +5,8 @@ User-facing release notes for OpenCode Bastion.
 ## 0.3.0
 
 The Desktop half is now a Psychoscript plugin folder, `gui/`, for OpenCode
-Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
+Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI changes only
+in how it shows costs and providers.
 
 ### Changed
 
@@ -27,6 +28,11 @@ Desktop 2.6.4 and later. It replaces the 0.2.x Solid GUI; the TUI is unchanged.
 - **Cost after a failed compaction.** A compaction that names no model is now
   estimated (`~`) by the model OpenCode would run it on, so one failed
   compaction no longer hides the card's cost and the family total.
+- **Clearer costs.** A free model shows `$0.00` instead of `~$0.00`. `~` is now
+  explained in the TUI panel and in the Desktop tooltip as an API-price
+  equivalent, not a bill (#6).
+- **Provider and model ID.** The TUI names each agent's provider, and a Desktop
+  card's details show the exact model ID (#6).
 - **Activity ticker.** A new activity slides in from below while the old line
   leaves upward, as in 0.2.2.
 - **Rolling figures.** Changed digits of the token totals and the cost roll on
