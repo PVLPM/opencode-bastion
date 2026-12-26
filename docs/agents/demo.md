@@ -1,163 +1,87 @@
 # README demos
 
-Four recorded assets show Agent Fleet and Resource Monitor. The two TUI assets
-are current: the scripts below drive the real TUI. The two Desktop WebPs were
-recorded from the 0.2.2 Solid preview, which has been removed with the Solid
-GUI: no script on this branch regenerates them, and a Psychoscript-based
-Desktop demo is still needed. Nothing in `src/` is demo-specific.
+Four recorded assets show Agent Fleet and Resource Monitor. Each is made by a
+script that drives the real host with the built plugin from this worktree, a
+local mock model and synthetic names. Nothing in `src/` or `gui/` is
+demo-specific.
 
-| Asset                                   | Surface                                      | Recorder                                             |
-| --------------------------------------- | -------------------------------------------- | ---------------------------------------------------- |
-| `docs/images/agent-fleet.webp`          | Desktop panel (0.2.2 Solid GUI)              | none current; the 0.2.2 gallery is on `legacy-0.2.x` |
-| `docs/images/agent-fleet-tui.webp`      | TUI session panel                            | `preview/record-tui-demo.mjs`                        |
-| `docs/images/resource-monitor.webp`     | Desktop header and popover (0.2.2 Solid GUI) | none current; the 0.2.2 gallery is on `legacy-0.2.x` |
-| `docs/images/resource-monitor-tui.webp` | TUI footer and details                       | `preview/record-tui-demo.mjs --mode rm`              |
+| Asset                                   | Surface                     | Command                   |
+| --------------------------------------- | --------------------------- | ------------------------- |
+| `docs/images/agent-fleet.webp`          | Desktop panel               | `pnpm demo:record`        |
+| `docs/images/resource-monitor.webp`     | Desktop header and popover  | `pnpm demo:record:rm`     |
+| `docs/images/agent-fleet-tui.webp`      | TUI session panel           | `pnpm demo:record:tui`    |
+| `docs/images/resource-monitor-tui.webp` | TUI footer and details      | `pnpm demo:record:rm:tui` |
 
-The TUI recordings run an isolated OpenCode against a local mock model and the
-built plugin from this worktree; the Resource Monitor window replays a real
-collector snapshot, so its rows and charts are real recorded data, not live.
+Run `pnpm build` first. All four take `--out <dir>`, so a take can be reviewed
+before it replaces an asset.
 
 ## Desktop recording
 
-> **Legacy.** The Desktop scenes existed only in the Solid preview gallery,
-> which is gone. This section describes the 0.2.2 pipeline kept on `legacy-0.2.x`
-> (tag `v0.2.2`); a Psychoscript-based demo has to be designed before the two
-> Desktop WebPs can be re-recorded. Do not treat these commands as current.
+Windows only. Prerequisites: `bun`, `git` and `ffmpeg` (with libwebp) on `PATH`,
+and OpenCode Desktop 2.6.x in its default folder (`--app <dir>` otherwise).
 
-Prerequisites:
+`preview/record-desktop-demo.mjs` starts an isolated server and Desktop under
+`%TEMP%\bdesk` (`--root <dir>`, removed at the next run), with its own XDG and
+`RUNE_DIRS_ROOT` folders and a mock OpenAI-compatible model on `127.0.0.1`.
+`preview/desktop-window.mjs` opens the window on a separate Win32 desktop and
+drives it through the app's inspect socket: it never shows on a screen, takes
+focus or moves the real pointer.
 
-- Node `>=22.18.0` and pnpm `10.33.0`, as declared in `package.json`.
-- `pnpm install`.
-- `pnpm exec playwright install chromium`, once per machine.
-- `ffmpeg` (with libwebp) and `ffprobe` on `PATH`.
-- `preview/fonts/Inter.ttf` and `Inter-Italic.ttf` (OFL, gitignored). The
-  recorder stops if Inter is missing because the WebP is captured with the
-  real preview font; the preview page itself falls back to the system sans
-  stack, but that is not the committed capture.
+Every frame is the real view in the real host at real speed. Two things differ
+from a user's setup, both in throwaway copies:
 
-```sh
-pnpm demo:record
-```
+- `gui/init.js` gets one added call that opens the demo session's tab.
+- `dist/server.js` takes only the recording's own window as the Desktop, by
+  pid. The collector otherwise finds it by image name and would list the one
+  you have open. The patch fails loudly if the built code moves.
 
-The script starts Vite on `localhost:5199`, records `/?demo=1` with Playwright,
-and encodes the WebP with ffmpeg. Raw video and timing files go to
-`preview/.screens/demo/` and stay uncommitted. It exits non-zero on a page
-error, missing Inter, a non-done final state, a detail panel that does not fit,
-or an encoder failure.
+The recording is a series of `snap` screenshots played back on the times they
+were taken. The app's `record.start` writes a fixed 30 fps, so under load its
+video plays faster than the window did.
 
-### Storyboard
+The capture rate depends on the machine: at 100% display scaling about 13 fps
+for Agent Fleet and 17 for Resource Monitor, about 8 fps at 150%, and about
+3.5 fps at 100% in a stretch when the PC was locked. Record unlocked and check
+the `captured N frames` line.
 
-| Approx.     | State                                       |
-| ----------- | ------------------------------------------- |
-| 0 s         | Orchestrator alone, planning                |
-| 2.3 s       | Explorer appears; delegation beam           |
-| 3.7 s       | Designer appears                            |
-| 5.0 s       | Fixer appears                               |
-| 6.3 s       | Oracle appears                              |
-| 7.6 s       | Validator appears; five parallel children   |
-| 8.7 s       | Explorer returns                            |
-| 9–12 s      | Designer enters Needs you (permission)      |
-| 11–13 s     | Oracle fails with `provider error`          |
-| 13–15 s     | Designer resumes; Oracle retries            |
-| 18.9 s      | Fixer receives a follow-up execution        |
-| 20.5–22.4 s | Validator and the Fixer follow-up return    |
-| 26.9 s      | Final verification ends; every card is Done |
-| 27.4–29.6 s | Orchestrator details expand, then collapse  |
-| ~31 s       | Final state, then loop                      |
+### Agent Fleet storyboard (`640 × 800`, about 32 s)
 
-The panel opens in Detail, as it does for a user. At 8.6 s, once all five
-children exist, the recording picks Fit; the whole session then maps onto the
-visible width, so every block keeps a readable label for the rest of the story.
+| Approx.   | State                                                          |
+| --------- | -------------------------------------------------------------- |
+| 0 s       | Orchestrator alone                                             |
+| 2–8 s     | Five agents slide in with wires                                |
+| 7–13 s    | Designer needs you (card, header, Lanes), approved after 5 s   |
+| 9 s       | Fit, then the lanes are dragged taller for all six             |
+| 11 s      | Oracle fails with `provider error`, then retries               |
+| 9–23 s    | Agents finish and move to Finished; Fixer takes a follow-up    |
+| 25–29 s   | Orchestrator details open, then close                          |
+| 29–32 s   | Held final state                                               |
 
-Delegation beams are emitted at roughly 2.3, 3.7, 5.0, 6.3, 7.6 and 18.9 s;
-return beams at roughly 8.7, 10.7, 15.9, 17.1, 20.5 and 22.4 s. The model is
-deterministic; frame timing may vary by a frame.
+Check every frame of a take. A panel that blanks to `No session.`, or a waiting
+agent that reads as running, is a plugin bug: report it instead of recording
+until a take comes out clean.
 
-### Tuning
+### Resource Monitor storyboard (`640 × 560`, about 11 s)
 
-- `preview/demo/scenario.ts` owns the story: sessions, messages, permissions,
-  diff counters and prices. Keep every state reachable from real host data and
-  never add a Bastion control for resolving, retrying or approving.
-- `preview/preview.css` owns the recording frame: `.pv-demo__surface` is
-  `600 × 770`.
-- `preview/record-demo.mjs` owns the capture: `800 × 830` viewport and video,
-  Orchestrator details, hold timings, the 8.6 s switch to Fit, and the
-  `640 × 800` crop, 13 fps, q72 with libwebp's `text` preset. If the frame height
-  changes, update all four places (surface, viewport, `recordVideo.size`,
-  `CROP`) and re-check that the six cards plus the Lanes still fit.
-- `770 px` is the smallest height that keeps all six cards visible with a 10 px
-  gap above the Lanes. Do not lower it without measuring the final Explorer card.
-- The details target is the Orchestrator because it is the first card and always
-  visible; finished children are newest-first, so Explorer is last at the end.
-- The WebP is committed as a product asset. `preview/.screens/` is not.
+Header readout, hover preview, click opens the popover, OpenCode expands, the
+plugin names show in a tooltip, then expand-all. The script first waits a minute
+so both charts are full.
 
-The committed Desktop demo is 13 fps, `640 × 800`, q72 `text` preset: about
-32.9 s and 3.30 MB. It was recorded at 24 fps/q90 before v0.2.0 (33.1 s,
-7.18 MB); the lower frame rate and quality keep the 12 px UI text legible and
-leave room in the size budget for the Fit half of the story.
-
-### Resource Monitor recording
-
-```sh
-pnpm demo:record:rm --snapshot snapshot.json
-```
-
-`preview/resource-demo.tsx` mounts the production `ResourceHeader` on a session
-header at `?demo=resource`; `preview/record-resource-demo.mjs` starts Vite on
-`localhost:5211`, records the 640×560 frame and encodes it with the same 13 fps,
-q72 `text` settings as the Agent Fleet demo. The scene draws a 600×520 surface
-with 20 px around it. The window opens at 44 of the 60 samples and reveals one
-more real second each second, so both charts move while the popover is open.
-
-`--snapshot` takes a JSON file with `history` (60 `ResourceSample` objects) and
-an optional final `sample`; the collector's own output is that shape, with
-`rows` added to at least the final sample. Without the flag the scene replays
-the synthetic window in `preview/resource.tsx`. The 0.2.2 asset uses that
-synthetic window: its process names, pids and plugin names are synthetic and
-carry no paths, usernames or session content.
-
-The story: header readout, hover opens the two charts, the OpenCode group
-expands to its role-named rows (`Window`, `GPU`, `Network service`), the plugin
-detail shows its full list in a tooltip, then expand-all opens every non-empty
-group. The recorder asserts the whole plugin list is visible inside the
-viewport, at least three rows carry a role name, expand-all opens four groups,
-and the popover stays inside the surface; it exits non-zero otherwise. It also
-checks that the first encoded frame is not the blank white document. Raw video
-and stills stay in `preview/.screens/rm-demo/`.
-
-The committed WebP is `640 × 560`, about 9.4 s and 0.22 MB.
-
-### Review the encoded WebP
-
-```sh
-ffmpeg -i docs/images/agent-fleet.webp \
-  -vf "fps=1/2.1,scale=360:-1:flags=lanczos,tile=4x4:padding=4:margin=4" \
-  -frames:v 1 preview/.screens/demo/contact.png
-```
-
-Inspect the encoded WebP, not only the live page or the webm:
-
-- 1:1 text clarity at the waiting, details and final frames; no clipping or
-  unintended scrollbars.
-- The Lanes header has the Fit/Detail buttons and the `−`/`+` zoom controls.
-- The Now line and the live block sit against the right edge.
-- Delegation and return beams at the times above.
-- Waiting → resume, failure → retry, and the Fixer follow-up as a second lane
-  block with its own handoff.
-- Rolling token and cost digits during the parallel phase.
-- Finished-group order and the Orchestrator Done check in the final state.
-- The completed hold before the loop.
+Its processes are all the recording's own: the server, the window, three
+harness processes (copies of `bun` named `claude.exe`), stub MCP servers and a
+local service, plus invented plugin names. The `System` line is the whole PC's
+CPU and memory. Check every group in every frame before publishing.
 
 ## TUI recording
 
 Prerequisites:
 
-- Node and pnpm from above, plus `pnpm build` so `dist/tui.js` exists.
+- Node `>=22.18.0` and pnpm `10.33.0`, `pnpm install`, plus `pnpm build` so `dist/tui.js` exists.
 - `bun` on `PATH`: the recorder needs a real terminal pty, which `Bun.Terminal`
   provides.
-- `opencode` `2.5.x` on `PATH`; the recorder refuses other versions.
-- `git` on `PATH`, `ffmpeg`/`ffprobe`, and the Playwright Chromium install
-  above.
+- `opencode` `2.6.x` on `PATH`; the recorder refuses other versions.
+- `git` and `ffmpeg`/`ffprobe` on `PATH`, and
+  `pnpm exec playwright install chromium` once per machine.
 
 ```sh
 pnpm build
@@ -191,11 +115,15 @@ session, but the story waits for the footer, opens
 `Bastion: Resource Monitor details` from the palette, expands OpenCode, steps
 through the rows, presses `a` to collapse and again to expand every group, then
 closes the dialog. It writes `preview/.screens/rm-tui-demo/` and
-`docs/images/resource-monitor-tui.webp`. In this mode the config points at a
-temporary package named `opencode-bastion`, so the runtime detail shows a plugin
-name rather than the worktree folder.
+`docs/images/resource-monitor-tui.webp`.
 
-The recorder exits non-zero if OpenCode is not 2.5.x, `dist/tui.js` is missing,
+In both modes the config loads a temporary copy of the build as a package named
+`opencode-bastion`, so no worktree name shows, and the copy's collector never
+looks for a Desktop, which would list the one you have open. The Agent Fleet run
+keeps Resource Monitor on for its footer readout, and the mock model has a price,
+so the rows show costs.
+
+The recorder exits non-zero if OpenCode is not 2.6.x, `dist/tui.js` is missing,
 the seeded sessions do not finish, the panel never appears (it looks for
 `agents`, `Lanes` and `Explorer`), fewer than 20 frames were captured, or the
 encoder fails.
@@ -211,7 +139,7 @@ encoder fails.
 | 4–9 s     | Each revision writes a file and finishes; rows move to Finished    |
 | 9 s–end   | Final state; Lanes keep the execution blocks                       |
 
-The panel shows the production TUI rows: header, orchestrator, active agents,
+The panel shows the production TUI rows, three lines each: header, orchestrator, active agents,
 `Finished (n)`, and the Lanes with each agent's blocks. The header, section
 labels, status words and lane bars take their colors from the host terminal
 theme, so they read like the session view beside them. Every prompt, title and
@@ -231,8 +159,8 @@ file path in the recording is synthetic.
 - The mock provider is `Lattice` with the synthetic `Sable 3 Flash` model, and
   each reply is spread over the turn's hold (or 1.2 s) so the host reports a
   plausible rate instead of an absurd one.
-- The committed TUI demo is `1000 × 690`, 138 captured frames at 10 fps,
-  about 13.8 s, encoded at q76. libwebp merges identical consecutive frames, so
+- The committed TUI demo is `1000 × 690`, captured at 10 fps,
+  about 13.6 s, encoded at q76. libwebp merges identical consecutive frames, so
   the container's average frame rate is lower than the capture rate; playback
   keeps the captured durations.
 - `%TEMP%\btui` is disposable. The recorder removes it at the next run.
@@ -263,7 +191,7 @@ ffmpeg -i docs/images/resource-monitor-tui.webp \
 ```
 
 - The footer's `CPU … · RAM …` is intact on one line, next to the host's
-  token count, not wrapped.
+  token count, not wrapped. Every group row is the recording's own.
 - The details dialog shows the two sparklines, all five groups and the hint
   line; `▾` marks the open group and `▸` the closed ones.
 - The OpenCode rows carry ` · pid N` in the muted colour, and the runtime detail
