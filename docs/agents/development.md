@@ -112,7 +112,7 @@ package; restart Desktop after either.
 Desktop 2.6 loads desktop plugins as a Psychoscript folder instead of the
 earlier Solid GUI API, so on 2.6 the Desktop half is `gui/`: `plugin.toml` plus
 plain CommonJS, run by the host's Rune interpreter. The folder's manifest is
-`gui/plugin.toml` (`opencode-bastion`, `Bastion`, 0.3.0); the root package
+`gui/plugin.toml` (`opencode-bastion`, `Bastion`, 0.3.1); the root package
 `opencode-bastion` keeps the server part, the TUI and the stored settings, and
 the same package ships this GUI folder, so a 2.6 window wants both.
 
@@ -142,7 +142,7 @@ boots the plugin:
 
 `--plugin-index` writes to stderr. A load that worked reads:
 
-- `plugin index: plugin: opencode-bastion 0.3.0 (contract 1.22, Dev, On) from <the folder>` —
+- `plugin index: plugin: opencode-bastion 0.3.1 (contract 1.22, Dev, On) from <the folder>` —
   the manifest was accepted, the folder is a Dev-tier plugin and it is on.
 - `plugin index: settings search: Bastion › opencode-bastion.bastion › Agent Fleet ...` and the
   same line for Resource Monitor — the settings page and its two rows registered. The page itself

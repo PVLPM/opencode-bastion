@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { footerLine } from "../../../../src/modules/resource-monitor/model/format";
+import { footerParts } from "../../../../src/modules/resource-monitor/model/format";
 import type { ResourceSample } from "../../../../src/modules/resource-monitor/model/types";
 
 function sample(time: number, cpu: number | undefined): ResourceSample {
@@ -19,10 +19,10 @@ function sample(time: number, cpu: number | undefined): ResourceSample {
   };
 }
 
-describe("footerLine", () => {
+describe("footerParts", () => {
   it("shows CPU and the private total, and a dash before the first CPU sample", () => {
-    expect(footerLine(sample(1, 12.3))).toBe("CPU 12% · RAM 1.0 kB");
-    expect(footerLine(sample(1, undefined))).toBe("CPU — · RAM 1.0 kB");
-    expect(footerLine(undefined)).toBeUndefined();
+    expect(footerParts(sample(1, 12.3))).toEqual(["CPU 12%", " · RAM 1.0 kB"]);
+    expect(footerParts(sample(1, undefined))).toEqual(["CPU —", " · RAM 1.0 kB"]);
+    expect(footerParts(undefined)).toBeUndefined();
   });
 });

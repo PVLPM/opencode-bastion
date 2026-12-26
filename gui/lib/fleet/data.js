@@ -79,6 +79,9 @@ const READ = Object.freeze({ timeout: 60 });
  */
 const CATALOG_EVENTS = ["model.updated", "agent.updated", "provider.updated"];
 
+/** A permission request or a question form, asked or answered: every event under these prefixes. */
+const INBOX_EVENTS = ["permission.", "form."];
+
 /**
  * @typedef {Readonly<{ directory: string }>} PublicLocation
  * @typedef {Readonly<{ id: string, providerID: string, variant: string | undefined }>} ModelRef
@@ -376,6 +379,7 @@ function memberOf(info) {
  */
 function createFleetData(ctx, spawn, wait) {
   const Sessions = ctx.GetService("Sessions");
+  const Tabs = ctx.GetService("Tabs");
   const Models = ctx.GetService("Models");
   const Server = ctx.GetService("Server");
   const Store = ctx.GetService("Store");
@@ -398,6 +402,14 @@ function createFleetData(ctx, spawn, wait) {
   /** Versions folded into every resource key: a reconnect and a catalog change move them (§3.3). */
   let epoch = 0;
   let catalogVersion = 0;
+  /**
+   * How many requests and replies the server has announced, per session, and for those that named
+   * none: no `messagesVersion` moves for a wait (2.6.7), so these version a session's two lists.
+   *
+   * @type {Map<string, number>}
+   */
+  const asked = new Map();
+  let askedUnnamed = 0;
 
   /**
    * The cached reads whose answer was still on its way when a build asked, path to version, and how
@@ -463,6 +475,8 @@ function createFleetData(ctx, spawn, wait) {
   const denied = new Set();
   /** Sessions whose head must be read again before the pass may sleep: a reconnect, a change. */
   const again = new Set();
+  /** Those asked for since their walk began: the pages on the wire may predate the change. */
+  const moved = new Set();
 
   /** @type {Map<string, Member>} */
   const meta = new Map();
@@ -548,7 +562,6 @@ function createFleetData(ctx, spawn, wait) {
     entries.delete(sessionID);
     meta.delete(sessionID);
     wrote.delete(sessionID);
-    inboxes.delete(sessionID);
     const connection = followed.get(sessionID);
     if (connection !== undefined) {
       connection.Disconnect();
@@ -765,58 +778,20 @@ function createFleetData(ctx, spawn, wait) {
   }
 
   /**
-   * The inbox lists one session last read, and the version they were read at: the model asks
-   * for the permissions and the forms separately, but both are one inbox, and the host version
-   * is what says it moved. The version carries the connection epoch, so a reconnect re-reads.
-   *
-   * @type {Map<string, { version: string | undefined,
-   *   permissions: readonly PendingInput[] | undefined,
-   *   forms: readonly PendingInput[] | undefined }>}
-   */
-  const inboxes = new Map();
-
-  /**
-   * The last session record the store answered, so one member's status and inbox read it once:
-   * a build is synchronous, so nothing can move between the two reads. It holds one record, not
-   * a copy of the store.
-   *
-   * @type {{ id: string, record: Session | null | undefined }}
-   */
-  let lastRecord = { id: "", record: undefined };
-
-  /**
-   * @param {string} sessionID
-   * @returns {Session | null | undefined}
-   */
-  function sessionRecord(sessionID) {
-    if (lastRecord.id === sessionID) return lastRecord.record;
-    const record = Sessions.Get(sessionID);
-    lastRecord = { id: sessionID, record };
-    return record;
-  }
-
-  /**
-   * One session's inbox, read once per version.
+   * One session's waiting requests. `Server.Resource` is their only cache: a copy held here would
+   * keep the empty answer of a read that had not landed yet.
    *
    * @param {string} sessionID
-   * @returns {{ version: string | undefined, permissions: readonly PendingInput[] | undefined,
+   * @returns {{ permissions: readonly PendingInput[] | undefined,
    *   forms: readonly PendingInput[] | undefined }}
    */
   function inbox(sessionID) {
-    const version = inboxVersion(sessionID);
-    if (version === undefined) return { version, permissions: undefined, forms: undefined };
-    const held = inboxes.get(sessionID);
-    if (held !== undefined && held.version === version) return held;
-    const read = {
-      version,
-      permissions: listAt(
-        SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/permission",
-        version,
-      ),
-      forms: listAt(SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/form", version),
+    const base = SESSION_PREFIX + "/" + encodeURIComponent(sessionID);
+    const version = epoch + ":" + askedUnnamed + ":" + (asked.get(sessionID) ?? 0);
+    return {
+      permissions: listAt(base + "/permission", version),
+      forms: listAt(base + "/form", version),
     };
-    inboxes.set(sessionID, read);
-    return read;
   }
 
   /**
@@ -834,8 +809,9 @@ function createFleetData(ctx, spawn, wait) {
   }
 
   /**
-   * One `{data: [...]}` read keyed by a version, or undefined while it loads or when the server
-   * refused it. No version, no call: a read without one would be cached for the window's life.
+   * One `{data: [...]}` read keyed by a version: undefined until a first answer lands or when the
+   * server refused it, and the previous answer while a newer one is on its way. No version, no
+   * call: a read without one would be cached for the window's life.
    *
    * @template T
    * @param {string} path
@@ -845,41 +821,12 @@ function createFleetData(ctx, spawn, wait) {
   function listAt(path, version) {
     if (version === undefined || version === null) return undefined;
     const answer = readAt(path, version);
-    if (answer.status !== "ready") return undefined;
+    if (answer.status === "error") return undefined;
     // SAFETY: every list route read through here answers `{ data: [...] }`: permissions
     // (permission.ts:118-121), forms (session.ts:901-904) and diffs (session.ts:683-697).
     /** @type {Readonly<{ data: readonly T[] }> | undefined} */
     const body = answer.json;
     return body === undefined ? undefined : body.data;
-  }
-
-  /**
-   * The version a member's inbox reads with. The window's own `messagesVersion` is the cheap one: it
-   * moves when its newest messages or its waiting input do (api.md:3012), which is exactly what a
-   * count of either describes. A member the window's store does not hold has no such version, and
-   * `Sessions.Get` promises only the sessions the app knows (api.md:148-149), so its own newest page
-   * is the version source instead — the same record the family list answers, so the version still
-   * moves when a message lands (§3.2). Contract 1.22 (Desktop 2.6.4+) carries both: the store's
-   * version when it has the session, the page's newest id when it does not.
-   *
-   * @param {string} sessionID
-   * @returns {string | undefined}
-   */
-  function inboxVersion(sessionID) {
-    const session = sessionRecord(sessionID);
-    const version = session?.messagesVersion;
-    if (version !== undefined) return epoch + ":" + version;
-    const path =
-      SESSION_PREFIX + "/" + encodeURIComponent(sessionID) + "/message?limit=1&order=desc";
-    const held = entries.get(sessionID);
-    const answer = readAt(path, epoch + ":" + (held?.newest?.id ?? ""));
-    if (answer.status !== "ready") return undefined;
-    // SAFETY: the transcript route answers `{ data, cursor: { next?, previous? } }`, newest first
-    // (protocol message.ts:29-31, 105-115).
-    /** @type {PageAnswer<Message>} */
-    const body = answer.json;
-    const newest = body.data[0]?.id;
-    return newest === undefined ? undefined : epoch + ":" + newest;
   }
 
   /**
@@ -1165,6 +1112,7 @@ function createFleetData(ctx, spawn, wait) {
    * @returns {Promise<void>}
    */
   async function walk(sessionID, root) {
+    moved.delete(sessionID);
     const prior = adopt(sessionID);
     let first = true;
     /** The oldest id the head write left, for the rule-4 comparison. */
@@ -1230,7 +1178,7 @@ function createFleetData(ctx, spawn, wait) {
         }
         const list = [...older.toReversed(), ...held.list];
         write(sessionID, list, page.next === undefined, requested, revert, true, held);
-        if (page.next === undefined) again.delete(sessionID);
+        if (page.next === undefined) caughtUp(sessionID);
         return;
       }
       validate(sessionID, prior, page.items);
@@ -1294,12 +1242,23 @@ function createFleetData(ctx, spawn, wait) {
       write(sessionID, list, complete || reached, requested, revert, true, held);
       written = list[0]?.id ?? "";
       if (reached || complete) {
-        again.delete(sessionID);
+        caughtUp(sessionID);
         return;
       }
       if (!gateOpen() || rootID !== root) return;
       cursor = page.next;
     }
+  }
+
+  /** @param {string} sessionID */
+  function reread(sessionID) {
+    again.add(sessionID);
+    moved.add(sessionID);
+  }
+
+  /** @param {string} sessionID */
+  function caughtUp(sessionID) {
+    if (!moved.has(sessionID)) again.delete(sessionID);
   }
 
   /**
@@ -1363,6 +1322,8 @@ function createFleetData(ctx, spawn, wait) {
 
   /** The route generation: a parent read started for an older route never wins. */
   let routeGeneration = 0;
+  /** The host's last route was none while its active tab still held the family. */
+  let routeLost = false;
 
   /**
    * Whether a session belongs to the family this window already holds: its root, a card, or a
@@ -1389,7 +1350,6 @@ function createFleetData(ctx, spawn, wait) {
     leave(rootID);
     meta.clear();
     entries.clear();
-    inboxes.clear();
     members = [];
     paged = [];
     nested = new Map();
@@ -1399,6 +1359,7 @@ function createFleetData(ctx, spawn, wait) {
     keepJobs(undefined);
     denied.clear();
     again.clear();
+    moved.clear();
     rootID = root;
     routedID = currentID;
     serverID = server;
@@ -1475,6 +1436,11 @@ function createFleetData(ctx, spawn, wait) {
    */
   function route(session) {
     const routed = session ?? Sessions.Routed();
+    // For about 100 ms, often after a click, the host answers no routed session and no open one
+    // while it keeps showing the same session (2.6.7): the tab strip still says which. Releasing the
+    // family here would blank the panel and read all of it again.
+    routeLost = (routed === null || routed === undefined) && tabShows();
+    if (routeLost) return;
     routeGeneration += 1;
     const generation = routeGeneration;
     if (routed === null || routed === undefined) {
@@ -1504,6 +1470,46 @@ function createFleetData(ctx, spawn, wait) {
   }
 
   /**
+   * A request or a question was asked or answered. Only the named session's lists move, and only a
+   * family member redraws; an event naming none moves every list. `form.created` carries its
+   * session inside the form.
+   *
+   * @param {ServerEvent} event
+   * @returns {void}
+   */
+  function inboxEvent(event) {
+    // SAFETY: the `permission.*` and `form.*` payloads name their session at the top, or in the
+    // `form` they carry; nothing else is read.
+    const payload =
+      /** @type {Readonly<{ sessionID?: string, form?: Readonly<{ sessionID?: string }> }>
+       *   | undefined} */ (event.data);
+    const sessionID = payload?.sessionID ?? payload?.form?.sessionID;
+    if (sessionID === undefined) {
+      askedUnnamed += 1;
+      changed.Fire();
+      return;
+    }
+    asked.set(sessionID, (asked.get(sessionID) ?? 0) + 1);
+    const member =
+      sessionID === rootID ||
+      members.includes(sessionID) ||
+      (rootID !== null && Sessions.Get(sessionID)?.parentId === rootID);
+    if (member) changed.Fire();
+  }
+
+  /**
+   * Whether the window's active tab holds the session the held family was routed from, or its root.
+   *
+   * @returns {boolean}
+   */
+  function tabShows() {
+    if (routedID === "") return false;
+    return Tabs.List().some(
+      (tab) => tab.active && (tab.sessionId === routedID || tab.sessionId === rootID),
+    );
+  }
+
+  /**
    * A connection changed. Coming back means every version is stale: the cached reads are dropped, the
    * held history is re-validated from each head rather than resumed from a cursor (§3.4.4), the
    * family and its nested records are read once, and the subscription and the registry are both left
@@ -1523,7 +1529,7 @@ function createFleetData(ctx, spawn, wait) {
       jobsDue = true;
       keepJobs(undefined);
       for (const [sessionID, entry] of entries) {
-        if (entry.count > 0) again.add(sessionID);
+        if (entry.count > 0) reread(sessionID);
       }
       if (rootID !== null) readFamilyOf(rootID);
       pump();
@@ -1539,11 +1545,15 @@ function createFleetData(ctx, spawn, wait) {
   function start() {
     const routed = Sessions.Routed();
     Sessions.RoutedChanged.Connect((session) => route(session));
+    // A tab that closes while the route is lost sends no further route event.
+    Tabs.Changed.Connect(() => {
+      if (routeLost) route(null);
+    });
     Sessions.Changed.Connect((session) => {
       if (session.id !== rootID && !paged.includes(session.id)) return;
       // The list answers cost, usage, status and revert, and the head page carries a new message: both
       // re-read, and neither is re-armed by a timer.
-      again.add(session.id);
+      reread(session.id);
       if (rootID !== null) readFamilyOf(rootID);
       pump();
     });
@@ -1553,6 +1563,7 @@ function createFleetData(ctx, spawn, wait) {
     };
     Models.Changed.Connect(recatalog);
     for (const type of CATALOG_EVENTS) Server.OnEvent(type).Connect(recatalog);
+    for (const type of INBOX_EVENTS) Server.OnEvent(type).Connect((event) => inboxEvent(event));
     Server.OnEvent("experimental.job").Connect((event) => jobEvent(jobRef(event.data?.info)));
     Server.Connected.Connect((up) => reconnect(up));
     App.VisibilityChanged.Connect((shown) => {
@@ -1635,7 +1646,7 @@ function createFleetData(ctx, spawn, wait) {
      * @returns {void}
      */
     refresh(sessionID) {
-      again.add(sessionID);
+      reread(sessionID);
       pump();
     },
     /**
@@ -1722,7 +1733,7 @@ function createFleetData(ctx, spawn, wait) {
        * @param {string} sessionID
        * @returns {"idle" | "running"}
        */
-      status: (sessionID) => (sessionRecord(sessionID)?.busy === true ? "running" : "idle"),
+      status: (sessionID) => (Sessions.Get(sessionID)?.busy === true ? "running" : "idle"),
       message: {
         /**
          * @param {string} sessionID

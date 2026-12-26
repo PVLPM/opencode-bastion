@@ -86,7 +86,7 @@ describe("tuiFleetView", () => {
   });
 
   it("says why an agent waits once, in the waiting tone", () => {
-    const child = waitingChild({ activity: "Waiting for permission" });
+    const child = waitingChild();
     const view = tuiFleetView(testFleet(testRoot(), [child]), undefined, at(0), 120);
     expect(view.active[0]?.work?.left.text).toBe("Waiting for permission");
     expect(toneOf(view.active[0]?.work?.left ?? { segments: [] }, "Waiting")).toBe("waiting");

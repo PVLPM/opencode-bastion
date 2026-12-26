@@ -151,8 +151,10 @@ export function sparkline(values: readonly (number | undefined)[]): string {
   return text;
 }
 
-/** The TUI footer's one line; absent until the first sample. */
-export function footerLine(sample: ResourceSample | undefined): string | undefined {
+/** The TUI footer's two readings, kept whole; absent until the first sample. */
+export function footerParts(
+  sample: ResourceSample | undefined,
+): readonly [string, string] | undefined {
   if (sample === undefined) return undefined;
-  return `CPU ${formatCpu(totalCpu(sample))} · RAM ${formatMemory(totalMemory(sample))}`;
+  return [`CPU ${formatCpu(totalCpu(sample))}`, ` · RAM ${formatMemory(totalMemory(sample))}`];
 }

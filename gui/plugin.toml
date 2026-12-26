@@ -1,6 +1,6 @@
 id = "opencode-bastion"
 name = "Bastion"
-version = "0.3.0"
+version = "0.3.1"
 contract = "1.22"
 description = "Agent Fleet panel and pill, Resource Monitor header readout, and the module toggles"
 entry = "init.js"

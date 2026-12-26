@@ -219,6 +219,7 @@ function register(ctx, deps) {
   const Server = ctx.GetService("Server");
   const System = ctx.GetService("System");
   const Sessions = ctx.GetService("Sessions");
+  const Tabs = ctx.GetService("Tabs");
   const Popover = ctx.GetService("Popover");
   const Layout = ctx.GetService("Layout");
   const rpc = createRpc(Server);
@@ -463,12 +464,23 @@ function register(ctx, deps) {
   // with the module on, the server would keep sampling for a window that draws nothing. A route to
   // another session keeps them, because several tabs' headers can be mounted at once and the next
   // frame states its own pane's answer.
-  Sessions.RoutedChanged.Connect(() => {
+  let shown = Sessions.Routed()?.id;
+  function leftSessions() {
     const routed = Sessions.Routed();
-    if (routed !== null && routed !== undefined) return;
+    if (routed !== null && routed !== undefined) {
+      shown = routed.id;
+      return;
+    }
+    // The host answers no route for a moment while its active tab still shows the session (2.6.7).
+    if (shown !== undefined && Tabs.List().some((tab) => tab.active && tab.sessionId === shown)) {
+      return;
+    }
     actives.clear();
     sync();
-  });
+  }
+  Sessions.RoutedChanged.Connect(() => leftSessions());
+  // A tab that closes while the route is lost sends no further route event.
+  Tabs.Changed.Connect(() => leftSessions());
 
   // A new connection is a new server, as the frozen client's re-run of its effect had it: the samples
   // on screen belong to the one that is gone. Starting over here recovers at once instead of after a

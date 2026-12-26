@@ -760,3 +760,60 @@ describe("the panel's prices wiring", () => {
     expect(mounted.task.pendingFrames()).toBe(0);
   });
 });
+
+describe("the rail while cards move", () => {
+  const CHILD_B = "ses_child_b";
+  const child = (id: string, busy: boolean): StubSession => {
+    const values = { id, parentId: ROOT, agent: "fixer", busy };
+    return storeSession(busy ? { ...values, status: "busy" } : values);
+  };
+
+  // The held rail is laid out for collapsed cards. With the root's card open it would start inside
+  // that card and be painted across it; below an open child it would end too high.
+  it.each([
+    { open: undefined, held: true, name: "holds the rail while every card is collapsed" },
+    { open: ROOT, held: false, name: "leaves each row its own rail while the root is open" },
+    { open: CHILD_A, held: false, name: "leaves each row its own rail below an open card" },
+  ])("$name", async ({ open, held }) => {
+    const mounted = start(
+      {
+        sessions: [
+          storeSession({ id: ROOT, agent: "build" }),
+          child(CHILD_A, true),
+          child(CHILD_B, true),
+        ],
+      },
+      (host) => {
+        seedFamily(
+          host,
+          finishedRoot(),
+          [CHILD_A, CHILD_B].map((id, index) =>
+            wireInfo({ id, parentID: ROOT, agent: "fixer", created: T0 + index }),
+          ),
+        );
+        for (const id of [ROOT, CHILD_A, CHILD_B]) seedSession(host, id, []);
+      },
+    );
+    await draw(mounted);
+    if (open !== undefined) {
+      const toggle = ofKind(cardOf(mounted.render(), open) ?? null, "frame").find(
+        (node) => node.props["key"] === "details-toggle",
+      );
+      // SAFETY: the chevron declares this press handler, which takes no arguments.
+      const press = toggle?.props["onPress"] as () => void;
+      press();
+      await mounted.task.settle();
+    }
+    mounted.render();
+
+    // The first child finishes, so both rows change places.
+    mounted.host.setSession(child(CHILD_A, false));
+    mounted.host.change(CHILD_A);
+    await mounted.task.settle();
+    const drawn = mounted.render();
+
+    const keys = ofKind(drawn, "canvas").map((node) => node.props["key"]);
+    expect(keys.includes("wire-held-live")).toBe(held);
+    expect(keys.includes(`wire-spine-top-line-${CHILD_B}`)).toBe(!held);
+  });
+});

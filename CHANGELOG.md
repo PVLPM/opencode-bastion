@@ -2,6 +2,24 @@
 
 User-facing release notes for OpenCode Bastion.
 
+## 0.3.1
+
+### Fixed
+
+- **Desktop: a waiting agent now shows as waiting.** An agent stopped on a
+  permission request or a question kept reading as running in the Agent Fleet
+  panel. The card, the header count and Lanes now say it needs you, and clear
+  once you answer. The composer pill no longer counts one subagent request twice.
+- **Desktop: the panel no longer flashes "No session."** Clicking in the panel
+  could blank it for about half a second and draw the family again.
+- **Desktop: a finished agent gets its check mark right away.** Its card could
+  keep the unknown mark and no time until something else changed.
+- **Desktop: the wires stay whole while cards move.** When agents finished or
+  resumed, the line from the main agent broke apart for a moment.
+- **TUI: a waiting agent says why only once.** Its row repeated the reason.
+- **TUI: the CPU and RAM footer stays on one line.** In a narrow footer it
+  wrapped over several rows. A reading that does not fit is now left out whole.
+
 ## 0.3.0
 
 The Desktop half is now a Psychoscript plugin folder, `gui/`, for OpenCode

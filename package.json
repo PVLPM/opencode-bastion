@@ -1,6 +1,6 @@
 {
   "name": "opencode-bastion",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "OpenCode plugin for Desktop and the TUI: a live Agent Fleet for the routed session's agents, a Resource Monitor for the CPU and RAM its environment uses, and server-stored module toggles.",
   "license": "MIT",
   "type": "module",
@@ -45,6 +45,8 @@
   },
   "scripts": {
     "build": "vite build -c vite.parts.config.ts && vite build -c vite.gui-model.config.ts && node scripts/gui-model-types.mjs && node scripts/check-gui-model.mjs && node scripts/check-gui-folder.mjs",
+    "demo:record": "bun preview/record-desktop-demo.mjs",
+    "demo:record:rm": "bun preview/record-desktop-demo.mjs --mode rm",
     "demo:record:rm:tui": "bun preview/record-tui-demo.mjs --mode rm",
     "demo:record:tui": "bun preview/record-tui-demo.mjs",
     "measure:collector": "bun scripts/measure-collector.ts",

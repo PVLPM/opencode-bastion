@@ -81,6 +81,8 @@ code navigation. Each worktree keeps its own local index:
   it changed, reads the family's running background jobs
   (`GET /api/experimental/job`) when the family is shown, on `experimental.job`
   events and on reconnect, keeping only their ids, kinds, statuses and owners,
+  re-reads a member's permission and form lists when a `permission.*` or
+  `form.*` event names it (no `messagesVersion` moves for a wait),
   and pages each transcript with `Server.RequestAsync`,
   keeping the pages in `Store.Memory("fleet.history.v2.<server>|<session>")`.
   That entry copies nothing the store syncs, because no messages are synced, and

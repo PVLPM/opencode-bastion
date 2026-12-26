@@ -41,6 +41,7 @@ const {
   GROUP_HEIGHT,
   childRow,
   groupRow,
+  heldRail,
   rootRow,
   wireLayout,
 } = require("../lib/fleet/connections");
@@ -552,6 +553,10 @@ function familyPanel(ui, fleet, lanesNode, at) {
   });
   if (moved) built = cardRows(fleet, rowAt);
   const { items, layout, expanded } = built;
+  // Only while the root's row is built to draw it: scrolled past, the rows keep their own pieces.
+  const travelling = at.cardMotion.travelling() && visible.first === 0;
+  const rail = travelling ? heldRail(layout, at.cardMotion.move) : undefined;
+  const railVersion = rail === undefined ? "" : `${rail.turn}:${rail.to}`;
   /**
    * @param {FleetView["root"]} member
    * @param {number} index the member's index in the family, root first
@@ -608,6 +613,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
     ]),
     at.view.reducedMotion,
     at.scrollTo,
+    railVersion,
   ];
   const cards = memoNode(at.view, "fleet-card-list", listVersion, () => {
     /** @type {UiVirtualListProps} */
@@ -625,7 +631,9 @@ function familyPanel(ui, fleet, lanesNode, at) {
       count: items.length,
       estimatedRowHeight: CARD_HEIGHT,
       version: memoVersions.version("fleet-card-rows", identity),
-      rowVersions: items.map((item) => memoVersions.version(`fleet-row:${item.key}`, item.version)),
+      rowVersions: items.map((item) =>
+        memoVersions.version(`fleet-row:${item.key}`, `${item.version}:${railVersion}`),
+      ),
       rowKey: (index) => items[index]?.key ?? String(index),
       onVisibleRows: at.onVisibleRows,
       renderRow: (index) => {
@@ -640,13 +648,20 @@ function familyPanel(ui, fleet, lanesNode, at) {
                 ui.text(String(inactiveCount), GROUP_COUNT, { key: "count" }),
               ]),
               at.cardMotion.transform("finished"),
+              travelling,
             ),
           ]);
         }
         const member = item.member;
         if (member === undefined) throw new Error("card row is missing");
         if (item.index === 0)
-          return rootRow(ui, card(member, 0), activeCount > 0, activeCount + inactiveCount > 0);
+          return rootRow(
+            ui,
+            card(member, 0),
+            activeCount > 0,
+            activeCount + inactiveCount > 0,
+            rail,
+          );
         const wire = item.wire;
         if (wire === undefined) throw new Error("card wire row is missing");
         return ui.box({ key: `card-slot-${member.sessionID}`, w: "full", pl: BRANCH_INDENT }, [
@@ -659,6 +674,7 @@ function familyPanel(ui, fleet, lanesNode, at) {
             at.view.reducedMotion,
             expanded,
             at.cardMotion.transform(member.sessionID),
+            travelling,
           ),
         ]);
       },
@@ -1279,6 +1295,10 @@ function register(ctx, deps) {
     root: () => data.root(),
     background: () => data.background(),
     jobsChanged: data.jobsChanged,
+    requests: (sessionID) =>
+      (data.session.permission.list(sessionID)?.length ?? 0) +
+      (data.session.form.list(sessionID)?.length ?? 0),
+    requestsChanged: data.changed,
   });
 
   return ctx.AddPanel({

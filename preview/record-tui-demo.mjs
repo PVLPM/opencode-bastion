@@ -1,10 +1,10 @@
-// One-command TUI recording: an isolated OpenCode 2.5.x with a local mock model,
+// One-command TUI recording: an isolated OpenCode 2.6.x with a local mock model,
 // the worktree's built plugin, a seeded session family, a ConPTY-driven TUI and
 // a rendered WebP. Run with `bun preview/record-tui-demo.mjs` (`pnpm demo:record:tui`).
 // The frames come from the real TUI's screen, not from a mock layout.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,8 @@ if (MODE !== "fleet" && MODE !== "rm") {
   console.error(`Unknown mode ${MODE}; use --mode rm or no flag.`);
   process.exit(1);
 }
+const outIndex = process.argv.indexOf("--out");
+const assetDir = outIndex === -1 ? "docs/images" : (process.argv[outIndex + 1] ?? "docs/images");
 const screens = path.join(here, ".screens", MODE === "rm" ? "rm-tui-demo" : "tui-demo");
 // A short temp root keeps Windows snapshot paths under the host's limit.
 const work = path.join(os.tmpdir(), "btui");
@@ -699,10 +701,14 @@ async function mockReply(parsed, requestLog) {
 function environment(overrides = {}) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.startsWith("OPENCODE_")) delete env[key];
+    if (/KEY|TOKEN|SECRET|PASSWORD|^OPENCODE|^T3|^ANTHROPIC|^CLAUDE/iu.test(key)) delete env[key];
   }
   return {
     ...env,
+    // The home directory is the temp root: nothing of the user's is read, and the
+    // footer shows the project as `~/pricing`.
+    HOME: work,
+    USERPROFILE: work,
     XDG_CONFIG_HOME: cfgHome,
     XDG_DATA_HOME: dataHome,
     XDG_STATE_HOME: stateHome,
@@ -711,6 +717,18 @@ function environment(overrides = {}) {
     TERM: "xterm-256color",
     ...overrides,
   };
+}
+
+/**
+ * The collector finds a Desktop by image name, so it would list the one the user
+ * has open. The recording's copy of the server part matches no name instead.
+ */
+async function withoutDesktopLookup(file) {
+  const source = await readFile(file, "utf8");
+  const lookup = "/^(?:OpenCode|opencode-desktop?(?:\\.exe)?)$/u";
+  if (!source.includes(lookup))
+    fail("The Desktop name lookup is not where it was in dist/server.js.");
+  await writeFile(file, source.replace(lookup, "/(?!)/u"), "utf8");
 }
 
 async function waitFor(check, timeoutMs, label) {
@@ -777,10 +795,10 @@ async function main() {
     fail("dist/tui.js is missing; run `pnpm build` first.");
   }
   const version = spawnSync("opencode", ["--version"], { encoding: "utf8" });
-  if (version.status !== 0) fail("`opencode --version` failed; is OpenCode 2.5.x on PATH?");
+  if (version.status !== 0) fail("`opencode --version` failed; is OpenCode 2.6.x on PATH?");
   const versionMatch = /(\d+\.\d+\.\d+)/.exec(version.stdout);
-  if (versionMatch === null || !versionMatch[1].startsWith("2.5.")) {
-    fail(`The TUI demo expects OpenCode 2.5.x, found ${version.stdout.trim()}.`);
+  if (versionMatch === null || !versionMatch[1].startsWith("2.6.")) {
+    fail(`The TUI demo expects OpenCode 2.6.x, found ${version.stdout.trim()}.`);
   }
 
   await removeDir(screens);
@@ -839,27 +857,27 @@ async function main() {
     },
   });
 
-  // The RM detail line shows the plugin entry's last segment; a temp package
-  // named `opencode-bastion` keeps it a plugin name instead of a worktree name.
-  const pluginPath = MODE === "rm" ? path.join(work, "opencode-bastion") : repo;
-  if (MODE === "rm") {
-    await mkdir(pluginPath, { recursive: true });
-    await cp(path.join(repo, "package.json"), path.join(pluginPath, "package.json"));
-    await cp(path.join(repo, "dist"), path.join(pluginPath, "dist"), { recursive: true });
-  }
+  // The plugin is loaded from a temporary package named `opencode-bastion`: the
+  // Resource Monitor detail line then shows that name, not the worktree folder.
+  const pluginPath = path.join(work, "opencode-bastion");
+  await mkdir(pluginPath, { recursive: true });
+  await cp(path.join(repo, "package.json"), path.join(pluginPath, "package.json"));
+  await cp(path.join(repo, "dist"), path.join(pluginPath, "dist"), { recursive: true });
+  await withoutDesktopLookup(path.join(pluginPath, "dist", "server.js"));
   const config = {
     $schema: "https://opencode.ai/config.json",
     plugins: [pluginPath.replaceAll("\\", "/")],
-    provider: {
+    providers: {
       mock: {
-        npm: "@ai-sdk/openai-compatible",
         name: "Lattice",
-        options: { baseURL: `http://127.0.0.1:${mockPort}/v1`, apiKey: "mock" },
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: `http://127.0.0.1:${mockPort}/v1`, apiKey: "mock" },
         models: {
           "sable-3-flash": {
             name: "Sable 3 Flash",
             limit: { context: 200_000, output: 16_000 },
-            variants: { high: {}, low: {} },
+            cost: { input: 3, output: 15, cache: { read: 0.3, write: 3 } },
+            variants: [{ id: "high" }, { id: "low" }],
           },
         },
       },
@@ -1024,6 +1042,12 @@ async function main() {
         "session view",
       );
       if (!booted) fail("The TUI did not open the seeded session.");
+      if (MODE === "fleet") {
+        // The recording starts with the footer readout already sampled.
+        if (!(await waitFor(() => /RAM [\d.]+/u.test(screen.text()), 20_000, "resource footer"))) {
+          fail("The Resource Monitor footer never appeared.");
+        }
+      }
       captureTimer = setInterval(() => {
         frames.push(screen.frame());
       }, FRAME_MS);
@@ -1096,9 +1120,7 @@ async function main() {
         "--screens",
         path.basename(screens),
         "--out",
-        MODE === "rm"
-          ? "docs/images/resource-monitor-tui.webp"
-          : "docs/images/agent-fleet-tui.webp",
+        path.join(assetDir, MODE === "rm" ? "resource-monitor-tui.webp" : "agent-fleet-tui.webp"),
       ]);
       console.log(`mock requests: ${mockLog.length}; isolated state: ${work}`);
     } finally {

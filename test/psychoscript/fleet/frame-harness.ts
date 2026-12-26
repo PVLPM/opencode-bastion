@@ -16,6 +16,7 @@ export interface FrameLoop {
 export interface BeamsModule {
   readonly CARD_ENTER_MS: number;
   readonly CARD_MOVE_MS: number;
+  readonly RAIL_HOLD_MS: number;
   readonly CARD_STAGGER_MAX_MS: number;
   readonly CARD_STAGGER_MS: number;
   readonly ROLL_MS: number;
