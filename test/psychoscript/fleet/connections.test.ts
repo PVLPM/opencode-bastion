@@ -519,4 +519,25 @@ describe("the rail while rows travel", () => {
     const group = connections.groupRow(ui.ui, ui.ui.box({ key: "group" }), undefined, true);
     expect(keyed(group, "wire-group-line")).toBeUndefined();
   });
+
+  // The host takes a canvas 1 to 4096 pt tall and fails the whole panel's frame otherwise; the
+  // recording surface refuses the same sizes.
+  it.each([
+    ["a family far longer than the host's canvas", 500, 20, 0],
+    ["a finished tail under one point", 4, 2, -0.5],
+  ] as const)("stays within the host's canvas sizes with %s", (_name, count, activeCount, short) => {
+    const ui = recordingUi();
+    const family = Array.from({ length: count + 1 }, (_, index) => ({ sessionID: `s${index}` }));
+    const long = connections.wireLayout(family, activeCount);
+    const last = required(long.rows[long.rows.length - 1], "last row");
+    const moving = required(long.rows[0], "first row");
+    // Nonzero only in the tail case: a running row on its way up, still just short of the last one.
+    const offsetOf = (id: string): number =>
+      short !== 0 && id === moving.sessionID ? last.top - moving.top + short : 0;
+    const rail = connections.heldRail(long, offsetOf);
+
+    expect(() =>
+      connections.rootRow(ui.ui, ui.ui.box({ key: "card" }), true, true, rail),
+    ).not.toThrow();
+  });
 });

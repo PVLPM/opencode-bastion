@@ -35,6 +35,8 @@ const DOT_RADIUS = NODE_RADIUS + WIRE / 2;
 const SEAM = CARD_GAP - DOT_RADIUS;
 const GROUP_HEIGHT = 20;
 const LIST_TOP = 2;
+/** The tallest canvas the host takes; a taller one, or one under 1 pt, fails the whole frame. */
+const CANVAS_MAX = 4096;
 const CURVE_SAMPLES = 16;
 /** At rest a row carries no visual transform. */
 const STILL = Object.freeze({
@@ -233,7 +235,10 @@ function heldRail(layout, offsetOf) {
     to = Math.max(to, end);
     if (!row.inactive) turn = Math.max(turn, end);
   }
-  return { from, turn, to };
+  // A long family's rail ends far below the list's viewport: the root's row is on screen, so
+  // nothing past the tallest canvas is.
+  const lowest = from + CANVAS_MAX;
+  return { from, turn: Math.min(turn, lowest), to: Math.min(to, lowest) };
 }
 
 /**
@@ -247,11 +252,11 @@ function heldLines(ui, rail) {
   const { from, turn, to } = rail;
   /** @type {UiNode[]} */
   const lines = [];
-  if (turn > from) {
+  if (turn - from >= 1) {
     const pin = { left: 0, top: from - LIST_TOP };
     lines.push(spineLine(ui, "wire-held-live", false, pin, turn - from));
   }
-  if (to > turn) {
+  if (to - turn >= 1) {
     const pin = { left: 0, top: turn - LIST_TOP };
     lines.push(spineLine(ui, "wire-held-quiet", true, pin, to - turn));
   }
